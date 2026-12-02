@@ -21,8 +21,8 @@ const config: Config = {
       },
       fontFamily: {
         sans: ["var(--font-inter)", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "sans-serif"],
-        serif: ["var(--font-newsreader)", "var(--font-noto-serif-sc)", "Songti SC", "STSong", "serif"],
-        editorial: ["var(--font-newsreader)", "var(--font-noto-serif-sc)", "Songti SC", "STSong", "serif"],
+        serif: ["var(--font-newsreader)", "Noto Serif SC", "Songti SC", "STSong", "serif"],
+        editorial: ["var(--font-newsreader)", "Noto Serif SC", "Songti SC", "STSong", "serif"],
         ui: ["var(--font-inter)", "PingFang SC", "Microsoft YaHei", "sans-serif"],
       },
       boxShadow: {

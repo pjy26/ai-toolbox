@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Newsreader, Noto_Serif_SC } from "next/font/google";
+import { Inter, Newsreader } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
 import { MembershipProvider } from "@/components/membership-provider";
@@ -16,13 +16,6 @@ const newsreader = Newsreader({
   subsets: ["latin"],
   style: ["normal", "italic"],
   variable: "--font-newsreader",
-  display: "swap",
-});
-
-const notoSerifSC = Noto_Serif_SC({
-  weight: ["400", "500", "600"],
-  preload: false,
-  variable: "--font-noto-serif-sc",
   display: "swap",
 });
 
@@ -78,7 +71,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" translate="no" className="notranslate" suppressHydrationWarning>
       <body
         suppressHydrationWarning
-        className={`${inter.variable} ${newsreader.variable} ${notoSerifSC.variable} notranslate min-h-screen antialiased`}
+        className={`${inter.variable} ${newsreader.variable} notranslate min-h-screen antialiased`}
       >
         <div id="amara-root">
           <AuthProvider>
