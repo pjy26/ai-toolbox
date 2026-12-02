@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { getAuthUser, getMembershipStatus } from "@/lib/auth";
 import { DREAM_SELECT } from "@/lib/dream";
+import { countUnreadLetters, type LetterKind, type LetterStatus } from "@/lib/letter";
 import { listMemoryRecords } from "@/lib/memory-records";
 import { getActiveCompanionId } from "@/lib/companions";
+import { resolveHomeTimeZone, selectTodayHomePayload } from "@/lib/today-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -13,17 +15,27 @@ export async function GET(req: Request) {
   const user = await getAuthUser();
   if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
   const supabase = await createRouteHandlerClient();
-  const requestedId = new URL(req.url).searchParams.get("companion_id");
+  const url = new URL(req.url);
+  const requestedId = url.searchParams.get("companion_id");
+  const requestedTimezone = url.searchParams.get("timezone");
 
   let activeCompanionId: string | null;
   let membership: Awaited<ReturnType<typeof getMembershipStatus>>;
+  let settingsTimezone: string | null = null;
   try {
-    [activeCompanionId, membership] = await Promise.all([
-      requestedId || getActiveCompanionId(supabase, user.id), getMembershipStatus(user.id),
+    const [resolvedId, resolvedMembership, settingsResult] = await Promise.all([
+      requestedId || getActiveCompanionId(supabase, user.id),
+      getMembershipStatus(user.id),
+      supabase.from("user_settings").select("timezone").eq("user_id", user.id).maybeSingle(),
     ]);
+    activeCompanionId = resolvedId;
+    membership = resolvedMembership;
+    settingsTimezone = settingsResult.data?.timezone || null;
   } catch {
     return NextResponse.json({ error: "读取角色失败" }, { status: 500 });
   }
+
+  const timezone = resolveHomeTimeZone(settingsTimezone, requestedTimezone);
   const { data: companion, error: companionError } = activeCompanionId
     ? await supabase.from("companions").select(COMPANION_SELECT).eq("id", activeCompanionId).eq("user_id", user.id).maybeSingle()
     : { data: null, error: null };
@@ -35,33 +47,57 @@ export async function GET(req: Request) {
       latestDream: null,
       recentMemories: [],
       recentEvents: [],
+      today: null,
     });
   }
 
-  const [dreamResult, memoriesResult, eventsResult] = await Promise.all([
-    membership.tier === "free" ? { data: null, error: null } : supabase
-      .from("dream_entries")
-      .select(DREAM_SELECT)
-      .eq("companion_id", companion.id)
-      .eq("status", "published")
-      .order("local_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-    listMemoryRecords(supabase, [companion.id], new Date(), 5).then(
-      (records) => ({ data: records.slice(0, 5), error: null }),
+  const [dreamResult, memoriesResult, eventsResult, lettersResult] = await Promise.all([
+    membership.tier === "free"
+      ? Promise.resolve({ data: [], error: null })
+      : supabase
+          .from("dream_entries")
+          .select(DREAM_SELECT)
+          .eq("companion_id", companion.id)
+          .eq("status", "published")
+          .order("local_date", { ascending: false })
+          .order("created_at", { ascending: false })
+          .limit(2),
+    listMemoryRecords(supabase, [companion.id], new Date(), 20).then(
+      (records) => ({ data: records, error: null }),
       (error) => ({ data: null, error }),
     ),
-    membership.tier === "free" ? { data: [], error: null } : supabase
-      .from("relationship_events")
-      .select("id, companion_id, description, event_type, occurred_at, importance, created_at")
-      .eq("companion_id", companion.id)
-      .order("occurred_at", { ascending: false })
-      .limit(50),
+    membership.tier === "free"
+      ? Promise.resolve({ data: [], error: null })
+      : supabase
+          .from("relationship_events")
+          .select("id, companion_id, description, event_type, occurred_at, importance, created_at")
+          .eq("companion_id", companion.id)
+          .order("occurred_at", { ascending: false })
+          .limit(20),
+    membership.tier === "free"
+      ? Promise.resolve({ data: [], error: null })
+      : (async () => {
+          const rich = await supabase
+            .from("letters")
+            .select("id, status, read_at, unlock_at, letter_kind")
+            .eq("companion_id", companion.id)
+            .eq("status", "published")
+            .is("read_at", null)
+            .limit(50);
+          if (!rich.error) return rich;
+          if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
+            return supabase
+              .from("letters")
+              .select("id, status, read_at")
+              .eq("companion_id", companion.id)
+              .eq("status", "published")
+              .is("read_at", null)
+              .limit(50);
+          }
+          return rich;
+        })(),
   ]);
 
-  // Dreams and relationship events are optional modules. A missing or temporarily
-  // unavailable module must not blank the whole dashboard, including Memories.
   if (dreamResult.error || memoriesResult.error || eventsResult.error) {
     console.error("[app/home] optional aggregate query failed", {
       dream: dreamResult.error?.message,
@@ -70,11 +106,43 @@ export async function GET(req: Request) {
     });
   }
 
+  const today = selectTodayHomePayload({
+    liveState: companion.live_state,
+    lastActiveAt: companion.last_active_at,
+    dreams: membership.tier === "free" ? [] : (dreamResult.data || []),
+    memories: memoriesResult.data || [],
+    events: membership.tier === "free" ? [] : (eventsResult.data || []),
+    timezone,
+    now: new Date(),
+  });
+
+  const unreadLettersCount = !lettersResult.error && Array.isArray(lettersResult.data)
+    ? countUnreadLetters(
+        lettersResult.data as Array<{
+          status?: LetterStatus;
+          read_at: string | null;
+          unlock_at?: string | null;
+          letter_kind?: LetterKind | null;
+        }>,
+      )
+    : 0;
+
   return NextResponse.json({
     companion,
     membership,
-    latestDream: membership.tier === "free" ? null : dreamResult.data || null,
-    recentMemories: memoriesResult.data || [],
-    recentEvents: membership.tier === "free" ? [] : eventsResult.data || [],
-  });
+    latestDream: today.todayDream,
+    recentMemories: today.todayMemories.slice(0, 5),
+    recentEvents: today.todayMoments.slice(0, 5),
+    today: {
+      date: today.todayDate,
+      yesterdayDate: today.yesterdayDate,
+      timezone: today.timezone,
+      chattedToday: today.chattedToday,
+      thread: today.todayThread,
+      threadAt: today.todayThreadAt,
+      liveState: today.todayLiveState,
+      hasEarlierDreams: today.hasEarlierDreams,
+      unreadLettersCount,
+    },
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

@@ -34,7 +34,6 @@
 
   html {
     height: 100%;
-    scroll-behavior: smooth;
     scroll-padding-top: 96px;
     background: var(--paper);
   }
@@ -139,19 +138,6 @@
 }
 
 @layer utilities {
-  .gradient-text {
-    background: linear-gradient(90deg, #9e4323, #b87964);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
-
-  .gradient-btn {
-    background: linear-gradient(135deg, #9e4323, #b87964);
-    transition: opacity 180ms ease-out;
-  }
-  .gradient-btn:hover { opacity: 0.92; }
-
   .text-balance { text-wrap: balance; }
   .text-pretty { text-wrap: pretty; }
 }
@@ -253,6 +239,136 @@
 @keyframes paywallIn {
   from { opacity: 0; transform: scale(0.96) translateY(8px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* Home design-engineering tokens: OKLCH surfaces, layered depth, Emil easing curves */
+:root {
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-ios-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --btn-terracotta-bg: oklch(0.495 0.125 36);
+  --btn-terracotta-hover: oklch(0.445 0.122 36);
+  --btn-terracotta-shadow:
+    0 1px 1px oklch(0.18 0.04 34 / 0.24),
+    0 4px 12px -2px oklch(0.44 0.12 36 / 0.32),
+    inset 0 1px 0 oklch(0.88 0.06 46 / 0.28);
+  --btn-terracotta-shadow-hover:
+    0 2px 3px oklch(0.18 0.04 34 / 0.28),
+    0 8px 20px -4px oklch(0.44 0.12 36 / 0.38),
+    inset 0 1px 0 oklch(0.92 0.05 46 / 0.34);
+
+  --surface-ring-light:
+    0 0 0 1px oklch(0 0 0 / 0.065),
+    0 1px 2px -1px oklch(0 0 0 / 0.05),
+    0 3px 8px 0 oklch(0 0 0 / 0.035);
+  --surface-ring-dark: 0 0 0 1px oklch(1 0 0 / 0.09);
+  --surface-ring-dark-hover: 0 0 0 1px oklch(1 0 0 / 0.16);
+}
+
+.home-editorial {
+  font-family: var(--font-inter), "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-synthesis: none;
+  font-optical-sizing: auto;
+}
+
+.home-editorial h1,
+.home-editorial h2,
+.home-editorial h3 {
+  text-wrap: balance;
+  font-optical-sizing: auto;
+}
+
+.home-editorial p {
+  text-wrap: pretty;
+}
+
+.home-pressable {
+  transition-property: transform, background-color, color, box-shadow, opacity;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-out-strong);
+}
+
+.home-pressable:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.home-cta-primary {
+  background-color: var(--btn-terracotta-bg);
+  box-shadow: var(--btn-terracotta-shadow);
+  transition-property: transform, background-color, box-shadow;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-out-strong);
+}
+
+.home-cta-primary:active {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .home-cta-primary:hover {
+    background-color: var(--btn-terracotta-hover);
+    box-shadow: var(--btn-terracotta-shadow-hover);
+    transform: translateY(-1px);
+  }
+
+  .home-cta-primary:active {
+    transform: scale(0.96);
+  }
+}
+
+.wax-letter-unfold {
+  animation: letterSheetUnfold 380ms var(--ease-out-strong) both;
+}
+
+@keyframes letterSheetUnfold {
+  from {
+    opacity: 0.72;
+    clip-path: inset(0 0 18% 0 round 16px);
+    transform: translate3d(0, 12px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round 16px);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.trace-crossfade {
+  animation: traceBlurSwap 220ms var(--ease-out-strong) both;
+}
+
+@keyframes traceBlurSwap {
+  from {
+    opacity: 0.35;
+    filter: blur(2px);
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.hold-fill-overlay {
+  clip-path: inset(0 100% 0 0);
+  transition-property: clip-path;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-out-strong);
+}
+
+.hold-fill-overlay[data-holding="true"] {
+  clip-path: inset(0 0 0 0);
+  transition-duration: 650ms;
+  transition-timing-function: linear;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .home-editorial [data-translucent="true"] {
+    backdrop-filter: none !important;
+    background-color: oklch(0.16 0.015 262) !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

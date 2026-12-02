@@ -4,28 +4,40 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
-import { ArrowLeft, ChevronDown, Feather, MoonStar, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, Feather, MessageCircle, MoonStar, Trash2 } from "lucide-react";
 import { apiRequest, ConfirmDialog, Dream, ErrorState, formatDate, ImaginationLabel } from "@/components/amara-ui";
 import { useCompanionSpace } from "@/components/companion-space";
 import { useLocale } from "@/components/locale-provider";
+import { localizeDreamTheme } from "@/lib/dream-materials";
+import { displayMemoryText } from "@/lib/memory-display";
+
+type ResolvedDreamSource = {
+  kind: "message" | "memory" | "event";
+  text: string;
+  at: string | null;
+};
 
 const detailCopy = {
   en: {
     allDreams: "All Dreams",
     opening: "Opening this Dream…",
     untitled: "An untitled Dream",
-    about: "A Dream about",
-    disclaimer: "This is a creative reflection, not something that happened. Nothing in this Dream becomes a factual memory about you.",
-    threads: "Real threads behind the imagination",
-    sourceOne: "Generated from 1 real conversation thread or saved moment.",
-    sourceMany: "Generated from {count} real conversation threads and saved moments.",
-    sourceZeroTitle: "Creative imagination",
-    sourceZero: "This Dream was not generated from a real conversation or saved moment. It is simply a work of imagination.",
-    review: "Review saved memories",
-    settings: "Turn off future Dreams in Settings",
+    about: "Mood",
+    wakingNote: "Waking thought",
+    disclaimer: "This is a creative reflection generated during Amara’s quiet overnight REM cycle, never a factual memory or claim about you.",
+    threads: "Where this Dream drifted from",
+    sourceOne: "Woven from 1 real fragment we shared.",
+    sourceMany: "Woven from {count} real fragments across recent chats and older memories.",
+    sourceZeroTitle: "Pure imagination",
+    sourceZero: "This Dream is a quiet piece of overnight imagination without saved source citations.",
+    sourceKinds: { message: "Recent conversation", memory: "Reawakened memory", event: "Shared moment" },
+    review: "Review Your Preferences",
+    talkCta: "Talk about this Dream",
+    talkHint: "Carry this morning resonance naturally into today’s conversation.",
+    settings: "Dream settings",
     delete: "Delete this Dream",
     confirmTitle: "Delete this Dream?",
-    confirmDescription: (title: string) => `“${title}” will be removed from your Dream journal. This can’t be undone.`,
+    confirmDescription: (title: string) => `“${title}” will be removed from your Dream Vault. This can’t be undone.`,
     confirmLabel: "Delete Dream",
     loadError: "We couldn’t open this Dream. Please try again.",
     deleteError: "The Dream couldn’t be deleted. Please try again.",
@@ -34,15 +46,19 @@ const detailCopy = {
     allDreams: "全部梦境",
     opening: "正在打开这场梦…",
     untitled: "一场无题的梦",
-    about: "一场关于",
-    disclaimer: "这是一段创意想象，不是真实发生的事。梦境中的任何内容都不会成为关于你的事实记忆。",
-    threads: "想象背后的真实线索",
-    sourceOne: "这场梦基于1 条真实对话或已保存片段生成。",
-    sourceMany: "这场梦基于{count} 条真实对话或已保存片段生成。",
-    sourceZeroTitle: "创意想象",
-    sourceZero: "这场梦并非基于真实对话或已保存片段生成，而是一段纯粹的创意想象。",
-    review: "查看已保存的记忆",
-    settings: "在设置中关闭以后的梦境",
+    about: "梦境氛围",
+    wakingNote: "醒来时的余韵",
+    disclaimer: "这是 Amara 在夜间整理碎片时生发的创意想象，绝不会写入关于你的事实记忆，也不是真实发生过的事。",
+    threads: "这场梦从何而来",
+    sourceOne: "由我们之间的 1 条真实碎片触发。",
+    sourceMany: "由 {count} 条近期对话与被唤醒的旧日记忆交织而成。",
+    sourceZeroTitle: "纯属想象",
+    sourceZero: "这场梦是一段安静的夜间创意想象，没有关联具体来源片段。",
+    sourceKinds: { message: "近期对话片段", memory: "被唤醒的旧日记忆", event: "共同瞬间" },
+    review: "查看你的偏好",
+    talkCta: "聊聊这个梦",
+    talkHint: "把解梦的空间留给你，带着这份余韵自然接上今天的对话。",
+    settings: "梦境设置",
     delete: "删除这场梦",
     confirmTitle: "删除这场梦？",
     confirmDescription: (title: string) => `“${title}”将从你的梦境典藏中移除，且无法恢复。`,
@@ -69,6 +85,7 @@ export default function DreamDetailPage() {
   const id = params.id;
   const activeId = useCompanionSpace().profiles?.activeCompanionId;
   const [dream, setDream] = useState<Dream | null>(null);
+  const [sources, setSources] = useState<ResolvedDreamSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [error, setError] = useState("");
@@ -84,12 +101,16 @@ export default function DreamDetailPage() {
     setLoading(true);
     setError("");
     try {
-      const result = await apiRequest<{ dream: Dream & { companion_id: string } }>(`/api/dreams/${encodeURIComponent(id)}`);
-      if (result.dream.companion_id !== activeId) {
+      const result = await apiRequest<{
+        dream: Dream & { companion_id: string };
+        sources?: ResolvedDreamSource[];
+      }>(`/api/dreams/${encodeURIComponent(id)}`);
+      if (activeId && result.dream.companion_id !== activeId) {
         router.replace("/dreams");
         return;
       }
       setDream(result.dream);
+      setSources(Array.isArray(result.sources) ? result.sources : []);
     } catch {
       setError(copy.loadError);
     } finally {
@@ -124,10 +145,12 @@ export default function DreamDetailPage() {
     }
   }
 
-  const sourceCount = dream
+  const rawSourceCount = dream
     ? (dream.source_message_ids?.length || 0) + (dream.source_memory_ids?.length || 0) + (dream.source_event_ids?.length || 0)
     : 0;
+  const sourceCount = sources.length > 0 ? sources.length : rawSourceCount;
   const sourceDescription = (sourceCount === 1 ? copy.sourceOne : copy.sourceMany).replace("{count}", String(sourceCount));
+  const themeLabel = localizeDreamTheme(dream?.emotional_theme, locale);
 
   return (
     <>
@@ -146,8 +169,7 @@ export default function DreamDetailPage() {
               <div className="flex flex-wrap items-center justify-between gap-4"><div className="h-4 w-36 rounded-md bg-[#ded3c0]" /><div className="h-7 w-32 rounded-full bg-[#ded3c0]" /></div>
               <div className="mt-8 h-10 w-4/5 rounded-md bg-[#ded3c0] sm:h-14" />
               <div className="mt-4 h-5 w-40 rounded-md bg-[#e7ddcc]" />
-              <div className="space-y-5 py-10 sm:py-12"><div className="h-5 w-full rounded-md bg-[#e7ddcc]" /><div className="h-5 w-11/12 rounded-md bg-[#e7ddcc]" /><div className="h-5 w-full rounded-md bg-[#e7ddcc]" /><div className="h-5 w-3/4 rounded-md bg-[#e7ddcc]" /><div className="h-5 w-full rounded-md bg-[#e7ddcc]" /><div className="h-5 w-2/3 rounded-md bg-[#e7ddcc]" /></div>
-              <div className="space-y-4 border-y border-[#ded3c0] py-6"><div className="h-4 w-full rounded-md bg-[#e7ddcc]" /><div className="h-4 w-4/5 rounded-md bg-[#e7ddcc]" /><div className="h-5 w-48 rounded-md bg-[#ded3c0]" /></div>
+              <div className="space-y-5 py-10 sm:py-12"><div className="h-5 w-full rounded-md bg-[#e7ddcc]" /><div className="h-5 w-11/12 rounded-md bg-[#e7ddcc]" /><div className="h-5 w-full rounded-md bg-[#e7ddcc]" /><div className="h-5 w-3/4 rounded-md bg-[#e7ddcc]" /></div>
             </div>
           </div>
         </div>
@@ -165,13 +187,37 @@ export default function DreamDetailPage() {
               </div>
             </div>
             <h1 className="mt-7 max-w-[20ch] break-words font-serif text-4xl leading-tight tracking-[-0.035em] text-[#302b25] [overflow-wrap:anywhere] sm:text-5xl lg:text-6xl">{dream.title || copy.untitled}</h1>
-            {dream.emotional_theme && <p className="mt-5 text-sm font-medium capitalize text-[#98543f]">{copy.about} {dream.emotional_theme.replaceAll("_", " ")}</p>}
+            {themeLabel && <p className="mt-5 text-sm font-medium text-[#98543f]">{copy.about} · {themeLabel}</p>}
           </header>
 
           <div className="relative max-w-[65ch] py-9 sm:py-12">
             {dream.content.split(/\n+/).filter(Boolean).map((paragraph, index) => (
               <p key={index} className="mb-6 font-serif text-lg leading-8 text-[#413a31] [overflow-wrap:anywhere] last:mb-0 sm:text-xl sm:leading-9">{paragraph}</p>
             ))}
+
+            {dream.next_day_hook && (
+              <blockquote className="mt-9 border-l-2 border-[#c8a389] pl-4 font-serif text-base italic leading-7 text-[#6b5344]">
+                <span className="mb-1 block font-sans text-[11px] font-semibold not-italic uppercase tracking-[0.14em] text-[#9b6c52]">
+                  {copy.wakingNote}
+                </span>
+                “{dream.next_day_hook}”
+              </blockquote>
+            )}
+          </div>
+
+          <div className="relative mb-6 flex flex-col gap-4 rounded-xl border border-[#dec7b5] bg-[#f4e7da] p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="font-serif text-2xl text-[#302b25]">{copy.talkCta}</p>
+              <p className="mt-1 text-xs leading-6 text-[#6e6254]">{copy.talkHint}</p>
+            </div>
+            <Link
+              href={`/chat?dream=${encodeURIComponent(dream.id)}`}
+              className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#9e4837] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#833a2c] ${focusRing}`}
+            >
+              <MessageCircle className="h-4 w-4" aria-hidden="true" />
+              {copy.talkCta}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
           </div>
 
           <aside className="relative max-w-[65ch] border-y border-[#ded3c0] py-6">
@@ -182,9 +228,31 @@ export default function DreamDetailPage() {
                   {copy.threads}
                   <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 group-open:rotate-180 motion-reduce:transform-none motion-reduce:transition-none" aria-hidden="true" />
                 </summary>
-                <div className="pt-2 text-sm leading-7 text-[#6e6254]">
+                <div className="pt-3 text-sm leading-7 text-[#6e6254]">
                   <p>{sourceDescription}</p>
-                  <Link href="/memories" className={`mt-3 inline-flex min-h-11 items-center rounded-lg px-2 font-semibold text-[#923f30] underline decoration-[#d5b6aa] underline-offset-4 transition-transform duration-200 ease-out hover:-translate-y-px active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none ${focusRing}`}>{copy.review}</Link>
+                  {sources.length > 0 && (
+                    <ul className="mt-4 space-y-3">
+                      {sources.map((item, idx) => (
+                        <li key={`${item.kind}-${idx}`} className="rounded-lg border border-[#e3d7c6] bg-[#fffaf0]/80 px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#946b51]">
+                            <span>{copy.sourceKinds[item.kind]}</span>
+                            {item.at && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{formatDate(item.at, false, locale)}</span>
+                              </>
+                            )}
+                          </div>
+                          <p className="mt-1.5 text-sm leading-6 text-[#4a4238]">
+                            “{item.kind === "memory" ? displayMemoryText(item.text, locale) : item.text}”
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <Link href="/memories" className={`mt-4 inline-flex min-h-11 items-center rounded-lg px-2 font-semibold text-[#923f30] underline decoration-[#d5b6aa] underline-offset-4 transition-transform duration-200 ease-out hover:-translate-y-px active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none ${focusRing}`}>
+                    {copy.review}
+                  </Link>
                 </div>
               </details>
             ) : (

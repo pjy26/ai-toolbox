@@ -1,5 +1,42 @@
 import type { Locale } from "@/lib/i18n";
 
+export type MomentEventType =
+  | "milestone"
+  | "support"
+  | "achievement"
+  | "conflict_together"
+  | "deep_feeling";
+
+export const MOMENT_EVENT_TYPES: readonly MomentEventType[] = [
+  "deep_feeling",
+  "support",
+  "milestone",
+  "achievement",
+  "conflict_together",
+] as const;
+
+const MOMENT_TYPE_LABELS: Record<MomentEventType, { zh: string; en: string }> = {
+  deep_feeling: { zh: "走心瞬间", en: "Heartfelt" },
+  support: { zh: "被接住的时刻", en: "Held & supported" },
+  milestone: { zh: "关系里程碑", en: "Milestone" },
+  achievement: { zh: "值得庆祝", en: "Celebrated" },
+  conflict_together: { zh: "一起跨过", en: "Worked through" },
+};
+
+export function normalizeMomentType(value: string | null | undefined): MomentEventType | null {
+  if (!value) return null;
+  const clean = value.trim().toLowerCase();
+  return (MOMENT_EVENT_TYPES as readonly string[]).includes(clean)
+    ? (clean as MomentEventType)
+    : null;
+}
+
+export function momentTypeLabel(value: string | null | undefined, locale: Locale): string {
+  const normalized = normalizeMomentType(value);
+  if (normalized) return MOMENT_TYPE_LABELS[normalized][locale];
+  return locale === "zh" ? "共同瞬间" : "Shared moment";
+}
+
 /**
  * New events are stored as complete first-person monologues. This adapter only
  * repairs legacy third-person summaries; it never adds a new fact or feeling.

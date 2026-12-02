@@ -4,9 +4,21 @@ import { withGenerationGuard } from "./generation-guard";
 import { embedText } from "./embedding";
 import {
   extractionInstructions,
+  resolveFactImportance,
   validatedExtraction,
+  type ValidatedFact,
+  type ValidatedPerson,
 } from "./trusted-extraction";
 import { recordProductEvent } from "./product-events";
+import { getAdminMembershipTier } from "./admin-membership";
+import { importantPeopleLimit } from "./access";
+import {
+  mergeExtractedPeople,
+  normalizePeopleList,
+  serializePeopleList,
+} from "./people-records";
+import { classifyMoodWeather } from "./insights-v2";
+import { getLocalDateAndHour } from "./timezone";
 
 export async function processMemoryTurn(turnId: string | null = null) {
   const db = createServerAdminClient();
@@ -21,9 +33,13 @@ export async function processMemoryTurn(turnId: string | null = null) {
       .eq("user_id", turn.user_id)
       .maybeSingle();
     if (pref.error) throw Error("Memory settings unavailable");
+
     let result: Record<string, unknown> = { facts: [], people: [] };
+    let appliedFacts: Array<ValidatedFact & { resolvedSummary: string; resolvedImportance: number }> = [];
+    let appliedPeople: ValidatedPerson[] = [];
+
     if (!turn.excluded && pref.data?.memory_enabled !== false) {
-      const [rows, keys] = await Promise.all([
+      const [rows, existingFactRows, profileRow, historyResult] = await Promise.all([
         db
           .from("chat_messages")
           .select("id,role,content")
@@ -31,20 +47,42 @@ export async function processMemoryTurn(turnId: string | null = null) {
           .in("id", [turn.user_message_id, turn.assistant_message_id]),
         db
           .from("memory_summaries")
-          .select("memory_key")
+          .select("memory_key,summary")
           .eq("companion_id", turn.companion_id)
           .not("memory_key", "is", null)
           .order("updated_at", { ascending: false })
-          .limit(80),
+          .limit(60),
+        db
+          .from("user_profiles")
+          .select("profile")
+          .eq("companion_id", turn.companion_id)
+          .maybeSingle(),
+        db.rpc("turn_history", { p_turn: turn.id, p_user: turn.user_id }),
       ]);
-      if (rows.error || keys.error) throw Error("Sources unavailable");
+      if (rows.error || existingFactRows.error) throw Error("Sources unavailable");
       const user = rows.data.find(
-        (m) => m.role === "user" && m.id === turn.user_message_id,
+        (m: any) => m.role === "user" && m.id === turn.user_message_id,
       );
       const assistant = rows.data.find(
-        (m) => m.role === "assistant" && m.id === turn.assistant_message_id,
+        (m: any) => m.role === "assistant" && m.id === turn.assistant_message_id,
       );
       if (!user || !assistant) throw Error("Invalid sources");
+
+      const recentContext = ((historyResult.data || []) as Array<{ role: string; content: string }>)
+        .slice(0, 4)
+        .reverse()
+        .map((m) => ({ role: m.role, content: String(m.content || "").slice(0, 300) }));
+      const recentContextText = recentContext.map((m) => m.content).join("\n");
+
+      const currentProfile =
+        profileRow.data?.profile && typeof profileRow.data.profile === "object"
+          ? (profileRow.data.profile as Record<string, unknown>)
+          : {};
+      const existingPeople = normalizePeopleList(currentProfile.important_people);
+      const existingFacts = (existingFactRows.data || [])
+        .filter((x: any) => typeof x.memory_key === "string" && typeof x.summary === "string")
+        .map((x: any) => ({ key: x.memory_key as string, summary: (x.summary as string).slice(0, 160) }));
+
       const guarded = await withGenerationGuard(
         turn.user_id,
         async () => {
@@ -59,10 +97,15 @@ export async function processMemoryTurn(turnId: string | null = null) {
                 {
                   role: "user",
                   content: JSON.stringify({
+                    recentContext,
                     user: user.content,
                     assistant: assistant.content,
                     locale: turn.locale,
-                    existingKeys: keys.data.map((x) => x.memory_key),
+                    existingFacts,
+                    existingPeople: existingPeople.map((p) => ({
+                      name: p.name,
+                      ...(p.relation ? { relation: p.relation } : {}),
+                    })),
                   }),
                 },
               ],
@@ -72,18 +115,35 @@ export async function processMemoryTurn(turnId: string | null = null) {
           const extracted = validatedExtraction(
             JSON.parse(completion.choices[0]?.message.content || "null"),
             user.content,
+            {
+              existingPeopleNames: existingPeople.map((p) => p.name),
+              recentContextText,
+            },
           );
           const facts = await Promise.all(
             extracted.facts.map(async (fact) => {
-              const vec = await embedText(fact.quote, 2500);
+              const resolvedSummary = fact.summary || fact.quote;
+              const resolvedImportance = resolveFactImportance(fact);
+              const vec = await embedText(resolvedSummary, 2500);
               return {
                 ...fact,
+                summary: resolvedSummary,
+                importance: resolvedImportance,
                 embedding: vec?.length === 1024 ? JSON.stringify(vec) : null,
               };
             }),
           );
-          const eventVector = extracted.event ? await embedText(extracted.event.description,2500) : null;
-          const event = extracted.event && {...extracted.event, embedding:eventVector?.length===1024 ? JSON.stringify(eventVector) : null};
+          appliedFacts = facts.map((f) => ({
+            ...f,
+            resolvedSummary: f.summary,
+            resolvedImportance: f.importance,
+          }));
+          appliedPeople = extracted.people;
+          const eventVector = extracted.event ? await embedText(extracted.event.description, 2500) : null;
+          const event = extracted.event && {
+            ...extracted.event,
+            embedding: eventVector?.length === 1024 ? JSON.stringify(eventVector) : null,
+          };
           result = { ...extracted, facts, event };
           return new Response(null, { status: 204 });
         },
@@ -105,12 +165,116 @@ export async function processMemoryTurn(turnId: string | null = null) {
       }
       if (!guarded.ok) throw Error("Generation guard unavailable");
     }
+
     const saved = await db.rpc("apply_turn_memory", {
       p_id: turn.id,
       p_lease: turn.job_lease,
       p_result: result,
     });
     if (saved.error) throw Error("Could not apply memory");
+
+    // Backward-compatible sync when DB is still on v1 apply_turn_memory:
+    // ensures clean `summary` and proper `importance` (instead of default 1) take effect immediately.
+    if (!turn.excluded && pref.data?.memory_enabled !== false && appliedFacts.length > 0) {
+      await Promise.allSettled(
+        appliedFacts.map((fact) =>
+          db
+            .from("memory_summaries")
+            .update({
+              summary: fact.resolvedSummary,
+              importance: fact.resolvedImportance,
+            })
+            .eq("companion_id", turn.companion_id)
+            .eq("memory_key", fact.key)
+            .eq("source_message_id", turn.user_message_id),
+        ),
+      );
+    }
+
+    // Merge people updates (including follow-ups on existing people, relations, and clean summaries).
+    if (!turn.excluded && pref.data?.memory_enabled !== false && appliedPeople.length > 0) {
+      try {
+        const [tier, profileRow] = await Promise.all([
+          getAdminMembershipTier(db, turn.user_id),
+          db.from("user_profiles").select("profile").eq("companion_id", turn.companion_id).maybeSingle(),
+        ]);
+        if (!profileRow.error) {
+          const currentProfile =
+            profileRow.data?.profile && typeof profileRow.data.profile === "object"
+              ? (profileRow.data.profile as Record<string, unknown>)
+              : {};
+          const merged = mergeExtractedPeople(
+            currentProfile.important_people,
+            appliedPeople.map((p) => ({
+              name: p.name,
+              quote: p.summary || p.quote,
+              relation: p.relation,
+            })),
+            {
+              sourceMessageId: turn.user_message_id || null,
+              nowIso: turn.created_at || new Date().toISOString(),
+              maxPeople: importantPeopleLimit(tier),
+            },
+          );
+          if (merged.changed) {
+            await db
+              .from("user_profiles")
+              .upsert(
+                {
+                  companion_id: turn.companion_id,
+                  profile: {
+                    ...currentProfile,
+                    important_people: serializePeopleList(merged.people),
+                  },
+                },
+                { onConflict: "companion_id" },
+              );
+          }
+        }
+      } catch {
+        // Non-fatal: primary turn memory is already committed.
+      }
+    }
+
+    // Record lightweight longitudinal emotion snapshot for Multidimensional Memory's Mood Weather.
+    const extractedEmotion = (result as { emotion?: { valence?: unknown; arousal?: unknown } }).emotion;
+    if (
+      !turn.excluded &&
+      pref.data?.memory_enabled !== false &&
+      extractedEmotion &&
+      typeof extractedEmotion.valence === "number" &&
+      typeof extractedEmotion.arousal === "number" &&
+      Number.isFinite(extractedEmotion.valence) &&
+      Number.isFinite(extractedEmotion.arousal)
+    ) {
+      try {
+        const tzRow = await db
+          .from("user_settings")
+          .select("timezone")
+          .eq("user_id", turn.user_id)
+          .maybeSingle();
+        const tz = tzRow.data?.timezone || "UTC";
+        const turnDate = turn.created_at ? new Date(turn.created_at) : new Date();
+        const { localDate, hour } = getLocalDateAndHour(turnDate, tz);
+        const isLateNight = hour >= 23 || hour < 5;
+        const clampedValence = Math.max(-1, Math.min(1, extractedEmotion.valence));
+        const clampedArousal = Math.max(0, Math.min(1, extractedEmotion.arousal));
+        await db.from("emotion_snapshots").insert({
+          companion_id: turn.companion_id,
+          user_id: turn.user_id,
+          local_date: localDate,
+          valence: clampedValence,
+          arousal: clampedArousal,
+          weather_code: classifyMoodWeather(clampedValence, clampedArousal, isLateNight),
+          hour_of_day: hour,
+          is_late_night: isLateNight,
+          source_message_id: turn.user_message_id || null,
+        });
+      } catch {
+        // Non-fatal: works seamlessly if emotion_snapshots migration is not yet applied.
+      }
+    }
+
     await recordProductEvent(db, turn.user_id, "memory_extract_completed", {
       companionId: turn.companion_id,
       locale: turn.locale,

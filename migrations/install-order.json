@@ -17,5 +17,9 @@
   "migrations/relationship_membership_plans.sql",
   "migrations/companion_profiles_and_diagnostics.sql",
   "migrations/launch_security.sql",
-  "migrations/trusted_memory.sql"
+  "migrations/trusted_memory.sql",
+  "migrations/memory_system_v2.sql",
+  "migrations/dream_cognitive_layer.sql",
+  "migrations/letters_v2.sql",
+  "migrations/multidimensional_memory_v1.sql"
 ]

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizedJob } from "@/lib/job-auth";
 import { runNightlyJobs } from "@/lib/dream-nightly";
+import { runLetterAutoCandidates } from "@/lib/letter-generation";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -14,7 +15,13 @@ async function run(req: Request) {
 
   try {
     const summary = await runNightlyJobs();
-    return NextResponse.json({ ok: true, ...summary });
+    let letters: Awaited<ReturnType<typeof runLetterAutoCandidates>> | null = null;
+    try {
+      letters = await runLetterAutoCandidates();
+    } catch (letterError) {
+      console.error("[nightly] letter candidate scan failed", letterError instanceof Error ? letterError.message : "unknown error");
+    }
+    return NextResponse.json({ ok: true, ...summary, letters });
   } catch (error) {
     console.error("[nightly] scheduler failed", error instanceof Error ? error.message : "unknown error");
     return NextResponse.json({ error: "夜间任务执行失败" }, { status: 500 });

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Newsreader } from "next/font/google";
+import { Inter, Newsreader, Noto_Serif_SC } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
 import { MembershipProvider } from "@/components/membership-provider";
@@ -14,7 +14,15 @@ const inter = Inter({
 
 const newsreader = Newsreader({
   subsets: ["latin"],
+  style: ["normal", "italic"],
   variable: "--font-newsreader",
+  display: "swap",
+});
+
+const notoSerifSC = Noto_Serif_SC({
+  weight: ["400", "500", "600"],
+  preload: false,
+  variable: "--font-noto-serif-sc",
   display: "swap",
 });
 
@@ -43,7 +51,7 @@ export const metadata: Metadata = {
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    title: "Amara",
+    title,
     statusBarStyle: "default",
   },
   icons: {
@@ -55,6 +63,7 @@ export const metadata: Metadata = {
   },
   other: {
     "mobile-web-app-capable": "yes",
+    "google": "notranslate",
     "waffo-verify": "e380c83311d7ed59ed0b12f763e69006",
   },
 };
@@ -66,14 +75,19 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className={`${inter.variable} ${newsreader.variable} min-h-screen antialiased`}>
-        <AuthProvider>
-          <MembershipProvider>
-            <LocaleProvider>{children}</LocaleProvider>
-          </MembershipProvider>
-        </AuthProvider>
-        <PwaRegister />
+    <html lang="en" translate="no" className="notranslate" suppressHydrationWarning>
+      <body
+        suppressHydrationWarning
+        className={`${inter.variable} ${newsreader.variable} ${notoSerifSC.variable} notranslate min-h-screen antialiased`}
+      >
+        <div id="amara-root">
+          <AuthProvider>
+            <MembershipProvider>
+              <LocaleProvider>{children}</LocaleProvider>
+            </MembershipProvider>
+          </AuthProvider>
+          <PwaRegister />
+        </div>
       </body>
     </html>
   );

@@ -1,4 +1,5 @@
 import type { PersonaLocale } from "@/lib/amara-persona";
+import type { Locale } from "@/lib/i18n";
 
 export type LetterMilestoneConfig = {
   key: string;
@@ -6,12 +7,13 @@ export type LetterMilestoneConfig = {
   minimumUserMessages: number;
   minimumSubstantiveUserMessages: number;
   minimumContextRecords: number;
+  minimumDaysTogether?: number;
 };
 
 /**
  * Conservative internal defaults, not a sending schedule. Product can tune these
  * later without changing table or API contracts. Only one new milestone is
- * considered per automatic candidate run, and automatic runs are env-gated.
+ * considered per automatic candidate run.
  */
 export const LETTER_MILESTONES: readonly LetterMilestoneConfig[] = [
   { key: "getting-acquainted", minimumStage: 12, minimumUserMessages: 4, minimumSubstantiveUserMessages: 2, minimumContextRecords: 0 },
@@ -19,6 +21,26 @@ export const LETTER_MILESTONES: readonly LetterMilestoneConfig[] = [
   { key: "shared-story", minimumStage: 55, minimumUserMessages: 18, minimumSubstantiveUserMessages: 8, minimumContextRecords: 2 },
   { key: "deepening-bond", minimumStage: 80, minimumUserMessages: 30, minimumSubstantiveUserMessages: 12, minimumContextRecords: 3 },
 ] as const;
+
+export const ANNIVERSARY_MILESTONES: readonly LetterMilestoneConfig[] = [
+  { key: "anniversary-days-30", minimumStage: 15, minimumUserMessages: 10, minimumSubstantiveUserMessages: 4, minimumContextRecords: 2, minimumDaysTogether: 30 },
+  { key: "anniversary-days-100", minimumStage: 35, minimumUserMessages: 24, minimumSubstantiveUserMessages: 10, minimumContextRecords: 4, minimumDaysTogether: 100 },
+] as const;
+
+export const OPEN_WHEN_PRESETS: Record<Locale, readonly string[]> = {
+  zh: [
+    "在我熬夜崩溃时拆开",
+    "在我感到孤独的凌晨拆开",
+    "在面试或重要考验前拆开",
+    "在我自我怀疑、觉得不够好时拆开",
+  ],
+  en: [
+    "Open when I’m overwhelmed late at night",
+    "Open when I feel lonely at 2 AM",
+    "Open before a big interview or milestone",
+    "Open when I start doubting myself",
+  ],
+};
 
 export type LetterMaterial = {
   userMessageCount: number;
@@ -30,11 +52,16 @@ export type LetterMaterialGate =
   | { eligible: true }
   | {
       eligible: false;
-      reason: "insufficient_stage" | "insufficient_user_messages" | "insufficient_substantive_material" | "insufficient_context";
+      reason:
+        | "insufficient_stage"
+        | "insufficient_user_messages"
+        | "insufficient_substantive_material"
+        | "insufficient_context"
+        | "insufficient_days";
     };
 
 export function getLetterMilestone(key: string): LetterMilestoneConfig | undefined {
-  return LETTER_MILESTONES.find((milestone) => milestone.key === key);
+  return [...LETTER_MILESTONES, ...ANNIVERSARY_MILESTONES].find((milestone) => milestone.key === key);
 }
 
 export function isSubstantiveUserMessage(content: string): boolean {
@@ -60,7 +87,11 @@ export function evaluateLetterMaterial(
   milestone: LetterMilestoneConfig,
   relationshipStage: number,
   material: LetterMaterial,
+  daysTogether?: number,
 ): LetterMaterialGate {
+  if (milestone.minimumDaysTogether !== undefined && (daysTogether ?? 0) < milestone.minimumDaysTogether) {
+    return { eligible: false, reason: "insufficient_days" };
+  }
   if (relationshipStage < milestone.minimumStage) return { eligible: false, reason: "insufficient_stage" };
   if (material.userMessageCount < milestone.minimumUserMessages) return { eligible: false, reason: "insufficient_user_messages" };
   if (material.substantiveUserMessageCount < milestone.minimumSubstantiveUserMessages) {
@@ -77,12 +108,132 @@ export function selectNextLetterMilestone(
   relationshipStage: number,
   material: LetterMaterial,
   existingMilestoneKeys: ReadonlySet<string>,
+  daysTogether?: number,
 ): LetterMilestoneConfig | null {
   for (const milestone of LETTER_MILESTONES) {
     if (existingMilestoneKeys.has(milestone.key)) continue;
-    return evaluateLetterMaterial(milestone, relationshipStage, material).eligible ? milestone : null;
+    return evaluateLetterMaterial(milestone, relationshipStage, material, daysTogether).eligible ? milestone : null;
+  }
+  if (daysTogether !== undefined) {
+    for (const milestone of ANNIVERSARY_MILESTONES) {
+      if (existingMilestoneKeys.has(milestone.key)) continue;
+      if (evaluateLetterMaterial(milestone, relationshipStage, material, daysTogether).eligible) {
+        return milestone;
+      }
+    }
   }
   return null;
+}
+
+export type UrgentCareReason = "overnight_distress" | "quiet_absence";
+
+export function evaluateUrgentCareEligibility({
+  relationshipStage,
+  emotionState,
+  lastActiveAt,
+  lastAnyLetterAt,
+  lastUrgentCareAt,
+  substantiveUserMessageCount,
+  now = new Date(),
+}: {
+  relationshipStage: number;
+  emotionState: Record<string, any> | null | undefined;
+  lastActiveAt: string | null | undefined;
+  lastAnyLetterAt: string | null | undefined;
+  lastUrgentCareAt: string | null | undefined;
+  substantiveUserMessageCount: number;
+  now?: Date;
+}): { eligible: true; reason: UrgentCareReason } | { eligible: false } {
+  const nowMs = now.getTime();
+  if (substantiveUserMessageCount < 4) return { eligible: false };
+
+  // Strict anti-spam cooldowns: at least 14 days between urgent-care letters, 3 days since any letter.
+  if (lastUrgentCareAt && Number.isFinite(Date.parse(lastUrgentCareAt))) {
+    if (nowMs - Date.parse(lastUrgentCareAt) < 14 * 86_400_000) return { eligible: false };
+  }
+  if (lastAnyLetterAt && Number.isFinite(Date.parse(lastAnyLetterAt))) {
+    if (nowMs - Date.parse(lastAnyLetterAt) < 3 * 86_400_000) return { eligible: false };
+  }
+
+  // Trigger 1: High-intensity distress within the past 24 hours.
+  if (emotionState && typeof emotionState === "object") {
+    const valence = typeof emotionState.valence === "number" ? emotionState.valence : null;
+    const arousal = typeof emotionState.arousal === "number" ? emotionState.arousal : null;
+    const updatedAt = typeof emotionState.updated_at === "string" ? Date.parse(emotionState.updated_at) : NaN;
+    if (
+      valence !== null &&
+      arousal !== null &&
+      Number.isFinite(updatedAt) &&
+      nowMs - updatedAt <= 24 * 3_600_000 &&
+      valence <= -0.45 &&
+      arousal >= 0.55
+    ) {
+      return { eligible: true, reason: "overnight_distress" };
+    }
+  }
+
+  // Trigger 2: Established relationship with 5–14 days of quiet absence (gentle check-in, zero guilt).
+  if (relationshipStage >= 15 && lastActiveAt && Number.isFinite(Date.parse(lastActiveAt))) {
+    const daysSilent = (nowMs - Date.parse(lastActiveAt)) / 86_400_000;
+    if (daysSilent >= 5 && daysSilent <= 14) {
+      return { eligible: true, reason: "quiet_absence" };
+    }
+  }
+
+  return { eligible: false };
+}
+
+export interface MemoryCallbackCandidate {
+  id: string;
+  text: string;
+  updated_at?: string | null;
+  created_at?: string | null;
+  importance?: number | null;
+}
+
+/**
+ * Cross-timeline callback selector: deliberately separates older memories (>= 7 days,
+ * preferring 14–120 days old) from recent ones so paid letters evoke deep "you remembered
+ * where I came from" resonance rather than just recapping yesterday.
+ */
+export function selectLongTermCallbackMemories(
+  candidates: MemoryCallbackCandidate[],
+  now = new Date(),
+): {
+  longTermCallbacks: Array<{ id: string; text: string; ageDays: number }>;
+  recentMemories: Array<{ id: string; text: string }>;
+} {
+  const nowMs = now.getTime();
+  const older: Array<{ id: string; text: string; ageDays: number; importance: number }> = [];
+  const recent: Array<{ id: string; text: string; importance: number }> = [];
+
+  for (const item of candidates) {
+    const clean = item.text.trim();
+    if (!clean) continue;
+    const ts = Date.parse(item.updated_at || item.created_at || "");
+    const ageDays = Number.isFinite(ts) ? Math.max(0, Math.round((nowMs - ts) / 86_400_000)) : 0;
+    const importance = Number(item.importance) || 3;
+    if (ageDays >= 7) {
+      older.push({ id: item.id, text: clean, ageDays, importance });
+    } else {
+      recent.push({ id: item.id, text: clean, importance });
+    }
+  }
+
+  // Prefer memories in the 14–120 day sweet spot, ranked by importance.
+  older.sort((a, b) => {
+    const aSweet = a.ageDays >= 14 && a.ageDays <= 120 ? 1 : 0;
+    const bSweet = b.ageDays >= 14 && b.ageDays <= 120 ? 1 : 0;
+    if (aSweet !== bSweet) return bSweet - aSweet;
+    return b.importance - a.importance || b.ageDays - a.ageDays;
+  });
+
+  recent.sort((a, b) => b.importance - a.importance);
+
+  return {
+    longTermCallbacks: older.slice(0, 4).map(({ id, text, ageDays }) => ({ id, text, ageDays })),
+    recentMemories: recent.slice(0, 4).map(({ id, text }) => ({ id, text })),
+  };
 }
 
 export function normalizeLetterLocale(locale: string | null | undefined): PersonaLocale {

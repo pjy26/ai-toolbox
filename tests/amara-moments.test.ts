@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { amaraMomentText } from "../lib/amara-moments";
+import { amaraMomentText, momentTypeLabel, normalizeMomentType } from "../lib/amara-moments";
 
 const legacyZh = amaraMomentText("用户提到最近睡眠很差，陪伴角色表达关心并靠近。", "p", "zh");
 assert.equal(legacyZh, "p告诉我最近睡眠很差，我表达关心并靠近。");
@@ -15,7 +15,13 @@ assert.equal(legacyEn, "Alex shared a fear; I listened.");
 assert.ok(!legacyEn.includes("user"));
 assert.ok(!legacyEn.includes("companion"));
 
+assert.equal(normalizeMomentType("support"), "support");
+assert.equal(normalizeMomentType("unknown"), null);
+assert.equal(momentTypeLabel("support", "zh"), "被接住的时刻");
+assert.equal(momentTypeLabel("milestone", "en"), "Milestone");
+
 console.log("✓ Legacy Chinese summaries become Amara’s first-person words without generic prefixes");
 console.log("✓ Existing first-person monologues remain unchanged");
 console.log("✓ Legacy English role labels use the same first-person rule");
-console.log("\n3/3 Amara moment tests passed.");
+console.log("✓ Moment event types localize cleanly");
+console.log("\n4/4 Amara moment tests passed.");

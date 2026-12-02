@@ -1,4 +1,5 @@
 import { dedupeMemoryEntries, isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
+import { classifyMemoryCategory, type MemoryCategoryId } from "@/lib/memory-categories";
 
 export const PROFILE_MEMORY_PREFIX = "profile_";
 
@@ -8,9 +9,14 @@ export type ConsoleMemoryRecord = {
   summary: string;
   importance: number;
   source_session_id: string | null;
+  memory_key?: string | null;
+  profile_section?: string | null;
+  category: MemoryCategoryId;
   revision?: number;
   provenance?: string;
   source_message_id?: string | null;
+  is_pinned?: boolean;
+  pinned_at?: string | null;
   created_at: string;
   updated_at: string;
   expectedValue?: unknown;
@@ -50,6 +56,13 @@ function flattenProfile(companionId: string, profile: Record<string, unknown>, t
   const add = (path: ProfilePath, summary: string) => {
     const clean = summary.trim();
     if (!isUserScopedMemoryText(clean)) return;
+    const section = typeof path[0] === "string" ? path[0] : null;
+    const keyPart = typeof path[1] === "string" ? path[1] : null;
+    const syntheticKey = section === "basic_info" && keyPart
+      ? `background.${keyPart}`
+      : section === "preferences" && keyPart
+        ? `preference.${keyPart}`
+        : null;
     records.push({
       expectedValue: path.reduce<any>((value, key) => value?.[key],profile),
       id: profileMemoryId(companionId, path),
@@ -57,6 +70,9 @@ function flattenProfile(companionId: string, profile: Record<string, unknown>, t
       summary: clean.slice(0, 4000),
       importance: 3,
       source_session_id: null,
+      memory_key: syntheticKey,
+      profile_section: section,
+      category: classifyMemoryCategory({ summary: clean, memory_key: syntheticKey, profile_section: section }),
       created_at: timestamp,
       updated_at: timestamp,
       record_type: "profile",
@@ -90,12 +106,24 @@ export async function listMemoryRecords(
   if (!companionIds.length) return [];
   const candidateLimit = previewSize ? Math.min(200, previewSize * 3) : 200;
   const [summaryResult, profileResult] = await Promise.all([
-    supabase
-      .from("memory_summaries")
-      .select("id, companion_id, summary, importance, source_session_id, source_message_id, provenance, revision, created_at, updated_at")
-      .in("companion_id", companionIds)
-      .order("updated_at", { ascending: false })
-      .limit(candidateLimit),
+    (async () => {
+      const rich = await supabase
+        .from("memory_summaries")
+        .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, created_at, updated_at")
+        .in("companion_id", companionIds)
+        .order("updated_at", { ascending: false })
+        .limit(candidateLimit);
+      if (!rich.error) return rich;
+      if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
+        return supabase
+          .from("memory_summaries")
+          .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, created_at, updated_at")
+          .in("companion_id", companionIds)
+          .order("updated_at", { ascending: false })
+          .limit(candidateLimit);
+      }
+      return rich;
+    })(),
     supabase
       .from("user_profiles")
       .select("companion_id, profile, updated_at")
@@ -108,12 +136,18 @@ export async function listMemoryRecords(
     .filter((memory) => isUserScopedMemoryText(memory.summary))
     .map((memory) => ({
       ...memory,
+      memory_key: typeof memory.memory_key === "string" ? memory.memory_key : null,
+      profile_section: null,
+      is_pinned: Boolean(memory.is_pinned),
+      pinned_at: typeof memory.pinned_at === "string" ? memory.pinned_at : null,
+      category: classifyMemoryCategory({ summary: memory.summary, memory_key: memory.memory_key }),
       record_type: "summary" as const,
     }));
   const visibleSummaries = dedupeMemoryEntries(
     summaries,
     (memory) => memory.summary,
-    (memory) => isExpiredTransientMemory(memory.summary, memory.updated_at || memory.created_at, now),
+    // Pinned core memories never expire from visibility.
+    (memory) => !memory.is_pinned && isExpiredTransientMemory(memory.summary, memory.updated_at || memory.created_at, now),
   );
   const profileRecords = ((profileResult.data || []) as any[]).flatMap((row) => flattenProfile(
     row.companion_id,

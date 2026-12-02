@@ -14,6 +14,21 @@ test("extraction preserves negation and cannot quote the assistant or a fragment
     "Lives in London",
   ].map((quote, index) => ({ key: "fact" + index, quote }));
   assert.deepEqual(validatedExtraction({ facts }, user).facts, [facts[1]]);
+
+  const peopleExtraction = validatedExtraction(
+    {
+      facts: [],
+      people: [
+        { name: "林琳", relation: "妹妹", quote: "我妹妹林琳昨天刚搬完家。" },
+        { name: "阿哲", relation: "编造的关系", quote: "阿哲今天请我喝咖啡。" },
+      ],
+    },
+    "我妹妹林琳昨天刚搬完家。阿哲今天请我喝咖啡。",
+  );
+  assert.deepEqual(peopleExtraction.people, [
+    { name: "林琳", relation: "妹妹", quote: "我妹妹林琳昨天刚搬完家。" },
+    { name: "阿哲", quote: "阿哲今天请我喝咖啡。" },
+  ]);
 });
 
 test("failed persistence never delivers model text or DONE", async () => {

@@ -4,7 +4,9 @@ import { useState, useRef, useEffect, useCallback, Suspense } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Send, User, Crown, LogOut, ChevronRight, X } from "lucide-react";
+import { Send, User, Crown, LogOut, ChevronRight, Mail, MoonStar, X } from "lucide-react";
+import { type Dream } from "@/components/amara-ui";
+import { type LetterDetail } from "@/lib/letter";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { readSavedReply } from "@/lib/chat-reply";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
@@ -69,6 +71,8 @@ function ChatInner() {
   const [quota, setQuota] = useState<Quota | null>(null);
   const [showPaywall, setShowPaywall] = useState(false);
   const [showMyDrawer, setShowMyDrawer] = useState(false);
+  const [dreamContext, setDreamContext] = useState<Dream | null>(null);
+  const [letterContext, setLetterContext] = useState<LetterDetail | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sendError,setSendError] = useState("");
@@ -96,6 +100,52 @@ function ChatInner() {
   useEffect(() => {
     if (showPaywall) void trackProductEvent("paywall_viewed", { companionId: companion?.id, locale });
   }, [showPaywall]);
+
+  const dreamIdParam = params.get("dream");
+  useEffect(() => {
+    if (!dreamIdParam || !userId) return;
+    let active = true;
+    fetch(`/api/dreams/${encodeURIComponent(dreamIdParam)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.dream) return;
+        const d = data.dream as Dream;
+        setDreamContext(d);
+        const title = d.title || (localeRef.current === "zh" ? "那场梦" : "that dream");
+        setInput((prev) =>
+          prev.trim()
+            ? prev
+            : fillCopy(chatCopy[localeRef.current].dreamStarter, { title }),
+        );
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [dreamIdParam, userId]);
+
+  const letterIdParam = params.get("letter");
+  const letterQuoteParam = params.get("quote");
+  useEffect(() => {
+    if (!letterIdParam || !userId) return;
+    let active = true;
+    fetch(`/api/letters/${encodeURIComponent(letterIdParam)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.letter) return;
+        const letter = data.letter as LetterDetail;
+        setLetterContext(letter);
+        const title = letter.title || (localeRef.current === "zh" ? "那封信" : "your letter");
+        const cleanQuote = letterQuoteParam ? letterQuoteParam.trim().slice(0, 120) : "";
+        setInput((prev) =>
+          prev.trim()
+            ? prev
+            : cleanQuote
+              ? fillCopy(chatCopy[localeRef.current].letterQuoteStarter, { title, quote: cleanQuote })
+              : fillCopy(chatCopy[localeRef.current].letterStarter, { title }),
+        );
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [letterIdParam, letterQuoteParam, userId]);
 
   /* ── 初始化 ── */
   // 主动消息去重锁 + 当前 session 指针：均落 sessionStorage + companion_id 维度。
@@ -278,10 +328,14 @@ function ChatInner() {
       };
       remember(sessionId);
       const base = retry && before.at(-1)?.role === "user" && before.at(-1)?.content === text ? before.slice(0,-1) : before;
+      const activeDream = dreamContext;
+      const activeLetter = letterContext;
+      setDreamContext(null);
+      setLetterContext(null);
       setMessages([...base,{role:"user",content:text},{role:"assistant",content:""}]);
       const response = await fetch("/api/companion",{
         method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
-        body:JSON.stringify({message:text,companion_id:companion.id,session_id:sessionId,client_turn_id:id,
+        body:JSON.stringify({message:text,companion_id:companion.id,session_id:sessionId,dream_id:activeDream?.id || undefined,letter_id:activeLetter?.id || undefined,client_turn_id:id,
           locale:localeRef.current,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}),
       });
       if (!response.ok || !response.body) {
@@ -469,6 +523,42 @@ function ChatInner() {
       {/* 输入框 */}
       <div className="relative z-10 shrink-0 border-t border-[#DED7CC]/70 px-3 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-[max(18px,env(safe-area-inset-bottom))] sm:pt-4" style={{ background: "rgba(241,236,228,0.88)", backdropFilter: "blur(18px)", WebkitBackdropFilter: "blur(18px)" }}>
         <div className="pointer-events-none absolute -top-5 left-0 right-0 h-5" style={{ background: "linear-gradient(180deg, transparent, rgba(241,236,228,0.88))" }} />
+        {dreamContext && (
+          <div className="mx-auto mb-2.5 flex w-full max-w-[720px] items-center justify-between gap-3 rounded-xl border border-[#d9c3b3] bg-[#faf2e8] px-3.5 py-2 text-xs text-[#6f483b]">
+            <span className="flex min-w-0 items-center gap-2">
+              <MoonStar className="h-3.5 w-3.5 shrink-0 text-[#a34f3d]" aria-hidden="true" />
+              <span className="truncate font-medium">
+                {copy.dreamBadge} · {dreamContext.title || (locale === "zh" ? "无题梦境" : "Untitled Dream")}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setDreamContext(null)}
+              aria-label={copy.cancel}
+              className="shrink-0 rounded-full p-1 text-[#8a6a5c] hover:bg-[#efe2d4] hover:text-[#5c362a]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+        {letterContext && (
+          <div className="mx-auto mb-2.5 flex w-full max-w-[720px] items-center justify-between gap-3 rounded-xl border border-[#d9c3b3] bg-[#fffaf1] px-3.5 py-2 text-xs text-[#6f483b]">
+            <span className="flex min-w-0 items-center gap-2">
+              <Mail className="h-3.5 w-3.5 shrink-0 text-[#a34f3d]" aria-hidden="true" />
+              <span className="truncate font-medium">
+                {copy.letterBadge} · {letterContext.title}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setLetterContext(null)}
+              aria-label={copy.cancel}
+              className="shrink-0 rounded-full p-1 text-[#8a6a5c] hover:bg-[#efe2d4] hover:text-[#5c362a]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         <div className="mx-auto flex w-full max-w-[720px] items-center rounded-[22px] border border-[#D8CFC2] bg-[#FFFDF8] shadow-[0_4px_20px_rgba(91,65,47,0.05)] transition duration-200 focus-within:border-[#B87964] focus-within:ring-4 focus-within:ring-[#A34F3D]/10">
           <input
             value={input}

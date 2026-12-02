@@ -18,6 +18,31 @@ export const RETRIEVAL_PARAMS = {
 // 用户消息 < 8 字（"嗯""好的"这种）跳过 embedding 检索，省一次 API 往返
 export const SHORT_MESSAGE_THRESHOLD = 8;
 
+const PURE_FILLER_PATTERN =
+  /^(?:嗯+|哦+|噢+|啊+|好+|好的|好呀|好哒|行|行吧|可以|知道了|明白|收到|哈哈+|呵呵+|嘿嘿+|嗯嗯|ok+|okay|yep|yeah|yes|no|nope|haha+|lol|thx|thanks|谢谢)[。！!~～.…\s]*$/i;
+
+/**
+ * Builds a context-aware query for semantic recall.
+ * Pure acknowledgement fillers ("嗯", "好的", "ok") skip embedding; short topical
+ * replies ("饿了", "不想去了", "她安顿好了") borrow the previous assistant message
+ * so vector search still sees the active topic.
+ */
+export function buildRecallQuery(
+  message: string,
+  recentHistory: Array<{ role: string; content: string }> = [],
+): string {
+  const clean = (message || "").trim();
+  if (!clean) return "";
+  if (PURE_FILLER_PATTERN.test(clean)) return "";
+  if (clean.length >= 24) return clean;
+  const previousTurn = [...recentHistory]
+    .reverse()
+    .find((item) => item.role === "assistant" && typeof item.content === "string" && item.content.trim());
+  if (!previousTurn) return clean;
+  const contextSnippet = previousTurn.content.trim().slice(0, 120);
+  return `${contextSnippet}\n${clean}`;
+}
+
 // 主链路 embedding 超时：宁可降级也不能拖垮聊天首 token
 export const MAIN_TIMEOUT_MS = 2000;
 

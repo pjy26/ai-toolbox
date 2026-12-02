@@ -118,18 +118,29 @@ export function useLocale() {
   return context;
 }
 
-export function LocaleToggle({ className = "" }: { className?: string }) {
+export function LocaleToggle({
+  className = "",
+  tone = "light",
+}: {
+  className?: string;
+  tone?: "light" | "dark";
+}) {
   const { locale, setLocale, t } = useLocale();
   const options: { value: Locale; label: string }[] = [
     { value: "en", label: "EN" },
     { value: "zh", label: "中文" },
   ];
+  const isDark = tone === "dark";
 
   return (
     <div
       role="group"
       aria-label={t.common.language}
-      className={`inline-flex shrink-0 items-center rounded-full border border-black/[0.06] bg-[#eeeae3] p-1 shadow-inner ${className}`}
+      className={`inline-flex shrink-0 items-center rounded-full border p-1 transition-colors duration-300 ${
+        isDark
+          ? "border-white/15 bg-white/[0.08]"
+          : "border-black/[0.06] bg-[#eeeae3] shadow-inner"
+      } ${className}`}
     >
       {options.map((option) => {
         const selected = locale === option.value;
@@ -140,7 +151,15 @@ export function LocaleToggle({ className = "" }: { className?: string }) {
             aria-pressed={selected}
             aria-label={option.value === "en" ? "Use English everywhere" : "全站使用中文"}
             onClick={() => { if (!selected) setLocale(option.value); }}
-            className={`flex min-h-9 items-center justify-center rounded-full px-3 text-[11px] font-medium transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9e4323] ${selected ? "bg-[#fdfcfa] text-[#83371d] shadow-[0_2px_8px_rgba(28,25,23,0.08)]" : "text-[#78716c] hover:text-[#1c1917]"}`}
+            className={`flex min-h-8 items-center justify-center rounded-full px-3 text-[11px] font-medium transition-[background-color,color,box-shadow] duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c46a4d] ${
+              selected
+                ? isDark
+                  ? "bg-[#f3ece2] text-[#211d1a]"
+                  : "bg-[#fdfcfa] text-[#83371d] shadow-[0_2px_8px_rgba(28,25,23,0.08)]"
+                : isDark
+                  ? "text-[#b6afa4] hover:text-[#f5efe6]"
+                  : "text-[#78716c] hover:text-[#1c1917]"
+            }`}
           >
             {option.label}
           </button>

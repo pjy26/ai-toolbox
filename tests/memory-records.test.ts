@@ -49,6 +49,9 @@ async function main() {
   assert.ok(!texts.some((text) => text.includes("陪伴角色")), "Companion interactions and inferences stay out of About You");
   assert.ok(!texts.some((text) => text.includes("Lin")), "People stay in their dedicated console section");
   assert.ok(records.every((record) => record.record_type === "summary" || record.record_type === "profile"));
+  assert.equal(records.find((r) => r.summary === "drink: Iced americano")?.category, "lifestyle");
+  assert.equal(records.find((r) => r.summary === "Preparing a presentation")?.category, "ongoing");
+  assert.equal(records.find((r) => r.summary === "city: Shanghai")?.category, "background");
 
   const preference = records.find((record) => record.summary === "drink: Iced americano")!;
   assert.deepEqual(parseProfileMemoryId(preference.id), { companionId, path: ["preferences", "drink"] });

@@ -7,6 +7,21 @@ import {
   type PersonaType,
 } from "./amara-persona";
 
+export interface DreamPromptContext {
+  title?: string | null;
+  content: string;
+  local_date?: string | null;
+  emotional_theme?: string | null;
+}
+
+export interface LetterPromptContext {
+  title: string;
+  content: string;
+  written_setting?: string | null;
+  emotional_tag?: string | null;
+  created_at?: string | null;
+}
+
 export interface LoverPromptConfig {
   locale: PersonaLocale;
   persona: PersonaType;
@@ -23,6 +38,16 @@ export interface LoverPromptConfig {
   live_state?: { current_activity?: string; mood?: string; last_topic?: string } | null;
   events_text?: string;
   veto_text?: string;
+  user_authored_care?: string;
+  pinned_memories?: string;
+  ongoing_text?: string;
+  background_text?: string;
+  people_text?: string;
+  understanding_anchor?: string | null;
+  dream_residue?: string | null;
+  dream_context?: DreamPromptContext | null;
+  letter_residue?: string | null;
+  letter_context?: LetterPromptContext | null;
 }
 
 export interface GreetingPromptConfig {
@@ -37,6 +62,7 @@ export interface GreetingPromptConfig {
   user_profile: string;
   memory_summaries: string;
   is_member: boolean;
+  dream_hook?: string | null;
 }
 
 /** Gender is a small expression module, never a separate personality or memory policy. */
@@ -214,7 +240,76 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
     live_state,
     events_text,
     veto_text,
+    user_authored_care,
+    pinned_memories,
+    ongoing_text,
+    background_text,
+    people_text,
+    understanding_anchor,
+    dream_residue,
+    dream_context,
+    letter_residue,
+    letter_context,
   } = config;
+
+  const dreamContentParts: string[] = [];
+  if (typeof dream_residue === "string" && dream_residue.trim()) {
+    dreamContentParts.push(dream_residue.trim());
+  }
+  if (dream_context?.content) {
+    dreamContentParts.push(
+      locale === "en"
+        ? `User explicitly opened this chat from your Dream${dream_context.local_date ? ` (${dream_context.local_date})` : ""}${dream_context.title ? ` "${dream_context.title}"` : ""}:\n${dream_context.content}`
+        : `TA 主动从你写过的梦境${dream_context.local_date ? `（${dream_context.local_date}）` : ""}${dream_context.title ? `《${dream_context.title}》` : ""}点进来聊：\n${dream_context.content}`,
+    );
+  }
+
+  const dreamBlock = dreamContentParts.length > 0
+    ? (locale === "en"
+        ? `\n<subconscious_dream_residue>\n  <warning>The following is dream imagination, NOT a real-world fact or event. Never recite it as reality or let it drift your everyday tone into forced melodrama. Use it only as a subtle emotional undercurrent today, or respond warmly when the user brings up the dream or its symbols.</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>\n`
+        : `\n<subconscious_dream_residue>\n  <warning>以下是你做过的梦境想象，并非真实发生过的事实。切勿将其当作现实经历复述，也不要因此把日常对话拉偏成强行抒情；仅作为今天潜意识里的情绪底色，或在对方主动聊起这场梦或相关意象时自然回应。</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>\n`)
+    : "";
+
+  const letterContentParts: string[] = [];
+  if (typeof letter_residue === "string" && letter_residue.trim()) {
+    letterContentParts.push(letter_residue.trim());
+  }
+  if (letter_context?.content) {
+    const settingNote = letter_context.written_setting
+      ? (locale === "en" ? ` (setting: ${letter_context.written_setting})` : `（写信当下：${letter_context.written_setting}）`)
+      : "";
+    letterContentParts.push(
+      locale === "en"
+        ? `User opened this chat directly from your letter "${letter_context.title}"${settingNote}. Words wrapped in ~~...~~ were thoughts you hesitated and crossed out:\n${letter_context.content}`
+        : `TA 主动从你写过的信《${letter_context.title}》${settingNote}点进来聊。信里用 ~~...~~ 标出的是你写信时划掉的欲言又止：\n${letter_context.content}`,
+    );
+  }
+
+  const letterBlock = letterContentParts.length > 0
+    ? (locale === "en"
+        ? `\n<letter_memory>\n  <warning>These are letters you personally wrote to the user. Remember them warmly and own any crossed-out thoughts naturally if the user teases or asks about them—never deny writing them, and do not recite them unprompted when chatting about unrelated everyday topics.</warning>\n  <content>\n${letterContentParts.join("\n\n")}\n  </content>\n</letter_memory>\n`
+        : `\n<letter_memory>\n  <warning>以下是你亲笔写给 TA 的信件记忆。如果 TA 主动提起信里的内容、甚至调侃你划掉的那句话，请真实自然地认领和接住（可略带一点不好意思或温柔回应），绝不装作不记得；若 TA 聊别的日常，则保持日常口吻，不要生硬背诵信件。</warning>\n  <content>\n${letterContentParts.join("\n\n")}\n  </content>\n</letter_memory>\n`)
+    : "";
+
+  const understandingBlock = typeof understanding_anchor === "string" && understanding_anchor.trim()
+    ? (locale === "en"
+        ? `\n<understanding_anchor>\n  <note>Living understanding distilled with the user in Multidimensional Memory. Honor these communication & comfort preferences naturally in your replies without reciting them mechanically.</note>\n  <content>\n${understanding_anchor.trim()}\n  </content>\n</understanding_anchor>\n`
+        : `\n<understanding_anchor>\n  <note>以下是你在多维记忆里与 TA 共同确认的理解与安慰偏好。请在日常回应中自然兑现，绝不机械背诵，也不要做出与这里相矛盾的提问。</note>\n  <content>\n${understanding_anchor.trim()}\n  </content>\n</understanding_anchor>\n`)
+    : "";
+
+  const careSectionEn = [
+    user_authored_care
+      ? `Explicit preferences set directly by the user (actively respect these):\n${user_authored_care}`
+      : "",
+    veto_text || "",
+  ].filter(Boolean).join("\n");
+
+  const careSectionZh = [
+    user_authored_care
+      ? `TA 亲手写下的明确相处要求（请稳定遵守，不要当成猜测）：\n${user_authored_care}`
+      : "",
+    veto_text || "",
+  ].filter(Boolean).join("\n");
 
   if (locale === "en") {
     return `# Right now
@@ -231,10 +326,9 @@ ${userGenderBlock(user_gender || "", locale)}
 
 # Supplied information about the user
 Name or nickname: ${nickname ? `${nickname}. Use only this supplied form of address; do not invent another name or pet name. If unsure, omit the address.` : "none supplied; do not invent one."}
-${veto_text ? `\n# Active care constraints\n${veto_text}\nTreat these as behavioral constraints, not conversation topics to recite. Avoid suggestions that conflict with them.\n` : ""}
-Profile records (may be outdated):\n${user_profile || "none supplied"}
+${pinned_memories ? `\n# Core pinned memories (locked by the user — always keep in mind without decay)\n${pinned_memories}\n` : ""}${careSectionEn ? `\n# Active care constraints\n${careSectionEn}\nTreat these as behavioral constraints, not conversation topics to recite. Avoid suggestions that conflict with them.\n` : ""}${ongoing_text ? `\n# Current ongoing matters (check in lightly only when relevant; do not assume unchanged)\n${ongoing_text}\n` : ""}${people_text ? `\n# People in the user's life (use naturally when mentioned; never invent new details)\n${people_text}\n` : ""}${background_text ? `\n# Stable background\n${background_text}\n` : ""}Profile records (may be outdated):\n${user_profile || "none supplied"}
 Memory records (may be outdated):\n${memory_summaries || "none supplied"}
-If little is known, be naturally curious without an interview-style string of questions.
+${understandingBlock}${dreamBlock}${letterBlock}If little is known, be naturally curious without an interview-style string of questions.
 
 Reply to the latest message with warmth, continuity, and natural spoken English.`;
   }
@@ -253,10 +347,9 @@ ${userGenderBlock(user_gender || "", locale)}
 
 # 提供的用户信息
 称呼：${nickname ? `「${nickname}」。只能使用这个已提供的称呼，不自创其他名字或昵称；不确定就省略称呼。` : "暂无，不可自行编造。"}
-${veto_text ? `\n# 当前照顾约束\n${veto_text}\n这些是行为约束，不是要复述的话题。不要提出与它们冲突的建议。\n` : ""}
-档案记录（可能已过期）：\n${user_profile || "（暂无）"}
+${pinned_memories ? `\n# 核心置顶记忆（TA 亲手锁定的重要事实，始终牢记、永不衰减）\n${pinned_memories}\n` : ""}${careSectionZh ? `\n# 当前照顾约束\n${careSectionZh}\n这些是行为约束，不是要复述的话题。不要提出与它们冲突的建议。\n` : ""}${ongoing_text ? `\n# TA 最近正在经历的事（相关时可轻轻关心后续，不默认现状未变）\n${ongoing_text}\n` : ""}${people_text ? `\n# TA 生命中的人（TA 提起时自然承接，绝不编造新细节）\n${people_text}\n` : ""}${background_text ? `\n# 基本底色\n${background_text}\n` : ""}档案记录（可能已过期）：\n${user_profile || "（暂无）"}
 记忆记录（可能已过期）：\n${memory_summaries || "（暂无）"}
-了解不多时保持自然好奇，不要查户口式连环问。
+${understandingBlock}${dreamBlock}${letterBlock}了解不多时保持自然好奇，不要查户口式连环问。
 
 现在承接 TA 的最新消息，用自然口语中文温柔回应。`;
 }
@@ -281,9 +374,11 @@ export function buildGreetingPrompt(config: GreetingPromptConfig): string {
     live_state,
     user_profile,
     memory_summaries,
+    dream_hook,
   } = config;
   // Trial and paid accounts share the same supplied-memory rules.
   const hasMemories = Boolean(user_profile || memory_summaries);
+  const cleanDreamHook = typeof dream_hook === "string" ? dream_hook.trim() : "";
 
   if (locale === "en") {
     return `You are ${companion_name}, an AI companion with a romantic relationship style. Send the opening message now rather than waiting for the user.
@@ -300,6 +395,7 @@ ${personaBlock(persona, locale)}
 
 ${memoryGroundingBlock(locale)}
 ${hasMemories ? `\n# Supplied records\n${memory_summaries}\n${user_profile}\nYou may follow up on at most one relevant record, with clear awareness that it may be outdated.` : `\n# No usable records\nDo not pretend to remember a specific fact or shared experience. Use only the current time and relationship expression.`}
+${cleanDreamHook ? `\n# Optional cue from last night's Dream (imagination, not fact)\n${cleanDreamHook}\nYou may lightly touch this imaginative mood once if it feels natural, without demanding a reply or presenting it as a real event.` : ""}
 
 # Opening-message requirements
 - Exactly one short sentence in natural, conversational English.
@@ -324,6 +420,7 @@ ${personaBlock(persona, locale)}
 
 ${memoryGroundingBlock(locale)}
 ${hasMemories ? `\n# 提供的记录\n${memory_summaries}\n${user_profile}\n最多自然追问一件相关记录，并注意它可能已经过期。` : `\n# 没有可用记录\n不要假装记得具体事实或共同经历，只根据当前时间和关系表达自然开口。`}
+${cleanDreamHook ? `\n# 昨晚梦境的可选延续（创意想象，不是事实）\n${cleanDreamHook}\n如果顺口，可以轻轻带过这份氛围，不强求回应，也不要说成真实发生过的事。` : ""}
 
 # 开场白要求
 - 只能一句简短、自然、口语化的中文。

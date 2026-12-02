@@ -101,13 +101,15 @@ test("clean install and upgrade preserve legacy data; retries, evidence, correct
       );
     };
     await apply(id, [
-      { key: "residence", quote: "I live in Shanghai." },
-      { key: "fake", quote: "Paris" },
+      { key: "residence", quote: "I live in Shanghai.", summary: "Lives in Shanghai", importance: 4 },
+      { key: "fake", quote: "Paris", summary: "Lives in Paris", importance: 5 },
     ]);
     const first = await one(
       "select * from memory_summaries where memory_key='residence'",
     );
     assert.equal(first.source_message_id, t.message_id);
+    assert.equal(first.summary, "Lives in Shanghai");
+    assert.equal(first.importance, 4);
     assert.equal(
       (await rows("select id from memory_summaries where memory_key='fake'"))
         .length,
@@ -116,12 +118,48 @@ test("clean install and upgrade preserve legacy data; retries, evidence, correct
     const queryVector = JSON.stringify([1,...Array(1023).fill(0)]);
     await db.query("update memory_summaries set embedding=$1::vector where id=$2",[queryVector,first.id]);
     const hits=await rows("select summary from match_memory_summaries($1,$2::vector)",[c,queryVector]);
-    assert.equal(hits[0].summary,"I live in Shanghai.");
+    assert.equal(hits[0].summary,"Lives in Shanghai");
     const again=randomUUID(), againLease=randomUUID();
     await begin(again,againLease,"I live in Shanghai.",t.session_id);
     await db.query("select finish_companion_turn($1,$2,'noted')",[again,againLease]);
-    await apply(again,[{key:"residence",quote:"I live in Shanghai."}]);
+    await apply(again,[{key:"residence",quote:"I live in Shanghai.",summary:"Lives in Shanghai",importance:5}]);
     assert.equal((await one("select count(*)::int n from memory_evidence where memory_id=$1",[first.id])).n,2);
+    assert.equal((await one("select importance from memory_summaries where id=$1",[first.id])).importance,5);
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='memory_system_v2'")).n,1);
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='dream_cognitive_layer_v1'")).n,1);
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='letters_v2'")).n,1);
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='multidimensional_memory_v1'")).n,1);
+    await db.query("update memory_summaries set is_pinned=true, pinned_at=now() where id=$1", [first.id]);
+    assert.equal((await one("select is_pinned from memory_summaries where id=$1", [first.id])).is_pinned, true);
+    await db.query(
+      "insert into emotion_snapshots(companion_id,user_id,local_date,valence,arousal,weather_code,hour_of_day,is_late_night) values($1,$2,'2026-11-26',0.45,0.4,'sunny',23,true)",
+      [c, u],
+    );
+    assert.equal((await one("select weather_code from emotion_snapshots where companion_id=$1", [c])).weather_code, "sunny");
+    await db.query(
+      "insert into memory_insights_snapshots(companion_id,user_id,locale,observation_note,comfort_style,prompt_anchor) values($1,$2,'zh','这周你总拖到很晚才睡，聊到橘猫时轻松了不少。','empathy_first','先共情再给建议')",
+      [c, u],
+    );
+    assert.equal((await one("select comfort_style from memory_insights_snapshots where companion_id=$1", [c])).comfort_style, "empathy_first");
+    await db.query(
+      "insert into dream_entries(companion_id,local_date,timezone,title,content,core_emotion,key_symbols,subconscious_shift,status,generated_at) values($1,'2026-11-25','Asia/Shanghai','便利店','梦境正文内容足够长','心疼',array['橘子糖'],'温柔些','published',now())",
+      [c],
+    );
+    const dreamRow = await one("select core_emotion, key_symbols, subconscious_shift from dream_entries where companion_id=$1", [c]);
+    assert.equal(dreamRow.core_emotion, "心疼");
+    assert.deepEqual(dreamRow.key_symbols, ["橘子糖"]);
+    assert.equal(dreamRow.subconscious_shift, "温柔些");
+    await db.query(
+      "insert into letters(companion_id,user_id,title,content,locale,relationship_stage,milestone_key,status,generated_at,letter_kind,emotional_tag,written_setting,cognitive_summary,open_when_label,sequence_number) values($1,$2,'给深夜的你','这是一封足够长的信件正文，里面有~~没说出口的话~~想给你的拥抱。','zh',35,'open_when-test-1','published',now(),'open_when','心疼','凌晨两点，雨刚停','提醒你不用一个人硬撑','在我熬夜崩溃时拆开',1)",
+      [c, u],
+    );
+    const letterRow = await one("select letter_kind, emotional_tag, written_setting, cognitive_summary, open_when_label, sequence_number from letters where companion_id=$1", [c]);
+    assert.equal(letterRow.letter_kind, "open_when");
+    assert.equal(letterRow.emotional_tag, "心疼");
+    assert.equal(letterRow.written_setting, "凌晨两点，雨刚停");
+    assert.equal(letterRow.cognitive_summary, "提醒你不用一个人硬撑");
+    assert.equal(letterRow.open_when_label, "在我熬夜崩溃时拆开");
+    assert.equal(letterRow.sequence_number, 1);
     const id2 = randomUUID(),
       l2 = randomUUID();
     await begin(id2, l2, "I moved to Hangzhou.", t.session_id);

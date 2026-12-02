@@ -15,7 +15,12 @@ import {
   matchesConversationLocale,
 } from "@/lib/conversation-context";
 import { scanWaffoContent } from "@/lib/content-safety";
-import { isUserScopedMemoryText } from "@/lib/memory-reliability";
+import { isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
+import { canAccessConsoleFeature } from "@/lib/access";
+import { isDreamForToday } from "@/lib/today-scope";
+import { getLocalDate, normalizeTimeZone } from "@/lib/timezone";
+import { classifyMemoryCategory } from "@/lib/memory-categories";
+import { formatPeopleForPrompt } from "@/lib/people-records";
 
 // 生成 Amara 的主动开场白
 export async function GET(req: Request) {
@@ -60,17 +65,43 @@ export async function GET(req: Request) {
   ]);
   const isMember = membership.isMember;
 
+  let dreamHook: string | null = null;
+  if (canAccessConsoleFeature(membership.tier, "dreams")) {
+    const { data: latestDream } = await supabase
+      .from("dream_entries")
+      .select("local_date, generated_at, created_at, next_day_hook")
+      .eq("companion_id", companionId)
+      .eq("status", "published")
+      .order("local_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const tz = normalizeTimeZone(timezone);
+    const todayDate = getLocalDate(now, tz);
+    if (
+      latestDream?.next_day_hook &&
+      isDreamForToday(latestDream, todayDate, tz)
+    ) {
+      const dreamTime = Date.parse(latestDream.generated_at || latestDream.created_at || "");
+      const lastActiveTime = companion.last_active_at ? Date.parse(companion.last_active_at) : NaN;
+      // Offer the dream's next_day_hook only before the user has chatted again after the dream was written.
+      if (!Number.isFinite(lastActiveTime) || (Number.isFinite(dreamTime) && lastActiveTime < dreamTime)) {
+        dreamHook = latestDream.next_day_hook;
+      }
+    }
+  }
+
   let profileText = "";
   let memText = "";
   if (memoryEnabled) {
     const [profileResult, summariesResult] = await Promise.all([
       supabase.from("user_profiles").select("profile").eq("companion_id", companionId).maybeSingle(),
       supabase.from("memory_summaries")
-        .select("summary, importance")
+        .select("summary, memory_key, importance, updated_at, created_at")
         .eq("companion_id", companionId)
         .order("importance", { ascending: false })
         .order("updated_at", { ascending: false })
-        .limit(5),
+        .limit(16),
     ]);
 
     const profileRow = profileResult.data;
@@ -83,11 +114,33 @@ export async function GET(req: Request) {
           ? `Previously ongoing: ${p.ongoing_matters.slice(0, 3).join(", ")}`
           : `TA最近在：${p.ongoing_matters.slice(0, 3).join("、")}`);
       }
+      const peopleSummary = formatPeopleForPrompt(p.important_people, locale);
+      if (peopleSummary) {
+        parts.push(locale === "en" ? `Important people: ${peopleSummary}` : `重要的人：${peopleSummary}`);
+      }
       if (p.personality_notes) parts.push(locale === "en" ? `Personality notes: ${p.personality_notes}` : `TA性格：${p.personality_notes}`);
       profileText = parts.join(locale === "en" ? ". " : "。");
     }
-    memText = (summariesResult.data || [])
-      .filter((s: any) => isUserScopedMemoryText(s.summary))
+    const usable = (summariesResult.data || []).filter(
+      (s: any) =>
+        isUserScopedMemoryText(s.summary) &&
+        !isExpiredTransientMemory(s.summary, s.updated_at || s.created_at, now),
+    );
+    // Prioritize care boundaries + current ongoing matters + top preferences for greeting continuity.
+    const prioritized = [
+      ...usable.filter((s: any) => classifyMemoryCategory({ summary: s.summary, memory_key: s.memory_key }) === "care").slice(0, 3),
+      ...usable.filter((s: any) => classifyMemoryCategory({ summary: s.summary, memory_key: s.memory_key }) === "ongoing").slice(0, 2),
+      ...usable.slice(0, 4),
+    ];
+    const seenTexts = new Set<string>();
+    memText = prioritized
+      .filter((s: any) => {
+        const t = String(s.summary).trim();
+        if (seenTexts.has(t)) return false;
+        seenTexts.add(t);
+        return true;
+      })
+      .slice(0, 6)
       .map((s: any) => `- ${s.summary}`)
       .join("\n");
   }
@@ -108,6 +161,7 @@ export async function GET(req: Request) {
     user_profile: profileText,
     memory_summaries: memText,
     is_member: isMember,
+    dream_hook: dreamHook,
   })}\n\n${outputLanguageBlock(locale)}`;
 
   let greeting = getFallbackGreeting(daysApart, locale);

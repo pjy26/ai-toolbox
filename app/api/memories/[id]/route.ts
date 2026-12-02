@@ -6,6 +6,7 @@ import {
   parseProfileMemoryId,
   PROFILE_MEMORY_PREFIX,
 } from "@/lib/memory-records";
+import { embedText } from "@/lib/embedding";
 
 export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<{ id: string }> };
@@ -132,6 +133,42 @@ async function change(req: Request, { params }: RouteContext, forget: boolean) {
               : 400,
       },
     );
+
+  // Backfill embedding for user-corrected memories so they remain searchable via semantic recall.
+  if (!forget && text) {
+    try {
+      const vec = await embedText(text, 2000);
+      if (vec?.length === 1024) {
+        const serialized = JSON.stringify(vec);
+        if (!profile) {
+          await db
+            .from("memory_summaries")
+            .update({ embedding: serialized })
+            .eq("id", id);
+        } else {
+          const { data: migrated } = await db
+            .from("memory_summaries")
+            .select("id")
+            .eq("companion_id", profile.companionId)
+            .eq("provenance", "user_edit")
+            .eq("summary", text)
+            .is("embedding", null)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (migrated?.id) {
+            await db
+              .from("memory_summaries")
+              .update({ embedding: serialized })
+              .eq("id", migrated.id);
+          }
+        }
+      }
+    } catch {
+      // Silent fallback per CLAUDE.md rule 4: embedding failures never block edits.
+    }
+  }
+
   return NextResponse.json({ ok: true });
 }
 export const PATCH = (req: Request, ctx: RouteContext) =>

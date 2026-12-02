@@ -182,6 +182,35 @@ const tests: [string, () => void][] = [
     assert.match(zh, /不要假装记得具体事实或共同经历/);
     assert.ok(zh.includes(LAST_CHAT_ZH));
   }],
+  ["Dream context, cognitive residue, and optional next-day dream hook are isolated in XML / imagination guardrails", () => {
+    const withDream = lover({
+      locale: "zh",
+      last_chat_context: LAST_CHAT_ZH,
+      dream_residue: "晨间情绪余韵：心疼、想替他挡雨\n潜意识语气倾向：今天对话可以更温柔",
+      dream_context: { title: "雨后的阳台", content: "我们坐在阳台听雨停。", local_date: "2026-11-25" },
+    });
+    assert.match(withDream, /<subconscious_dream_residue>/);
+    assert.match(withDream, /<warning>.*并非真实发生过的事实/);
+    assert.match(withDream, /晨间情绪余韵：心疼、想替他挡雨/);
+    assert.match(withDream, /雨后的阳台/);
+    assert.match(withDream, /<\/subconscious_dream_residue>/);
+    const greetingWithHook = buildGreetingPrompt({
+      locale: "en",
+      persona: "gentle",
+      companion_gender: "女",
+      companion_name: "Amara",
+      relationship_stage: 35,
+      current_time: "Morning",
+      last_chat_context: LAST_CHAT_EN,
+      live_state: null,
+      user_profile: "",
+      memory_summaries: "",
+      is_member: true,
+      dream_hook: "Mention the quiet porch gently if it feels natural.",
+    });
+    assert.match(greetingWithHook, /Optional cue from last night's Dream \(imagination, not fact\)/);
+    assert.match(greetingWithHook, /Mention the quiet porch gently/);
+  }],
 ];
 
 let passed = 0;

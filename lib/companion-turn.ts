@@ -22,11 +22,20 @@ import {
 import { generateCompanionText } from "@/lib/companion-model";
 import { createCompanionStream } from "@/lib/companion-stream";
 import { recordProductEvent } from "@/lib/product-events";
+import { canAccessConsoleFeature } from "@/lib/access";
+import type { DreamPromptContext, LetterPromptContext } from "@/lib/amara-prompt";
+import { isValidTimeZone } from "@/lib/timezone";
+import { loadDreamResidueForChat, markDreamEngaged } from "@/lib/dream-residue";
+import { isLetterTimeLocked } from "@/lib/letter";
+import { loadLetterResidueForChat } from "@/lib/letter-residue";
+import { formatUnderstandingAnchorForPrompt, type ComfortStyle } from "@/lib/insights-v2";
 
 export interface CompanionTurnInput {
   message: string;
   companion_id?: string;
   session_id?: string | null;
+  dream_id?: string | null;
+  letter_id?: string | null;
   locale?: string;
   timezone?: string;
   client_turn_id?: string;
@@ -172,22 +181,166 @@ export async function runCompanionTurn({
     }
 
     try {
-      const { userGender, profileText, memText, eventsText, vetoText } =
-        await loadCompanionContext(
-          supabase,
-          companion_id,
-          userId,
-          isMember,
-          message,
-          locale,
-        );
+      const canUseDreams = canAccessConsoleFeature(membership.tier, "dreams");
+      const canUseLetters = canAccessConsoleFeature(membership.tier, "letters");
+      const canUseInsights = canAccessConsoleFeature(membership.tier, "insights");
+      const dreamPromise =
+        input.dream_id && canUseDreams
+          ? (async () => {
+              const rich = await supabase
+                .from("dream_entries")
+                .select("id, title, content, local_date, emotional_theme, core_emotion, key_symbols")
+                .eq("id", input.dream_id)
+                .eq("companion_id", companion_id)
+                .eq("status", "published")
+                .maybeSingle();
+              if (!rich.error) return rich;
+              return supabase
+                .from("dream_entries")
+                .select("id, title, content, local_date, emotional_theme")
+                .eq("id", input.dream_id)
+                .eq("companion_id", companion_id)
+                .eq("status", "published")
+                .maybeSingle();
+            })()
+          : Promise.resolve({ data: null, error: null });
 
-      const { data: history, error: historyError } = await admin.rpc(
-        "turn_history",
-        { p_turn: turnId, p_user: userId },
-      );
+      const letterPromise =
+        input.letter_id && canUseLetters
+          ? (async () => {
+              const rich = await supabase
+                .from("letters")
+                .select("id, title, content, written_setting, emotional_tag, created_at, unlock_at")
+                .eq("id", input.letter_id)
+                .eq("user_id", userId)
+                .eq("companion_id", companion_id)
+                .eq("status", "published")
+                .maybeSingle();
+              if (!rich.error) return rich;
+              return supabase
+                .from("letters")
+                .select("id, title, content, created_at")
+                .eq("id", input.letter_id)
+                .eq("user_id", userId)
+                .eq("companion_id", companion_id)
+                .eq("status", "published")
+                .maybeSingle();
+            })()
+          : Promise.resolve({ data: null, error: null });
+
+      const understandingAnchorPromise = canUseInsights
+        ? (async () => {
+            try {
+              const res = await supabase
+                .from("memory_insights_snapshots")
+                .select("comfort_style, prompt_anchor")
+                .eq("companion_id", companion_id)
+                .order("created_at", { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              if (res.error || !res.data) return "";
+              return formatUnderstandingAnchorForPrompt({
+                comfortStyle: (res.data.comfort_style as ComfortStyle | null) || null,
+                promptAnchor: typeof res.data.prompt_anchor === "string" ? res.data.prompt_anchor : null,
+                locale,
+              });
+            } catch {
+              return "";
+            }
+          })()
+        : Promise.resolve("");
+
+      // Load turn history + optional dream/letter handoffs + compact residues + Premium understanding anchor in parallel.
+      const [{ data: history, error: historyError }, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor] = await Promise.all([
+        admin.rpc("turn_history", { p_turn: turnId, p_user: userId }),
+        dreamPromise,
+        canUseDreams
+          ? loadDreamResidueForChat({
+              supabase,
+              companionId: companion_id,
+              message,
+              locale,
+              excludeDreamId: input.dream_id || null,
+            })
+          : Promise.resolve(""),
+        letterPromise,
+        canUseLetters
+          ? loadLetterResidueForChat({
+              supabase,
+              companionId: companion_id,
+              locale,
+              excludeLetterId: input.letter_id || null,
+            })
+          : Promise.resolve(""),
+        understandingAnchorPromise,
+      ]);
       if (historyError) throw Error("History unavailable");
       const dbHistory = (history || []).reverse();
+
+      const {
+        userGender,
+        profileText,
+        memText,
+        eventsText,
+        vetoText,
+        userAuthoredCare,
+        pinnedMemories,
+        ongoingText,
+        backgroundText,
+        peopleText,
+      } = await loadCompanionContext(
+        supabase,
+        companion_id,
+        userId,
+        isMember,
+        message,
+        locale,
+        dbHistory.slice(-4),
+      );
+      const engagedDreamRow =
+        dreamResult?.data && typeof dreamResult.data.content === "string"
+          ? (dreamResult.data as {
+              id: string;
+              title?: string | null;
+              content: string;
+              local_date?: string | null;
+              emotional_theme?: string | null;
+              core_emotion?: string | null;
+              key_symbols?: string[] | null;
+            })
+          : null;
+      const dreamContext: DreamPromptContext | null = engagedDreamRow
+        ? {
+            title: engagedDreamRow.title || null,
+            content: engagedDreamRow.content.slice(0, 1200),
+            local_date: engagedDreamRow.local_date || null,
+            emotional_theme: engagedDreamRow.emotional_theme || null,
+          }
+        : null;
+
+      const referencedLetterRow =
+        letterResult?.data &&
+        typeof letterResult.data.content === "string" &&
+        !isLetterTimeLocked(letterResult.data)
+          ? (letterResult.data as {
+              id: string;
+              title: string;
+              content: string;
+              written_setting?: string | null;
+              emotional_tag?: string | null;
+              created_at?: string | null;
+            })
+          : null;
+      const letterContext: LetterPromptContext | null = referencedLetterRow
+        ? {
+            title: referencedLetterRow.title,
+            content: referencedLetterRow.content.slice(0, 1600),
+            written_setting: referencedLetterRow.written_setting || null,
+            emotional_tag: referencedLetterRow.emotional_tag || null,
+            created_at: referencedLetterRow.created_at || null,
+          }
+        : null;
+
       const freshEmotionState = getFreshState(
         companion.emotion_state,
         EMOTION_STATE_TTL_MS,
@@ -208,6 +361,16 @@ export async function runCompanionTurn({
         memText,
         eventsText,
         vetoText,
+        userAuthoredCare,
+        pinnedMemories,
+        ongoingText,
+        backgroundText,
+        peopleText,
+        understandingAnchor: understandingAnchor || null,
+        dreamResidue: dreamResidue || null,
+        dreamContext,
+        letterResidue: letterResidue || null,
+        letterContext,
         freshEmotionState,
         freshLiveState,
         message,
@@ -257,6 +420,37 @@ export async function runCompanionTurn({
           await processMemoryTurn(turnId);
         } catch {
           console.warn("[memory] task remains queued");
+        }
+        // Engagement Upgrade Switch: when the user discusses a Dream, graduate it into Tier 2 (30d symbol RAG).
+        if (engagedDreamRow) {
+          await markDreamEngaged(admin, engagedDreamRow.id, companion_id, {
+            title: engagedDreamRow.title,
+            core_emotion: engagedDreamRow.core_emotion || engagedDreamRow.emotional_theme,
+            key_symbols: engagedDreamRow.key_symbols,
+          });
+        }
+        // Gently initialize timezone from browser if user_settings is still on default UTC
+        // so nightly Dreams run during their real sleep window (never overwrites manual non-UTC).
+        if (isValidTimeZone(timezone) && timezone !== "UTC") {
+          try {
+            const { data: settingsRow } = await admin
+              .from("user_settings")
+              .select("timezone")
+              .eq("user_id", userId)
+              .maybeSingle();
+            if (!settingsRow) {
+              await admin
+                .from("user_settings")
+                .upsert({ user_id: userId, timezone, locale }, { onConflict: "user_id" });
+            } else if (!settingsRow.timezone || settingsRow.timezone === "UTC") {
+              await admin
+                .from("user_settings")
+                .update({ timezone })
+                .eq("user_id", userId);
+            }
+          } catch {
+            // Optional timezone sync never affects chat turns.
+          }
         }
       });
       if (companion.relationship_type === "lover" && !companion.persona_locked_at) {

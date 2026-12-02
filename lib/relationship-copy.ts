@@ -11,7 +11,7 @@ export const relationshipCopy = {
     closeMore: "Close navigation",
     lockEyebrow: "A deeper part of your relationship",
     lockBody: "Plus opens the shared experiences, reflections, and understanding that grow between you and Amara. Your basic memories stay yours.",
-    lockPoints: ["Unlimited important people", "Our Moments, Dreams, and Letters", "Multidimensional memory analysis"],
+    lockPoints: ["Unlimited important people", "Our Moments, Dream Vault, and Letters", "Multidimensional Memory & core pinning in Premium"],
     peopleLimit: "Free includes one important person. Upgrade to Plus to keep the people who shape your life together in one place.",
     peopleLimitAction: "Unlock unlimited people",
     lockedFeatures: {
@@ -51,7 +51,7 @@ export const relationshipCopy = {
     closeMore: "关闭导航",
     lockEyebrow: "你们关系中，更深入的一层",
     lockBody: "Plus 将打开你与 Amara 之间逐渐形成的共同经历、情感回应与理解。你的基础记忆仍然始终属于你。",
-    lockPoints: ["不限人数的重要的人", "我们的瞬间、梦境与信件", "多维记忆分析"],
+    lockPoints: ["不限人数的重要的人", "我们的瞬间、梦境典藏与信件", "多维记忆分析与核心置顶（Premium 专属）"],
     peopleLimit: "Free 可记录一位重要的人。升级 Plus 后，把那些塑造你生活的人，完整地留在这里。",
     peopleLimitAction: "解锁不限人数",
     lockedFeatures: {

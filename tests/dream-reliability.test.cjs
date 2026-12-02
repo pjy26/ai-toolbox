@@ -30,6 +30,7 @@ mockModule("../lib/dream.ts", {
   generateDream: (input) => generateDreamImpl(input),
 });
 mockModule("../lib/supabase.ts", { createServerAdminClient: () => activeAdmin });
+mockModule("../lib/embedding.ts", { embedText: async () => null });
 mockModule("../lib/content-safety.ts", {
   scanWaffoContent: async (text, locale, stage) => {
     safetyCalls.push({ text, locale, stage });
@@ -38,7 +39,7 @@ mockModule("../lib/content-safety.ts", {
 });
 const { runNightlyJobs } = require("../lib/dream-nightly.ts");
 
-const NOW = new Date("2026-11-02T15:00:00.000Z"); // 23:00 in Asia/Shanghai.
+const NOW = new Date("2026-11-02T19:00:00.000Z"); // 03:00 on 2026-11-03 in Asia/Shanghai -> settles 2026-11-02 (including late-night chats up to 01:00).
 
 class FakeQuery {
   constructor(db, table) {
@@ -256,8 +257,28 @@ test("当天没有用户消息时跳过，不调用生成或写入梦境", async
   assert.equal(db.dream_entries.length, 0);
   assert.equal(db.nightly_jobs[0].status, "skipped");
   assert.equal(db.nightly_jobs[0].attempts, 1);
-  assert.equal(db.nightly_jobs[0].range_start, "2026-11-01T16:00:00.000Z");
-  assert.equal(db.nightly_jobs[0].range_end, "2026-11-02T16:00:00.000Z");
+  assert.equal(db.nightly_jobs[0].range_start, "2026-11-01T17:00:00.000Z");
+  assert.equal(db.nightly_jobs[0].range_end, "2026-11-02T17:00:00.000Z");
+});
+
+test("只有一句寒暄（如早安）且无共同瞬间时安静跳过，避免生成水梦", async () => {
+  const db = makeDb({
+    memory_eligible_messages: [
+      { id: "ping-1", role: "user", content: "早安", created_at: "2026-11-02T01:00:00.000Z", session_id: "session-1" },
+      { id: "reply-1", role: "assistant", content: "早安呀。", created_at: "2026-11-02T01:01:00.000Z", session_id: "session-1" },
+    ],
+    relationship_events: [],
+  });
+  activeAdmin = fakeAdmin(db);
+  let generations = 0;
+  generateDreamImpl = async () => { generations += 1; throw new Error("must not generate for pure greeting"); };
+
+  const result = await runNightlyJobs(NOW);
+  assert.equal(result.due, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(generations, 0);
+  assert.equal(db.dream_entries.length, 0);
+  assert.equal(db.nightly_jobs[0].status, "skipped");
 });
 
 test("用户时区内成功发布，重复调度不重复生成或插入", async () => {

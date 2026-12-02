@@ -3,17 +3,23 @@
 import { AlertCircle, Loader2, MoonStar, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
+import type { MemoryCategoryId } from "@/lib/memory-categories";
 
 export type Memory = {
   id: string;
   summary: string;
   importance: number;
   source_session_id: string | null;
+  memory_key?: string | null;
+  profile_section?: string | null;
+  category?: MemoryCategoryId;
   created_at: string;
   updated_at: string;
   source_message_id?: string | null;
   revision?: number;
   provenance?: string;
+  is_pinned?: boolean;
+  pinned_at?: string | null;
   expectedValue?: unknown;
   record_type?: "summary" | "profile";
 };

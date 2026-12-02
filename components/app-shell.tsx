@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useEffect, useState } from "react";
-import { ArrowRight, BookOpen, Check, CloudMoon, HeartHandshake, Home, LockKeyhole, Mail, Menu, Network, Settings, UsersRound, X } from "lucide-react";
+import { ArrowRight, Check, CloudMoon, HeartHandshake, Home, LockKeyhole, Mail, Menu, Network, Settings, Sparkles, UsersRound, X } from "lucide-react";
 import { PageLoader } from "@/components/amara-ui";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { useMembership } from "@/components/membership-provider";
@@ -12,17 +12,17 @@ import { consoleCopy } from "@/lib/console-copy";
 import { letterUnreadCountFromEvent } from "@/lib/letter";
 import { CompanionSwitcher } from "@/components/companion-switcher";
 import { relationshipCopy } from "@/lib/relationship-copy";
-import type { ConsoleFeature } from "@/lib/access";
+import { canAccessConsoleFeature, requiredTierForFeature, type ConsoleFeature } from "@/lib/access";
 
 const navigation = [
-  { href: "/app", key: "today", icon: Home, plus: false },
-  { href: "/memories", key: "about", icon: BookOpen, plus: false },
-  { href: "/people", key: "people", icon: UsersRound, plus: false },
-  { href: "/moments", key: "moments", icon: HeartHandshake, plus: true },
-  { href: "/dreams", key: "dreams", icon: CloudMoon, plus: true },
-  { href: "/letters", key: "letters", icon: Mail, plus: true },
-  { href: "/insights", key: "insights", icon: Network, plus: true },
-  { href: "/settings", key: "settings", icon: Settings, plus: false },
+  { href: "/app", key: "today", icon: Home },
+  { href: "/memories", key: "about", icon: Sparkles },
+  { href: "/people", key: "people", icon: UsersRound },
+  { href: "/moments", key: "moments", icon: HeartHandshake },
+  { href: "/dreams", key: "dreams", icon: CloudMoon },
+  { href: "/letters", key: "letters", icon: Mail },
+  { href: "/insights", key: "insights", icon: Network },
+  { href: "/settings", key: "settings", icon: Settings },
 ] as const;
 
 const lockedRoutes: Record<string, Exclude<ConsoleFeature, "today" | "about" | "people">> = {
@@ -33,8 +33,8 @@ const lockedRoutes: Record<string, Exclude<ConsoleFeature, "today" | "about" | "
 };
 
 const mobileLabels = {
-  en: { today: "Today", about: "About", people: "People", moments: "Moments", dreams: "Dreams", letters: "Letters", insights: "Analysis", settings: "Settings" },
-  zh: { today: "今天", about: "关于你", people: "人物", moments: "瞬间", dreams: "梦境", letters: "信件", insights: "分析", settings: "设置" },
+  en: { today: "Today", about: "Prefs", people: "People", moments: "Moments", dreams: "Dreams", letters: "Letters", insights: "Analysis", settings: "Settings" },
+  zh: { today: "今天", about: "偏好", people: "人物", moments: "瞬间", dreams: "梦境", letters: "信件", insights: "分析", settings: "设置" },
 };
 
 function Wordmark() {
@@ -64,7 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const userId = session?.user.id;
   const lockedFeature = Object.entries(lockedRoutes).find(([route]) => pathname === route || pathname.startsWith(`${route}/`))?.[1];
-  const showLock = Boolean(lockedFeature && membership.tier === "free" && !membership.loading);
+  const showLock = Boolean(lockedFeature && !canAccessConsoleFeature(membership.tier, lockedFeature) && !membership.loading);
 
   useEffect(() => { setMoreOpen(false); }, [pathname]);
   useEffect(() => {
@@ -125,9 +125,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const renderLink = ({ href, key, icon: Icon, plus }: (typeof navigation)[number], mobile = false) => {
+  const renderLink = ({ href, key, icon: Icon }: (typeof navigation)[number], mobile = false) => {
     const active = pathname === href || (href !== "/app" && pathname.startsWith(`${href}/`));
-    const locked = Boolean(plus && membership.tier === "free");
+    const featureKey = key === "settings" ? null : (key as ConsoleFeature);
+    const locked = Boolean(featureKey && !canAccessConsoleFeature(membership.tier, featureKey));
+    const reqTier = featureKey ? requiredTierForFeature(featureKey) : "free";
     return (
       <Link
         key={href}
@@ -142,7 +144,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {key === "letters" && unreadLetters && mobile && <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#b64f43]" aria-label={copy.nav.unread} />}
         </span>
         <span className={mobile ? "max-w-full truncate px-0.5" : "leading-5"}>{mobile ? mobileLabels[locale][key] : key === "insights" ? relationship.lockedFeatures.insights.title : copy.nav[key]}</span>
-        {locked && <LockKeyhole className={mobile ? "absolute right-1 top-2 h-3 w-3 text-[#a38d7d]" : "ml-auto h-3.5 w-3.5 text-[#a38d7d]"} aria-label={relationship.plusBadge} />}
+        {locked && !mobile && reqTier === "premium" && (
+          <span className="ml-auto rounded-full border border-[#d6b79c] bg-[#f7ede2] px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[#8c4734]">
+            Premium
+          </span>
+        )}
+        {locked && (mobile || reqTier !== "premium") && (
+          <LockKeyhole className={mobile ? "absolute right-1 top-2 h-3 w-3 text-[#a38d7d]" : "ml-auto h-3.5 w-3.5 text-[#a38d7d]"} aria-label={reqTier === "premium" ? "Premium" : relationship.plusBadge} />
+        )}
         {key === "letters" && !mobile && <LetterDot show={unreadLetters} label={copy.nav.unread} />}
       </Link>
     );
@@ -195,6 +204,61 @@ function FeatureLock({ feature }: { feature: Exclude<ConsoleFeature, "today" | "
   const { locale } = useLocale();
   const copy = relationshipCopy[locale];
   const featureCopy = copy.lockedFeatures[feature];
+  const isPremium = requiredTierForFeature(feature) === "premium";
+
+  if (isPremium) {
+    const previewDims = locale === "zh"
+      ? [
+          { title: "情绪与心境气象", desc: "近 30 天情绪色块日历、心境曲线、治愈锚点与深夜倾诉节律，写成《Amara 的观察手记》。" },
+          { title: "关系与羁绊词典", desc: "相伴纪念卡、关系生长时间轴，以及只属于你们的“专属词典”与高频梗。" },
+          { title: "性格与潜意识画像", desc: "零评判的五维灵魂雷达图、“Amara 眼中的你”手写印象与可校准的安慰偏好。" },
+          { title: "生活星图与核心置顶", desc: "赋予会员完整记忆主权：编辑、遗忘，并支持核心记忆📌置顶，永不衰减必注入对话。" },
+          { title: "成长与变化轨迹", desc: "基于真实记忆演变的“那时的你 vs 现在的你”阶段对比与周期回忆录。" },
+        ]
+      : [
+          { title: "Mood Weather & Journal", desc: "30-day mood weather calendar, gentle wave curve, healing anchors, and Amara’s first-person journal." },
+          { title: "Relationship & Shared Lexicon", desc: "Milestone timeline, anniversary cards, and your own private dictionary of inside jokes and themes." },
+          { title: "Soul Portrait & Comfort Style", desc: "Warm, non-judgmental 5-axis radar, Amara’s impression card, and live-calibrated comfort preferences." },
+          { title: "Life Atlas & Core Pinning", desc: "Full memory sovereignty: edit, forget, or pin core memories so they never decay in chat." },
+          { title: "Growth Trajectory", desc: "Real “Then vs Now” reflections showing what eased and what grew across months together." },
+        ];
+    return (
+      <section className="mx-auto max-w-4xl py-6 sm:py-12">
+        <div className="inline-flex items-center gap-2 rounded-full border border-[#d6b79c] bg-[#f7ede2] px-3.5 py-1 text-xs font-semibold tracking-wider text-[#8c4734]">
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          {locale === "zh" ? "Premium 最高级会员专属" : "Premium Exclusive"}
+        </div>
+        <h1 className="mt-5 font-serif text-4xl leading-tight tracking-[-0.03em] text-[#282621] sm:text-5xl">{featureCopy.title}</h1>
+        <p className="mt-4 max-w-2xl font-serif text-xl leading-9 text-[#51483f] sm:text-2xl">{featureCopy.body}</p>
+        <p className="mt-4 max-w-2xl text-sm leading-7 text-[#6e685f]">
+          {locale === "zh"
+            ? "这是 Amara 面向最高级会员（Premium）打造的深度理解空间：不是冰冷的系统报表，而是用 Amara 的口吻为你沉淀五大维度的长期觉察，并将你的置顶记忆与安慰偏好直接兑现到每一次聊天里。"
+            : "Crafted exclusively for Premium members: a living five-dimension portrait written in Amara’s own voice—with core memory pinning and comfort calibration wired directly back into every conversation."}
+        </p>
+
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {previewDims.map((dim, idx) => (
+            <div key={dim.title} className="border border-[#e0d4c7] bg-[#fffaf1] p-5 shadow-[4px_4px_0_#eee4d8]">
+              <span className="font-mono text-[11px] font-semibold text-[#a34f3d]">0{idx + 1}</span>
+              <h2 className="mt-2 font-serif text-xl text-[#37332d]">{dim.title}</h2>
+              <p className="mt-2 text-xs leading-6 text-[#6e685f]">{dim.desc}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-8 flex flex-wrap items-center gap-4 border-t border-[#ded7cc] pt-6">
+          <Link href="/pricing?from=insights" className="inline-flex min-h-12 items-center justify-center gap-3 micro-lift rounded-[10px] bg-[#a34f3d] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#893f31]">
+            {locale === "zh" ? "查看 Premium 方案" : "Explore Premium"}
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+          <span className="text-xs text-[#817a70]">
+            {locale === "zh" ? "你的日常对话与基础记忆质量不受会员等级限制。" : "Your core conversations and everyday memories stay unaffected by tier."}
+          </span>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="mx-auto max-w-3xl py-8 sm:py-14">
       <LockKeyhole className="h-8 w-8 text-[#a34f3d]" strokeWidth={1.35} aria-hidden="true" />

@@ -51,6 +51,14 @@ export function getLocalDate(date: Date, timezone: string): string {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+export function getLocalDateAndHour(date: Date, timezone: string): { localDate: string; hour: number } {
+  const { year, month, day, hour } = getZonedParts(date, timezone);
+  return {
+    localDate: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+    hour,
+  };
+}
+
 function timezoneOffsetMs(date: Date, timezone: string): number {
   const parts = getZonedParts(date, timezone);
   const representedAsUtc = Date.UTC(
@@ -90,7 +98,27 @@ export function getLocalDateRange(localDate: string, timezone: string) {
   return { start, end };
 }
 
+/**
+ * Sleep-consolidation Dream window: 01:00–05:59 local time.
+ * Captures the previous day's conversations PLUS late-night talks up to 01:00 AM,
+ * so night-owl chats aren't missed and the Dream is ready upon waking up.
+ */
 export function isLocalNightlyWindow(date: Date, timezone: string): boolean {
   const { hour } = getZonedParts(date, timezone);
-  return hour >= 22;
+  return hour >= 1 && hour < 6;
+}
+
+/**
+ * Returns the local calendar date and UTC message range settled during the 01:00–05:59
+ * sleep window: settles yesterday's `localDate` with range `[yesterday 01:00, today 01:00)`.
+ */
+export function getDreamConsolidationWindow(date: Date, timezone: string) {
+  const tz = normalizeTimeZone(timezone);
+  const todayLocalDate = getLocalDate(date, tz);
+  const prev = new Date(`${todayLocalDate}T00:00:00.000Z`);
+  prev.setUTCDate(prev.getUTCDate() - 1);
+  const targetLocalDate = prev.toISOString().slice(0, 10);
+  const start = zonedDateTimeToUtc(targetLocalDate, tz, 1, 0);
+  const end = zonedDateTimeToUtc(todayLocalDate, tz, 1, 0);
+  return { localDate: targetLocalDate, start, end };
 }

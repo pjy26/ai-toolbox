@@ -1,10 +1,17 @@
 import { createServerAdminClient } from "@/lib/supabase";
 import { activeMembershipTier } from "@/lib/admin-membership";
-import { DREAM_PROMPT_VERSION, generateDream } from "@/lib/dream";
+import { DREAM_PROMPT_VERSION, generateDream, type PastDreamHint } from "@/lib/dream";
 import { scanWaffoContent } from "@/lib/content-safety";
+import { embedText } from "@/lib/embedding";
 import {
-  getLocalDate,
-  getLocalDateRange,
+  buildDayResidueDigest,
+  hasSufficientDreamMaterial,
+  selectDreamCompensation,
+  selectDreamMemories,
+  type DreamCandidateMemory,
+} from "@/lib/dream-materials";
+import {
+  getDreamConsolidationWindow,
   isLocalNightlyWindow,
   normalizeTimeZone,
 } from "@/lib/timezone";
@@ -19,10 +26,12 @@ type CompanionRow = {
   id: string;
   user_id: string;
   relationship_type: string;
+  gender?: string | null;
   companion_name: string | null;
   user_nickname: string | null;
   persona: string | null;
   relationship_stage: number | null;
+  emotion_state?: Record<string, any> | null;
 };
 
 type SettingsRow = {
@@ -44,6 +53,7 @@ type Candidate = {
   companion: CompanionRow;
   settings: SettingsRow;
   localDate: string;
+  range: { start: Date; end: Date };
 };
 
 export type NightlySummary = {
@@ -142,9 +152,8 @@ async function generateForCandidate(
   candidate: Candidate,
   now: Date,
 ): Promise<"succeeded" | "skipped"> {
-  const { companion, settings, localDate } = candidate;
+  const { companion, settings, localDate, range } = candidate;
   const timezone = normalizeTimeZone(settings.timezone);
-  const range = getLocalDateRange(localDate, timezone);
 
   const job = await claimJob(admin, candidate);
   if (job === "done" || !job) return "skipped";
@@ -166,7 +175,8 @@ async function generateForCandidate(
     const { data: sessions, error: sessionsError } = await admin
       .from("chat_sessions")
       .select("id")
-      .eq("companion_id", companion.id).eq("user_id", companion.user_id);
+      .eq("companion_id", companion.id)
+      .eq("user_id", companion.user_id);
     if (sessionsError) throw new Error(`Could not read chat sessions: ${sessionsError.message}`);
     const sessionIds = (sessions || []).map((session) => session.id);
     if (sessionIds.length === 0) {
@@ -198,7 +208,7 @@ async function generateForCandidate(
         created_at: string;
       }>;
 
-    // An assistant-only greeting is not enough material for a Dream.
+    // Require at least one user message before pulling secondary dream materials.
     if (!messages.some((message) => message.role === "user")) {
       await finishJob(admin, job.id, "skipped", range);
       return "skipped";
@@ -207,34 +217,97 @@ async function generateForCandidate(
     const memoriesPromise = settings.memory_enabled
       ? admin
           .from("memory_summaries")
-          .select("id, summary")
+          .select("id, summary, memory_key, importance, updated_at, created_at, embedding")
           .eq("companion_id", companion.id)
-          .order("importance", { ascending: false })
           .order("updated_at", { ascending: false })
-          .limit(8)
+          .limit(60)
       : Promise.resolve({ data: [], error: null });
     const eventsPromise = admin
       .from("relationship_events")
-      .select("id, description")
+      .select("id, description, occurred_at, created_at")
       .eq("companion_id", companion.id)
       .order("occurred_at", { ascending: false })
-      .limit(5);
+      .limit(8);
+    const pastDreamsPromise = admin
+      .from("dream_entries")
+      .select("title, emotional_theme, local_date, source_memory_ids")
+      .eq("companion_id", companion.id)
+      .eq("status", "published")
+      .order("local_date", { ascending: false })
+      .limit(3);
 
-    const [memoriesResult, eventsResult] = await Promise.all([memoriesPromise, eventsPromise]);
+    const [memoriesResult, eventsResult, pastDreamsResult] = await Promise.all([
+      memoriesPromise,
+      eventsPromise,
+      pastDreamsPromise,
+    ]);
     if (memoriesResult.error) throw new Error(`Could not read memories: ${memoriesResult.error.message}`);
     if (eventsResult.error) throw new Error(`Could not read events: ${eventsResult.error.message}`);
 
-    const memories = (memoriesResult.data || []).map((memory) => ({
-      id: memory.id,
-      text: memory.summary,
+    const eventsRaw = (eventsResult.data || []) as Array<{
+      id: string;
+      description: string;
+      occurred_at?: string | null;
+      created_at?: string | null;
+    }>;
+    const cycleEventsCount = eventsRaw.filter((ev) => {
+      const ts = Date.parse(ev.occurred_at || ev.created_at || "");
+      return Number.isFinite(ts) && ts >= range.start.getTime() && ts < range.end.getTime();
+    }).length;
+
+    // Substance gate: skip thin 1-word pings ("早安", "在吗") so Dreams stay meaningful.
+    if (!hasSufficientDreamMaterial(messages, cycleEventsCount)) {
+      await finishJob(admin, job.id, "skipped", range);
+      return "skipped";
+    }
+
+    const pastDreamsRows = (!pastDreamsResult.error && Array.isArray(pastDreamsResult.data)
+      ? pastDreamsResult.data
+      : []) as Array<{
+        title: string | null;
+        emotional_theme: string | null;
+        local_date: string;
+        source_memory_ids?: string[] | null;
+      }>;
+
+    const recentDreams: PastDreamHint[] = pastDreamsRows.map((d) => ({
+      title: d.title || null,
+      emotional_theme: d.emotional_theme || null,
+      local_date: d.local_date,
     }));
-    const events = (eventsResult.data || []).map((event) => ({
+    const recentlyUsedMemoryIds = new Set<string>(
+      pastDreamsRows.flatMap((d) => (Array.isArray(d.source_memory_ids) ? d.source_memory_ids : [])),
+    );
+
+    const candidateMemories = (memoriesResult.data || []) as DreamCandidateMemory[];
+    const digest = buildDayResidueDigest(messages);
+    const dayResidueEmbedding =
+      settings.memory_enabled && candidateMemories.length > 0 && digest
+        ? await embedText(digest, 2500).catch(() => null)
+        : null;
+
+    const dreamMaterials = selectDreamMemories({
+      candidates: candidateMemories,
+      dayResidueEmbedding,
+      recentlyUsedMemoryIds,
+      now,
+    });
+
+    const memories = dreamMaterials.selected.map((m) => ({
+      id: m.id,
+      text: m.text,
+      role: m.role,
+      ageDays: m.ageDays,
+    }));
+    const events = eventsRaw.slice(0, 5).map((event) => ({
       id: event.id,
       text: event.description,
     }));
+    const compensation = selectDreamCompensation(messages, companion.emotion_state);
 
     const { dream, model } = await generateDream({
       companionName: companion.companion_name || "Amara",
+      companionGender: companion.gender || null,
       userNickname: companion.user_nickname,
       persona: companion.persona || "gentle",
       relationshipType: companion.relationship_type,
@@ -245,28 +318,59 @@ async function generateForCandidate(
       messages,
       memories,
       events,
+      compensation,
+      dayResidueMemories: dreamMaterials.dayResidue,
+      dreamLagMemories: dreamMaterials.dreamLag,
+      weakAssociationMemories: dreamMaterials.weakAssociations,
+      recentDreams,
     });
 
-    const dreamText = [dream.title, dream.content, dream.emotional_theme, dream.next_day_hook].filter(Boolean).join("\n");
+    const dreamText = [
+      dream.title,
+      dream.content,
+      dream.emotional_theme,
+      dream.next_day_hook,
+      dream.core_emotion,
+      dream.subconscious_shift,
+    ].filter(Boolean).join("\n");
     const locale = settings.locale.toLowerCase().startsWith("zh") ? "zh" : "en";
     if (!await scanWaffoContent(dreamText, locale, "dream")) {
       throw new Error("Dream did not pass content safety review");
     }
 
-    const { error: dreamInsertError } = await admin.from("dream_entries").insert({
+    const baseRecord = {
       companion_id: companion.id,
       local_date: localDate,
       timezone,
-      ...dream,
+      title: dream.title,
+      content: dream.content,
+      emotional_theme: dream.emotional_theme,
+      next_day_hook: dream.next_day_hook,
+      source_message_ids: dream.source_message_ids,
+      source_memory_ids: dream.source_memory_ids,
+      source_event_ids: dream.source_event_ids,
       model,
       prompt_version: DREAM_PROMPT_VERSION,
-      status: "published",
+      status: "published" as const,
       generated_at: now.toISOString(),
-    });
+    };
+
+    const fullRecord = {
+      ...baseRecord,
+      core_emotion: dream.core_emotion ?? null,
+      key_symbols: dream.key_symbols ?? [],
+      subconscious_shift: dream.subconscious_shift ?? null,
+    };
+
+    let { error: dreamInsertError } = await admin.from("dream_entries").insert(fullRecord);
+
+    // Graceful zero-downtime fallback if dream_cognitive_layer.sql has not been applied yet.
+    if (dreamInsertError && (dreamInsertError.code === "42703" || dreamInsertError.code === "PGRST204")) {
+      const retry = await admin.from("dream_entries").insert(baseRecord);
+      dreamInsertError = retry.error;
+    }
 
     if (dreamInsertError) {
-      // A concurrent retry may have won the daily slot after generation. Treat
-      // that as idempotent success rather than creating a second Dream.
       if (dreamInsertError.code === "23505") {
         await finishJob(admin, job.id, "succeeded", range);
         return "succeeded";
@@ -296,7 +400,7 @@ export async function runNightlyJobs(now = new Date()): Promise<NightlySummary> 
 
   const { data: companions, error: companionsError } = await admin
     .from("companions")
-    .select("id, user_id, relationship_type, companion_name, user_nickname, persona, relationship_stage")
+    .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, relationship_stage, emotion_state")
     .order("last_active_at", { ascending: false })
     .limit(SCAN_LIMIT);
   if (companionsError) throw new Error(`Could not scan companions: ${companionsError.message}`);
@@ -326,10 +430,12 @@ export async function runNightlyJobs(now = new Date()): Promise<NightlySummary> 
     if (!settings.dream_enabled) continue;
     const timezone = normalizeTimeZone(settings.timezone);
     if (!isLocalNightlyWindow(now, timezone)) continue;
+    const window = getDreamConsolidationWindow(now, timezone);
     candidates.push({
       companion,
       settings: { ...settings, timezone },
-      localDate: getLocalDate(now, timezone),
+      localDate: window.localDate,
+      range: { start: window.start, end: window.end },
     });
   }
   summary.due = candidates.length;
