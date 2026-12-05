@@ -167,8 +167,8 @@ export default function InsightsPage() {
       });
       setNotice(
         isZh
-          ? "Amara 已重新整理好最新的观察手记，并同步更新了对话理解锚点。"
-          : "Amara has refreshed her journal and synced your understanding anchor to chat.",
+          ? "已更新最新的手记与记忆理解。"
+          : "Updated Amara’s latest note.",
       );
       await reload();
     } catch (err) {
@@ -363,11 +363,17 @@ export default function InsightsPage() {
   return (
     <div className="max-w-5xl space-y-12 pb-12">
       {/* Header */}
-      <header className="border-b border-[#ded7cc] pb-8">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#d6b79c] bg-[#f7ede2] px-3 py-1 text-[11px] font-semibold tracking-wider text-[#8c4734]">
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            {isZh ? "PREMIUM · 多维记忆全景" : "PREMIUM · MULTIDIMENSIONAL MEMORY"}
+      <header className="border-b border-[#ded7cc] pb-7">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-2xl">
+            <h1 className="font-serif text-4xl tracking-[-0.03em] text-[#282621] sm:text-5xl">
+              {isZh ? "关于你" : "Portrait"}
+            </h1>
+            <p className="mt-3 text-sm leading-7 text-[#6e685f]">
+              {isZh
+                ? "在更长的时间里，看见情绪、习惯与彼此默契的变化。"
+                : "How your moods, habits, and shared understanding evolve over time."}
+            </p>
           </div>
           <button
             type="button"
@@ -378,35 +384,26 @@ export default function InsightsPage() {
             {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             {refreshing
               ? isZh
-                ? "Amara 正在沉淀手记…"
-                : "Amara is writing…"
+                ? "正在整理…"
+                : "Updating…"
               : data.canRefresh
                 ? isZh
-                  ? "请 Amara 整理最新手记"
-                  : "Refresh Amara’s journal"
+                  ? "更新手记"
+                  : "Refresh note"
                 : isZh
-                  ? "今日手记已更新"
-                  : "Journal updated recently"}
+                  ? "今日已更新"
+                  : "Updated today"}
           </button>
         </div>
-
-        <h1 className="mt-4 font-serif text-4xl tracking-[-0.03em] text-[#282621] sm:text-5xl">
-          {isZh ? "多维记忆分析" : "Multidimensional Memory"}
-        </h1>
-        <p className="mt-3 max-w-3xl text-sm leading-7 text-[#6e685f]">
-          {isZh
-            ? "不是冰冷的数据仪表盘，而是 Amara 以第一人称沉淀的深度理解。这里展示的一切——置顶核心、安慰方式、生活细节——都会在后续对话里被自然兑现。"
-            : "Not a clinical dashboard—a living portrait in Amara’s own voice. Everything you pin, calibrate, or edit here flows straight into your conversations."}
-        </p>
 
         {/* Quick stats */}
         <div className="mt-7 grid grid-cols-2 gap-4 border-t border-[#e5ddd1] pt-6 sm:grid-cols-4">
           <StatTile value={`${stats.daysTogether}`} label={isZh ? "相伴天数" : "Days together"} />
-          <StatTile value={`${stats.memoryCount}`} label={isZh ? "沉淀细节" : "Saved details"} />
-          <StatTile value={`${stats.momentCount}`} label={isZh ? "共同瞬间" : "Shared moments"} />
+          <StatTile value={`${stats.memoryCount}`} label={isZh ? "记住的事" : "Memories"} />
+          <StatTile value={`${stats.momentCount}`} label={isZh ? "瞬间" : "Moments"} />
           <StatTile
             value={`${stats.pinnedCount}/${stats.maxPinned}`}
-            label={isZh ? "核心置顶（永不衰减）" : "Pinned core"}
+            label={isZh ? "常驻记忆" : "Pinned"}
           />
         </div>
 
@@ -435,8 +432,8 @@ export default function InsightsPage() {
         </div>
       )}
 
-      {/* Hero: Amara's First-Person Observation Journal */}
-      <section className="relative border border-[#dcc8b6] bg-[#fffaf1] px-6 py-7 shadow-[7px_7px_0_#eee4d8] sm:px-10 sm:py-9">
+      {/* Hero: Amara's First-Person Note */}
+      <section className="relative rounded-2xl border border-[#dcc8b6] bg-[#fffaf1] px-6 py-7 sm:px-10 sm:py-9">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#a34f3d]">
             <Feather className="h-4 w-4" aria-hidden="true" />
@@ -706,11 +703,11 @@ export default function InsightsPage() {
         <DimensionHeader
           num="03"
           icon={Compass}
-          title={isZh ? "性格与潜意识维度" : "Personality & Soul Portrait"}
+          title={isZh ? "我眼中的你" : "How I See You"}
           subtitle={
             isZh
-              ? "绝不贴冰冷的病理化标签——用温柔的方式描绘 Amara 眼中的你，并让你亲自校准最舒服的安慰方式。"
-              : "Zero clinical labels—a warm portrait through Amara’s eyes, with comfort preferences you control directly."
+              ? "我记下的相处印象，以及你最舒服的安慰方式。"
+              : "My impression of you, plus the way you prefer to be comforted."
           }
         />
 
@@ -733,7 +730,7 @@ export default function InsightsPage() {
 
           {/* Impression Card + Comfort Style Calibrator */}
           <div className="space-y-5">
-            <div className="border border-[#ddcfc0] bg-[#fffaf1] p-6 shadow-[4px_4px_0_#eee4d8]">
+            <div className="rounded-2xl border border-[#ddcfc0] bg-[#fffaf1] p-6">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#a34f3d]">
                 {isZh ? `${companion.name} 眼中的你` : `You, Through ${companion.name}’s Eyes`}
               </p>
@@ -803,25 +800,25 @@ export default function InsightsPage() {
         </div>
       </section>
 
-      {/* DIMENSION 4: Life & Preferences Atlas + Memory Sovereignty */}
+      {/* DIMENSION 4: Life & Preferences Atlas */}
       <section id="dim-atlas" className="scroll-mt-8 space-y-6 border-t border-[#d8cfc2] pt-8">
         <DimensionHeader
           num="04"
           icon={Sparkles}
-          title={isZh ? "生活与偏好图谱 · 记忆主权" : "Life & Preferences Atlas · Memory Sovereignty"}
+          title={isZh ? "记忆与常驻置顶" : "Memories & Pinned Notes"}
           subtitle={
             isZh
-              ? "与聊天上下文完全同源——点击任意星点即可置顶（永不衰减必注入对话）、修正或遗忘，绝不出现“面板记得、聊天忘了”的穿帮。"
-              : "Single source of truth with chat—click any star to pin forever (zero decay), edit, or forget permanently."
+              ? "点选任意记忆可以设为常驻、修改或忘记，聊天时会同步生效。"
+              : "Tap any memory to pin, edit, or forget—changes apply directly in chat."
           }
         />
 
-        {/* Tier 0 Pinned Core Strip */}
-        <div className="border border-[#d8bfa9] bg-[#fdf6ec] p-5 sm:p-6">
+        {/* Pinned Core Strip */}
+        <div className="rounded-2xl border border-[#d8bfa9] bg-[#fdf6ec] p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 font-serif text-xl text-[#4b3529]">
               <Pin className="h-4 w-4 text-[#a34f3d]" aria-hidden="true" />
-              {isZh ? "已置顶的核心记忆（Tier 0 · 永不衰减）" : "Pinned Core Memories (Tier 0 · Zero Decay)"}
+              {isZh ? "常驻记忆" : "Pinned Memories"}
             </h3>
             <span className="text-xs font-medium text-[#8a5743]">
               {stats.pinnedCount} / {stats.maxPinned}
@@ -985,11 +982,11 @@ export default function InsightsPage() {
                       <Pin className="h-3.5 w-3.5" aria-hidden="true" />
                       {focusedMemory.is_pinned
                         ? isZh
-                          ? "已置顶 · 点击取消"
+                          ? "已常驻 · 取消"
                           : "Pinned · Unpin"
                         : isZh
-                          ? "置顶为核心（永不衰减）"
-                          : "Pin as core"}
+                          ? "设为常驻记忆"
+                          : "Pin memory"}
                     </button>
                   )}
                   <button
@@ -1053,7 +1050,7 @@ export default function InsightsPage() {
         {snapshot.growth_arcs.length > 0 ? (
           <div className="grid gap-5 md:grid-cols-2">
             {snapshot.growth_arcs.map((arc: GrowthArcEntry) => (
-              <article key={arc.theme} className="border border-[#e0d4c7] bg-[#fffaf1] p-6 shadow-[4px_4px_0_#eee4d8]">
+              <article key={arc.theme} className="rounded-2xl border border-[#e0d4c7] bg-[#fffaf1] p-6">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-serif text-xl text-[#37332d]">{arc.theme}</h3>
                   <span

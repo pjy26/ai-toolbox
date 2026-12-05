@@ -18,11 +18,10 @@ export function HomeExperience() {
   }, []);
 
   const t = homeCopy[locale];
-  const primaryHref = session ? "/app" : "/login?redirect=/app";
+  const primaryHref = session ? "/chat" : "/login?redirect=/chat";
   const primaryLabel = isLoading ? t.meet : session ? t.returnToAmara : t.meet;
 
-  // Translator-proof SSR shell: delivers full semantic Hero HTML on first paint without
-  // letting external DOM-mutating extensions/translators corrupt interactive fiber hydration.
+  // Translator-proof SSR shell: delivers clean semantic Hero HTML on first paint.
   if (!mounted) {
     const ssrCopy = homeCopy.en;
     return (
@@ -38,37 +37,34 @@ export function HomeExperience() {
           </span>
         </header>
 
-        <section className="flex min-h-[calc(100dvh-5rem)] flex-col justify-between px-6 pb-14 pt-10 sm:px-10 sm:pb-20 sm:pt-14 lg:px-16">
-          <div className="mx-auto my-auto grid w-full max-w-6xl items-center gap-10 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:gap-14">
+        <section className="flex min-h-[calc(100dvh-5rem)] flex-col justify-center px-6 pb-16 pt-8 sm:px-10 sm:pb-20 lg:px-16">
+          <div className="mx-auto grid w-full max-w-5xl items-center gap-12 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-16">
             <div className="max-w-xl">
               <h1
                 suppressHydrationWarning
-                className="font-editorial text-[2.35rem] font-normal leading-[1.15] tracking-[-0.028em] text-[#201c18] sm:text-5xl lg:text-[3.55rem] lg:leading-[1.13]"
+                className="font-editorial text-[2.35rem] font-normal leading-[1.15] tracking-[-0.028em] text-[#201c18] sm:text-5xl lg:text-[3.4rem] lg:leading-[1.14]"
               >
                 {ssrCopy.heroTitle}
               </h1>
               <p
                 suppressHydrationWarning
-                className="mt-5 max-w-[48ch] text-[15.5px] leading-[1.82] text-[#524a41] sm:mt-6 sm:text-[16.5px]"
+                className="mt-5 max-w-[42ch] text-[16px] leading-[1.82] text-[#524a41] sm:mt-6 sm:text-[17px]"
               >
                 {ssrCopy.heroSubtitle}
               </p>
               <div className="mt-8 flex flex-wrap items-center gap-5 sm:mt-9">
                 <Link
-                  href="/login?redirect=/app"
+                  href="/login?redirect=/chat"
                   suppressHydrationWarning
                   className="home-cta-primary inline-flex min-h-12 items-center justify-center rounded-full px-8 text-sm font-medium text-[#fffaf4]"
                 >
                   {ssrCopy.meet}
                 </Link>
               </div>
-              <p suppressHydrationWarning className="mt-7 max-w-md text-xs leading-5 text-[#6b6257]">
-                {ssrCopy.adultNote}
-              </p>
             </div>
             <div
               aria-hidden="true"
-              className="min-h-[340px] rounded-2xl bg-[#fdfbf7]/80 p-5 sm:p-7"
+              className="min-h-[240px] rounded-2xl bg-[#fdfbf7]/80 p-6 sm:p-7"
               style={{ boxShadow: "var(--surface-ring-light)" }}
             />
           </div>
@@ -89,7 +85,6 @@ export function HomeExperience() {
       <DawnFinale
         key={`finale-${locale}`}
         t={t}
-        locale={locale}
         primaryHref={primaryHref}
         primaryLabel={primaryLabel}
       />

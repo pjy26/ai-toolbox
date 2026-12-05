@@ -233,11 +233,10 @@ export default function MemoriesPage() {
 
   return (
     <>
-      <header className="flex flex-col gap-5 border-b border-[#ded7cc] pb-8 sm:flex-row sm:items-end sm:justify-between">
+      <header className="flex flex-col gap-5 border-b border-[#ded7cc] pb-7 sm:flex-row sm:items-end sm:justify-between">
         <div className="max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#a34f3d]">{copy.eyebrow}</p>
-          <h1 className="mt-3 font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
-          <p className="mt-4 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
+          <h1 className="font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
+          <p className="mt-3 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
         </div>
         <button
           type="button"

@@ -315,10 +315,9 @@ export default function LettersPage() {
 
   return (
     <>
-      <header className="max-w-3xl border-b border-[#ded7cc] pb-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#a34f3d]">{copy.eyebrow}</p>
-        <h1 className="mt-3 font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
-        <p className="mt-4 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
+      <header className="max-w-3xl border-b border-[#ded7cc] pb-7">
+        <h1 className="font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
+        <p className="mt-3 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
 
         {!unavailable && (
           <div className="mt-6 flex flex-wrap gap-3">
@@ -358,7 +357,7 @@ export default function LettersPage() {
 
       {/* Open-When / Time Capsule Seal Composer */}
       {composeMode && (
-        <section className="mt-7 max-w-3xl border border-[#d8c5b4] bg-[#fffaf1] p-6 shadow-[6px_6px_0_#eee4d8] sm:p-8">
+        <section className="mt-7 max-w-3xl rounded-2xl border border-[#d8c5b4] bg-[#fffaf1] p-6 sm:p-8">
           <form onSubmit={(e) => void handleCreateSealedLetter(e)} className="space-y-4">
             <div className="flex items-center justify-between gap-3">
               <h2 className="font-serif text-2xl text-[#3b352e]">
@@ -471,7 +470,7 @@ export default function LettersPage() {
       ) : error ? (
         <ErrorState message={error} onRetry={() => void reloadLetters()} />
       ) : letters.length === 0 ? (
-        <section className="mx-auto mt-12 max-w-2xl border border-[#ddcfc0] bg-[#fffaf1] px-7 py-12 text-center shadow-[10px_10px_0_#ece1d4] sm:px-12 sm:py-16">
+        <section className="mx-auto mt-12 max-w-2xl rounded-2xl border border-[#ddcfc0] bg-[#fffaf1] px-7 py-12 text-center sm:px-12 sm:py-16">
           <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#f0e1d4] text-[#a34f3d]">
             <Mail className="h-7 w-7" strokeWidth={1.35} />
             <Sparkles className="absolute -right-2 -top-2 h-5 w-5 text-[#b59267]" strokeWidth={1.3} />
@@ -529,10 +528,10 @@ export default function LettersPage() {
               return (
                 <li
                   key={letter.id}
-                  className={`border transition-colors ${
+                  className={`overflow-hidden rounded-2xl border transition-colors ${
                     timeLocked
-                      ? "border-[#ddd2c4] bg-[#f7f2e9] shadow-[4px_4px_0_#eae2d6]"
-                      : "border-[#ddcfc0] bg-[#fffaf1] shadow-[5px_5px_0_#eee4d8]"
+                      ? "border-[#ddd2c4] bg-[#f7f2e9]"
+                      : "border-[#ddcfc0] bg-[#fffaf1]"
                   }`}
                 >
                   <button

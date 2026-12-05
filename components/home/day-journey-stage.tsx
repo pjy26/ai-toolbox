@@ -23,7 +23,7 @@ interface SkyLandmark {
 }
 
 const STOP_THRESHOLDS = [0.11, 0.32, 0.5, 0.66, 0.81];
-const AUTOPLAY_DWELL_MS = 4600;
+const AUTOPLAY_DWELL_MS = 3500;
 
 function stopIndexForProgress(progress: number): number {
   for (let i = 0; i < STOP_THRESHOLDS.length; i += 1) {
@@ -50,7 +50,7 @@ export function DayJourneyStage({
   const dreamRef = useRef<HTMLElement | null>(null);
 
   const scrubberFillRef = useRef<HTMLSpanElement | null>(null);
-  const mobileClockRef = useRef<HTMLSpanElement | null>(null);
+  const clockRef = useRef<HTMLSpanElement | null>(null);
   const landmarksRef = useRef<SkyLandmark[]>([
     { y: 0, p: 0 },
     { y: 1000, p: 1 },
@@ -63,8 +63,6 @@ export function DayJourneyStage({
   const [isNightChrome, setIsNightChrome] = useState(false);
   const [activeStop, setActiveStop] = useState(0);
   const [activeScenarioIdx, setActiveScenarioIdx] = useState(0);
-  const [activeDreamSource, setActiveDreamSource] = useState(0);
-  const [activeTraces, setActiveTraces] = useState<[number, number, number]>([0, 0, 0]);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
 
   const scenarios = t.scenarios;
@@ -197,9 +195,7 @@ export function DayJourneyStage({
         { y: topOf(morningRef.current) - vh * 0.24, p: 0.21 },
         { y: topOf(afternoonRef.current) - vh * 0.24, p: 0.42 },
         { y: topOf(duskRef.current) - vh * 0.24, p: 0.56 },
-        // Keep warm amber daylight sky throughout the entire 19:20 Dusk chapter
         { y: twilightTop - vh * 0.42, p: 0.59 },
-        // Sweep across twilight inside the dedicated spacer before 23:45 Night enters
         { y: twilightBottom - vh * 0.48, p: 0.7 },
         { y: topOf(nightRef.current) - vh * 0.18, p: 0.75 },
         { y: topOf(dreamRef.current) - vh * 0.2, p: 0.88 },
@@ -241,8 +237,8 @@ export function DayJourneyStage({
       canvasRef.current?.setProgress(p);
       const atmo = evaluateAtmosphere(p);
 
-      if (mobileClockRef.current && mobileClockRef.current.textContent !== atmo.clockLabel) {
-        mobileClockRef.current.textContent = atmo.clockLabel;
+      if (clockRef.current && clockRef.current.textContent !== atmo.clockLabel) {
+        clockRef.current.textContent = atmo.clockLabel;
       }
       if (scrubberFillRef.current) {
         scrubberFillRef.current.style.transform = `scaleX(${clamp01(p).toFixed(4)})`;
@@ -295,7 +291,7 @@ export function DayJourneyStage({
     };
   }, [activeScenarioIdx]);
 
-  // Guided interruptible Auto-Play across the day (instantly yields on ANY wheel, touchmove, or nav key)
+  // Guided interruptible Auto-Play across the day
   useEffect(() => {
     if (!isAutoPlaying) return;
 
@@ -305,7 +301,7 @@ export function DayJourneyStage({
     const initialTarget = currentIdx === 0 || currentIdx >= 5 ? 1 : currentIdx;
     if (initialTarget !== currentIdx) {
       currentIdx = initialTarget;
-      scrollToElement(stopElementByIndex(currentIdx), 600);
+      scrollToElement(stopElementByIndex(currentIdx), 560);
     }
 
     const scheduleNext = () => {
@@ -315,9 +311,9 @@ export function DayJourneyStage({
           return;
         }
         currentIdx += 1;
-        scrollToElement(stopElementByIndex(currentIdx), 620);
+        scrollToElement(stopElementByIndex(currentIdx), 580);
         if (currentIdx >= 5) {
-          timerId = window.setTimeout(() => setIsAutoPlaying(false), 1200);
+          timerId = window.setTimeout(() => setIsAutoPlaying(false), 1000);
         } else {
           scheduleNext();
         }
@@ -354,38 +350,28 @@ export function DayJourneyStage({
 
   const handleSelectScenario = (idx: number) => {
     setActiveScenarioIdx(idx);
-    setActiveTraces([0, 0, 0]);
-    setActiveDreamSource(0);
     canvasRef.current?.pulseSource(0);
-  };
-
-  const handleSelectDreamSource = (idx: number) => {
-    setActiveDreamSource(idx);
-    canvasRef.current?.pulseSource(idx);
-  };
-
-  const handleSelectTrace = (chapterIdx: number, traceIdx: number) => {
-    setActiveTraces((prev) => {
-      const next: [number, number, number] = [prev[0], prev[1], prev[2]];
-      next[chapterIdx] = traceIdx;
-      return next;
-    });
+    scrollToElement(morningRef.current, 540);
   };
 
   const toggleAutoPlay = () => {
     setIsAutoPlaying((prev) => !prev);
   };
 
+  const startDayFromHero = () => {
+    setIsAutoPlaying(true);
+  };
+
   const headerTone = isNightChrome ? "dark" : "light";
 
   return (
     <div ref={stageRef} className="relative">
-      {/* Sticky OKLCH Living Sky Canvas — zero scroll blocking, pauses off-screen */}
+      {/* Sticky OKLCH Living Sky Canvas */}
       <div className="pointer-events-none sticky top-0 z-0 -mb-[100dvh] h-[100dvh] w-full overflow-hidden">
         <AtmosphereCanvas ref={canvasRef} reducedMotion={reducedMotion} />
       </div>
 
-      {/* Sticky Adaptive Translucent Top Chrome */}
+      {/* Minimal Sticky Top Bar (3 links + Sign in) */}
       <HeaderBar
         t={t}
         tone={headerTone}
@@ -396,24 +382,23 @@ export function DayJourneyStage({
         onJumpSelector={handleJumpSelector}
       />
 
-      {/* Natural Document Flow Chapters: 1:1 native scroll, zero text blur, zero mobile clipping */}
       <div className="relative z-10">
-        {/* 0. 06:30 Pre-Dawn Hero + Interactive Thread Picker */}
+        {/* 0. Hero — zero upfront operation, direct positioning */}
         <section
           id="chapter-dawn"
           ref={dawnRef}
-          className="flex min-h-[calc(100dvh-5rem)] flex-col justify-between px-6 pb-14 pt-8 sm:px-10 sm:pb-20 sm:pt-12 lg:px-16"
+          className="flex min-h-[calc(100dvh-5rem)] flex-col justify-center px-6 pb-16 pt-8 sm:px-10 sm:pb-20 lg:px-16"
         >
-          <div className="mx-auto my-auto grid w-full max-w-6xl items-center gap-10 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:gap-14">
+          <div className="mx-auto grid w-full max-w-5xl items-center gap-12 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-16">
             <div className="max-w-xl">
-              <h1 className="font-editorial text-[2.35rem] font-normal leading-[1.15] tracking-[-0.028em] text-[#201c18] sm:text-5xl lg:text-[3.55rem] lg:leading-[1.13]">
+              <h1 className="font-editorial text-[2.35rem] font-normal leading-[1.15] tracking-[-0.028em] text-[#201c18] sm:text-5xl lg:text-[3.4rem] lg:leading-[1.14]">
                 {t.heroTitle}
               </h1>
-              <p className="mt-5 max-w-[48ch] text-[15.5px] leading-[1.82] text-[#524a41] sm:mt-6 sm:text-[16.5px]">
+              <p className="mt-5 max-w-[42ch] text-[16px] leading-[1.82] text-[#524a41] sm:mt-6 sm:text-[17px]">
                 {t.heroSubtitle}
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-5 sm:mt-9">
+              <div className="mt-8 flex flex-wrap items-center gap-6 sm:mt-9">
                 <Link
                   href={primaryHref}
                   className="home-cta-primary inline-flex min-h-12 items-center justify-center rounded-full px-8 text-sm font-medium text-[#fffaf4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9e4323] focus-visible:ring-offset-2 focus-visible:ring-offset-[#faf7f2]"
@@ -422,7 +407,7 @@ export function DayJourneyStage({
                 </Link>
                 <button
                   type="button"
-                  onClick={() => handleJumpStop(1)}
+                  onClick={startDayFromHero}
                   className="home-pressable group inline-flex min-h-11 items-center gap-2 border-b border-[#9e4323]/40 pb-1 text-sm font-medium text-[#463e36] hover:border-[#9e4323] hover:text-[#201c18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9e4323]"
                 >
                   <span>{t.enterDay}</span>
@@ -433,24 +418,13 @@ export function DayJourneyStage({
                   />
                 </button>
               </div>
-
-              <p className="mt-7 max-w-md text-xs leading-5 text-[#6b6257]">{t.adultNote}</p>
             </div>
 
-            {/* Interactive Today's Thread Preview right in the first viewport */}
-            <HeroThreadPreview
-              t={t}
-              scenarios={scenarios}
-              activeScenarioIdx={activeScenarioIdx}
-              onSelectScenario={handleSelectScenario}
-              onFollowDay={() => handleJumpStop(1)}
-              onToggleAutoPlay={toggleAutoPlay}
-              isAutoPlaying={isAutoPlaying}
-            />
+            <HeroThreadPreview t={t} scenario={activeScenario} />
           </div>
         </section>
 
-        {/* 1..3. Daytime Chapters (08:15 Morning, 14:40 Afternoon, 19:20 Dusk) */}
+        {/* 1..3. Daytime Chapters (Single-column quiet narrative) */}
         {activeScenario.chapters.map((chapter, idx) => {
           const sectionRef = idx === 0 ? morningRef : idx === 1 ? afternoonRef : duskRef;
           return (
@@ -458,35 +432,31 @@ export function DayJourneyStage({
               key={chapter.id}
               id={`chapter-${chapter.id}`}
               ref={sectionRef}
-              className="scroll-mt-24 px-6 py-16 sm:px-10 sm:py-24 lg:px-16"
+              className="scroll-mt-24 px-6 py-20 sm:px-10 sm:py-28 lg:px-16"
             >
               <DayChapterSpread
                 chapter={chapter}
-                chapterIdx={idx}
                 scenarioId={activeScenario.id}
-                activeTraceIdx={activeTraces[idx]}
-                onSelectTrace={handleSelectTrace}
                 youLabel={t.youLabel}
                 amaraLabel={t.amaraLabel}
-                memoryLinkLabel={t.memoryLinkLabel}
-                exampleBadge={t.exampleBadge}
+                memoryPrefix={t.memoryPrefix}
               />
             </section>
           );
         })}
 
-        {/* Dedicated Twilight Horizon Corridor separating Dusk dark-ink from Night ivory-ink */}
+        {/* Twilight Horizon Corridor */}
         <div
           ref={twilightBridgeRef}
           aria-hidden="true"
-          className="h-[26vh] sm:h-[32vh]"
+          className="h-[24vh] sm:h-[30vh]"
         />
 
-        {/* 4. 23:45 Late Night Whisper */}
+        {/* 4. Late Night */}
         <section
           id="chapter-night"
           ref={nightRef}
-          className="scroll-mt-24 px-6 py-20 sm:px-10 sm:py-28 lg:px-16"
+          className="scroll-mt-24 px-6 py-24 sm:px-10 sm:py-32 lg:px-16"
         >
           <LateNightSpread
             lateNight={activeScenario.lateNight}
@@ -496,41 +466,58 @@ export function DayJourneyStage({
           />
         </section>
 
-        {/* 5. 02:18 Midnight Dream Manuscript + Mid-Page Conversion Bridge */}
+        {/* 5. Dream */}
         <section
           id="chapter-dream"
           ref={dreamRef}
-          className="scroll-mt-24 px-6 pb-20 pt-20 sm:px-10 sm:pb-28 sm:pt-28 lg:px-16"
+          className="scroll-mt-24 px-6 pb-24 pt-20 sm:px-10 sm:pb-32 sm:pt-28 lg:px-16"
         >
           <DreamManuscript
             t={t}
             dream={activeScenario.dream}
-            scenarioId={activeScenario.id}
-            activeSourceIdx={activeDreamSource}
-            onSelectSource={handleSelectDreamSource}
-            primaryHref={primaryHref}
-            primaryLabel={primaryLabel}
+            scenarios={scenarios}
+            activeScenarioIdx={activeScenarioIdx}
+            onSelectScenario={handleSelectScenario}
+            onPulseSource={(idx) => canvasRef.current?.pulseSource(idx)}
           />
         </section>
       </div>
 
-      {/* Sticky Floating Translucent Time-Scrubber & Auto-Play Dock */}
+      {/* Slim Floating Time Dock — progress bar + clock + play/pause only */}
       <nav
         aria-label={t.railAria}
         data-night={isNightChrome ? "true" : "false"}
-        className="sticky bottom-3 z-30 px-4 pb-3 sm:bottom-5 sm:px-8 lg:px-16"
+        className="pointer-events-none sticky bottom-4 z-30 px-4 pb-2 sm:bottom-6"
       >
         <div
           data-translucent="true"
-          className={`mx-auto max-w-5xl rounded-2xl px-3.5 py-2.5 backdrop-blur-xl transition-[background-color,color,box-shadow] duration-200 sm:px-5 ${
+          className={`pointer-events-auto mx-auto flex max-w-xs items-center gap-3.5 rounded-full px-3.5 py-2 backdrop-blur-xl transition-[background-color,color,box-shadow] duration-200 ${
             isNightChrome
-              ? "bg-[#151822]/90 text-[#faf4ec] shadow-[0_0_0_1px_oklch(1_0_0/0.12),0_16px_36px_-12px_oklch(0.05_0.01_260/0.7)]"
-              : "bg-[#fcfaf5]/90 text-[#201c18] shadow-[0_0_0_1px_oklch(0_0_0/0.08),0_14px_32px_-12px_oklch(0.2_0.02_50/0.16)]"
+              ? "bg-[#151822]/88 text-[#faf4ec] shadow-[0_0_0_1px_oklch(1_0_0/0.12),0_14px_32px_-12px_oklch(0.05_0.01_260/0.7)]"
+              : "bg-[#fcfaf5]/88 text-[#201c18] shadow-[0_0_0_1px_oklch(0_0_0/0.08),0_12px_28px_-12px_oklch(0.2_0.02_50/0.16)]"
           }`}
         >
+          <button
+            type="button"
+            onClick={toggleAutoPlay}
+            aria-pressed={isAutoPlaying}
+            className={`home-pressable inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b86649] ${
+              isNightChrome
+                ? "bg-white/[0.12] text-[#faf4ec] hover:bg-white/[0.18]"
+                : "bg-[#9e4323]/[0.1] text-[#7a3118] hover:bg-[#9e4323]/[0.16]"
+            }`}
+          >
+            {isAutoPlaying ? (
+              <Pause className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Play className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+            )}
+            <span>{isAutoPlaying ? t.autoPlayPause : t.autoPlayStart}</span>
+          </button>
+
           <div
-            className={`relative h-[2px] w-full overflow-hidden rounded-full ${
-              isNightChrome ? "bg-white/15" : "bg-[#201c18]/10"
+            className={`relative h-[2px] flex-1 overflow-hidden rounded-full ${
+              isNightChrome ? "bg-white/15" : "bg-[#201c18]/12"
             }`}
           >
             <span
@@ -543,100 +530,13 @@ export function DayJourneyStage({
             />
           </div>
 
-          <div className="mt-2 flex items-center justify-between gap-3">
-            {/* Play / Pause Guided Day Tour */}
-            <button
-              type="button"
-              onClick={toggleAutoPlay}
-              aria-pressed={isAutoPlaying}
-              className={`home-pressable inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b86649] ${
-                isNightChrome
-                  ? "bg-white/[0.11] text-[#faf4ec] hover:bg-white/[0.18]"
-                  : "bg-[#9e4323]/[0.1] text-[#7a3118] hover:bg-[#9e4323]/[0.16]"
-              }`}
-            >
-              <span className="relative flex h-3.5 w-3.5 items-center justify-center" aria-hidden="true">
-                <Play
-                  style={{ transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)" }}
-                  className={`absolute h-3.5 w-3.5 transition-[transform,opacity,filter] duration-200 ${
-                    isAutoPlaying
-                      ? "scale-[0.25] opacity-0 blur-[4px]"
-                      : "scale-100 opacity-100 blur-0"
-                  }`}
-                  strokeWidth={2}
-                />
-                <Pause
-                  style={{ transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)" }}
-                  className={`absolute h-3.5 w-3.5 transition-[transform,opacity,filter] duration-200 ${
-                    isAutoPlaying
-                      ? "scale-100 opacity-100 blur-0"
-                      : "scale-[0.25] opacity-0 blur-[4px]"
-                  }`}
-                  strokeWidth={2}
-                />
-              </span>
-              <span>{isAutoPlaying ? t.autoPlayPause : t.autoPlayStart}</span>
-            </button>
-
-            {/* Desktop time-of-day stops */}
-            <div className="hidden items-center gap-1 md:flex">
-              {t.railStops.map((stop, idx) => {
-                const active = activeStop === idx;
-                return (
-                  <button
-                    key={stop.id}
-                    type="button"
-                    onClick={() => handleJumpStop(idx)}
-                    aria-current={active ? "step" : undefined}
-                    className={`home-pressable min-h-10 rounded-full px-3 text-xs tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b86649] ${
-                      active
-                        ? isNightChrome
-                          ? "bg-white/[0.14] font-medium text-[#faf4ec]"
-                          : "bg-[#201c18]/[0.085] font-medium text-[#201c18]"
-                        : isNightChrome
-                          ? "text-[#cbc6be] hover:text-[#faf4ec]"
-                          : "text-[#5f564c] hover:text-[#201c18]"
-                    }`}
-                  >
-                    <span>{stop.time}</span>
-                    <span className="ml-1.5 hidden lg:inline">{stop.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Mobile live clock + current chapter label */}
-            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs tabular-nums md:hidden">
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  isNightChrome ? "bg-[#e7be9f]" : "bg-[#9e4323]"
-                }`}
-                aria-hidden="true"
-              />
-              <span ref={mobileClockRef} className="font-medium">
-                06:30
-              </span>
-              <span className={isNightChrome ? "text-[#cfc9c0]" : "text-[#5f564c]"}>
-                {t.railStops[activeStop]?.label}
-              </span>
-            </div>
-
-            {/* Quick scenario cycle button */}
-            <button
-              type="button"
-              onClick={() => handleSelectScenario((activeScenarioIdx + 1) % scenarios.length)}
-              aria-label={`${t.scenarioPickerAria}: ${activeScenario.pillLabel}`}
-              className={`home-pressable inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b86649] ${
-                isNightChrome
-                  ? "bg-white/[0.09] text-[#e7be9f] hover:bg-white/[0.15]"
-                  : "bg-[#201c18]/[0.06] text-[#4e463d] hover:bg-[#201c18]/[0.11]"
-              }`}
-            >
-              <span className="max-w-[6.2rem] truncate sm:max-w-[9rem]">{activeScenario.pillLabel}</span>
-              <span className="tabular-nums opacity-80">
-                {activeScenarioIdx + 1}/{scenarios.length}
-              </span>
-            </button>
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap pr-1 text-xs tabular-nums">
+            <span ref={clockRef} className="font-medium">
+              06:30
+            </span>
+            <span className={isNightChrome ? "text-[#cfc9c0]" : "text-[#5f564c]"}>
+              {t.railStops[activeStop]?.label}
+            </span>
           </div>
         </div>
       </nav>
@@ -707,7 +607,7 @@ function HeaderBar({
         </button>
 
         <nav
-          className={`hidden items-center gap-7 text-[13.5px] transition-colors duration-200 md:flex ${
+          className={`hidden items-center gap-8 text-[13.5px] transition-colors duration-200 md:flex ${
             isDark ? "text-[#d2cdc4]" : "text-[#574e45]"
           }`}
           aria-label={t.navAria}
@@ -720,15 +620,6 @@ function HeaderBar({
             }`}
           >
             {t.navDay}
-          </button>
-          <button
-            type="button"
-            onClick={() => onJumpStop(5)}
-            className={`min-h-10 px-1 transition-colors duration-150 ${
-              isDark ? "hover:text-[#faf4ec]" : "hover:text-[#201c18]"
-            }`}
-          >
-            {t.navDream}
           </button>
           <a
             href="#letters"
@@ -754,14 +645,6 @@ function HeaderBar({
           >
             {t.navControl}
           </a>
-          <Link
-            href="/pricing"
-            className={`inline-flex min-h-10 items-center px-1 transition-colors duration-150 ${
-              isDark ? "hover:text-[#faf4ec]" : "hover:text-[#201c18]"
-            }`}
-          >
-            {t.pricing}
-          </Link>
         </nav>
 
         <div className="flex items-center gap-3 sm:gap-4">

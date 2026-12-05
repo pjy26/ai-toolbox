@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import { ArrowUpRight, CloudMoon, MoonStar } from "lucide-react";
-import { Dream, ErrorState, formatDate, ImaginationLabel } from "@/components/amara-ui";
+import { Dream, ErrorState, formatDate } from "@/components/amara-ui";
 import { useConsoleQuery } from "@/components/console-query";
 import { useLocale } from "@/components/locale-provider";
 import { consoleCopy } from "@/lib/console-copy";
@@ -47,11 +47,10 @@ export default function DreamsPage() {
 
   return (
     <>
-      <header className="grid gap-6 border-b border-[#ded7cc] pb-8 sm:grid-cols-[1fr_auto] sm:items-end">
+      <header className="grid gap-6 border-b border-[#ded7cc] pb-7 sm:grid-cols-[1fr_auto] sm:items-end">
         <div className="max-w-3xl">
-          <ImaginationLabel />
-          <h1 className="mt-3 font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
-          <p className="mt-4 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
+          <h1 className="font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
+          <p className="mt-3 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
         </div>
         <Link href="/settings" className={`inline-flex min-h-11 w-fit items-center rounded-lg px-2 py-3 text-sm font-semibold text-[#923f30] underline decoration-[#d5b6aa] underline-offset-4 transition-transform duration-200 ease-out hover:-translate-y-px hover:text-[#783629] active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none ${focusRing}`}>
           {copy.settings}

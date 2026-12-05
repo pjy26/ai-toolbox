@@ -13,13 +13,24 @@ import { chatCopy, fillCopy } from "@/lib/chat-copy";
 import { formatUsd, SUPPORT_EMAIL } from "@/lib/membership-plans";
 import { openWaffoCheckout } from "@/lib/waffo-browser";
 import { useCompanionSpace } from "@/components/companion-space";
-import { CompanionSwitcher } from "@/components/companion-switcher";
 import { trackProductEvent } from "@/lib/product-events";
 
 interface Message {
   id?: string;
   role: "user" | "assistant";
   content: string;
+  created_at?: string;
+}
+
+function formatMessageTime(value: string | undefined, locale: "en" | "zh"): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
 }
 
 interface Companion {
@@ -78,7 +89,6 @@ function ChatInner() {
   const [sendError,setSendError] = useState("");
   const sendingRef = useRef(false);
   const pendingRef = useRef<{fingerprint:string;id:string;session:string|null} | null>(null);
-  const [greetingDone, setGreetingDone] = useState(false);
   const [showPaySuccess, setShowPaySuccess] = useState(false);
   const initRunRef = useRef(0);
   const typeWriterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -173,7 +183,6 @@ function ChatInner() {
     setCompanion(null);
     setMessages([]);
     setSessionId(null);
-    setGreetingDone(false);
 
     // 无 session 的直接访问/登出不能卡在加载页。
     if (!userId) {
@@ -221,14 +230,13 @@ function ChatInner() {
               const mData = await mRes.json();
               if (!isCurrent()) return;
               if (Array.isArray(mData.messages) && mData.messages.length > 0) {
-                setMessages(mData.messages.map((m: any) => ({ id: m.id, role: m.role, content: m.content })));
+                setMessages(mData.messages.map((m: any) => ({ id: m.id, role: m.role, content: m.content, created_at: m.created_at })));
               }
             }
           }
         } catch (e) {
           if (isCurrent()) console.error(e);
         }
-        if (isCurrent()) setGreetingDone(true);
       } else {
         sessionStorage.setItem(GREETING_KEY(c.id), "1");
         const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -245,17 +253,12 @@ function ChatInner() {
             setSessionId(greetData.session_id);
             sessionStorage.setItem(SESSION_KEY(c.id), greetData.session_id);
           }
-          typeWriter(greetData.greeting, () => {
-            if (isCurrent()) setGreetingDone(true);
-          }, runId);
-        } else {
-          setGreetingDone(true);
+          typeWriter(greetData.greeting, undefined, runId);
         }
       }
     } catch (e) {
       if (!isCurrent()) return;
       console.error(e);
-      setGreetingDone(true);
     } finally {
       if (isCurrent()) setInitLoading(false);
     }
@@ -280,7 +283,7 @@ function ChatInner() {
   /* ── 打字机：保留出现节奏，但不让首句动画成为数秒的输入锁 ── */
   function typeWriter(text: string, onDone?: () => void, runId = initRunRef.current) {
     if (runId !== initRunRef.current) return;
-    const msg: Message = { role: "assistant", content: "" };
+    const msg: Message = { role: "assistant", content: "", created_at: new Date().toISOString() };
     setMessages((prev) => [...prev, msg]);
     let i = 0;
     const chunkSize = /[\u4e00-\u9fff]/.test(text) ? 2 : 4;
@@ -306,6 +309,10 @@ function ChatInner() {
   /* ── 发送 ── */
   async function handleSend() {
     if (!input.trim() || !companion || sendingRef.current) return;
+    if (typeWriterTimerRef.current) {
+      clearTimeout(typeWriterTimerRef.current);
+      typeWriterTimerRef.current = null;
+    }
     sendingRef.current = true;
     setLoading(true);
     const text = input.trim();
@@ -332,7 +339,8 @@ function ChatInner() {
       const activeLetter = letterContext;
       setDreamContext(null);
       setLetterContext(null);
-      setMessages([...base,{role:"user",content:text},{role:"assistant",content:""}]);
+      const nowIso = new Date().toISOString();
+      setMessages([...base,{role:"user",content:text,created_at:nowIso},{role:"assistant",content:"",created_at:nowIso}]);
       const response = await fetch("/api/companion",{
         method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
         body:JSON.stringify({message:text,companion_id:companion.id,session_id:sessionId,dream_id:activeDream?.id || undefined,letter_id:activeLetter?.id || undefined,client_turn_id:id,
@@ -361,11 +369,12 @@ function ChatInner() {
       const userMessageId = response.headers.get("x-user-message-id") || undefined;
       const replyId = response.headers.get("x-reply-message-id") || undefined;
       const confirmed = [...before];
+      const replyIso = new Date().toISOString();
       if (!userMessageId || !confirmed.some(message => message.id === userMessageId)) {
-        confirmed.push({ id: userMessageId, role: "user", content: text });
+        confirmed.push({ id: userMessageId, role: "user", content: text, created_at: nowIso });
       }
       if (!replyId || !confirmed.some(message => message.id === replyId)) {
-        confirmed.push({ id: replyId, role: "assistant", content: savedReply });
+        confirmed.push({ id: replyId, role: "assistant", content: savedReply, created_at: replyIso });
       }
       setMessages(confirmed);
       pendingRef.current=null;
@@ -439,27 +448,12 @@ function ChatInner() {
             </button>
           </div>
         </div>
-        <div className="mx-auto mt-1.5 w-full max-w-[720px] text-center sm:mt-2"><CompanionSwitcher compact /></div>
       </header>
 
       {/* 支付成功提示 */}
       {showPaySuccess && (
         <div className="relative z-10 px-4 py-2 text-center text-xs leading-relaxed" style={{ color: "#805A25", letterSpacing: 0.6, background: "#FFF1D6" }}>
           {copy.paymentSuccess}
-        </div>
-      )}
-
-      {/* Free 方案说明：对话不限次数，其余差异见定价页 */}
-      {quota && !quota.isMember && (
-        <div className="relative z-10 flex min-h-11 flex-wrap items-center justify-center px-3 py-1 text-center text-xs leading-relaxed" style={{ color: "#6E685F", letterSpacing: 0.4, background: "rgba(241,236,228,0.88)" }}>
-          <span>{copy.freePlanNote} · </span>
-          <button
-            type="button"
-            onClick={() => setShowPaywall(true)}
-            className="inline-flex min-h-11 items-center rounded-md px-1 font-medium text-[#A34F3D] underline underline-offset-[3px] transition-colors hover:text-[#893F31] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A34F3D]/30"
-          >
-            {copy.loverMemberCta}
-          </button>
         </div>
       )}
 
@@ -476,16 +470,21 @@ function ChatInner() {
             {messages.map((msg, i) => {
               const isUser = msg.role === "user";
               const fadeFrom = Math.max(0, msg.content.length - 4);
+              const timeLabel = formatMessageTime(msg.created_at, locale);
               return (
                 <article
-                  key={i}
+                  key={msg.id || i}
                   className={`flex min-w-0 flex-col motion-reduce:!animate-none ${isUser ? "items-end" : "items-start"}`}
                   style={{ animation: "msgIn 0.32s ease-out", animationDelay: `${Math.min(i, 8) * 0.02}s` }}
                 >
                   <div className={`mb-2 flex items-center gap-1.5 text-[11px] leading-none ${isUser ? "pr-1 text-[#817A70]" : "pl-0 text-[#756F66]"}`} style={{ letterSpacing: 0.8 }}>
                     <span className={isUser ? "font-normal" : "font-medium text-[#5F5951]"}>{isUser ? (locale === "zh" ? "你" : "You") : "Amara"}</span>
-                    <span aria-hidden="true" className="opacity-50">·</span>
-                    <span>{copy.justNow}</span>
+                    {timeLabel && (
+                      <>
+                        <span aria-hidden="true" className="opacity-50">·</span>
+                        <span className="tabular-nums">{timeLabel}</span>
+                      </>
+                    )}
                   </div>
                   <div
                     className={isUser
@@ -565,23 +564,21 @@ function ChatInner() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
             placeholder={copy.inputPlaceholder}
-            disabled={!greetingDone}
-            className="h-12 min-w-0 flex-1 rounded-l-[22px] bg-transparent px-4 text-base font-light leading-6 text-[#282621] outline-none placeholder:text-[#91887D] disabled:cursor-not-allowed sm:px-5"
-            style={{ opacity: greetingDone ? 1 : 0.55 }}
+            className="h-12 min-w-0 flex-1 rounded-l-[22px] bg-transparent px-4 text-base font-light leading-6 text-[#282621] outline-none placeholder:text-[#91887D] sm:px-5"
           />
           <button
             type="button"
             onClick={handleSend}
-            disabled={loading || !input.trim() || !greetingDone}
+            disabled={loading || !input.trim() || !companion}
             aria-label={copy.send}
             className="mr-1 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#A34F3D] bg-[#A34F3D] text-[#FFFDF8] transition duration-200 hover:-translate-y-px hover:bg-[#893F31] hover:shadow-[0_5px_16px_rgba(163,79,61,0.18)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:bg-[#A34F3D] disabled:hover:shadow-none disabled:active:scale-100 motion-reduce:transform-none"
-            style={{ opacity: loading || !input.trim() || !greetingDone ? 0.4 : 1 }}
+            style={{ opacity: loading || !input.trim() || !companion ? 0.4 : 1 }}
           >
             <Send className="h-[18px] w-[18px]" />
           </button>
         </div>
-        <p className="mx-auto mt-2 w-full max-w-[720px] text-center text-[11px] font-light" style={{ color: "#817A70", letterSpacing: 0.3, lineHeight: 1.5 }}>
-          {copy.aiDisclosure} · {copy.replyLanguage}
+        <p className="mx-auto mt-2 w-full max-w-[720px] text-center text-[11px] font-light opacity-75" style={{ color: "#817A70", letterSpacing: 0.3, lineHeight: 1.5 }}>
+          {copy.aiDisclosure}
         </p>
       </div>
 
@@ -706,14 +703,17 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
             </div>
           </div>
           {!quota?.isMember && (
-            <button
-              type="button"
-              onClick={onShowPaywall}
-              className="min-h-11 w-full rounded-xl px-4 py-2.5 text-sm font-medium text-white transition duration-200 hover:-translate-y-px hover:bg-[#893F31] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/20 active:scale-[0.98] motion-reduce:transform-none"
-              style={{ background: accent, letterSpacing: 1 }}
-            >
-              {copy.loverMemberCta}
-            </button>
+            <>
+              <p className="mb-3 text-xs leading-5 text-[#756F66]">{copy.freePlanNote}</p>
+              <button
+                type="button"
+                onClick={onShowPaywall}
+                className="min-h-11 w-full rounded-xl px-4 py-2.5 text-sm font-medium text-white transition duration-200 hover:-translate-y-px hover:bg-[#893F31] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/20 active:scale-[0.98] motion-reduce:transform-none"
+                style={{ background: accent, letterSpacing: 1 }}
+              >
+                {copy.loverMemberCta}
+              </button>
+            </>
           )}
         </div>
 

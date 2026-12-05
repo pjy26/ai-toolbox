@@ -7,6 +7,7 @@ import { BookOpen, Check, ChevronRight, Loader2, WalletCards } from "lucide-reac
 import { useMembership } from "@/components/membership-provider";
 import { apiRequest, ErrorState, PageLoader } from "@/components/amara-ui";
 import { useLocale } from "@/components/locale-provider";
+import { CompanionSwitcher } from "@/components/companion-switcher";
 import { consoleCopy } from "@/lib/console-copy";
 
 type Settings = { locale: string; timezone: string; dream_enabled: boolean; proactive_enabled: boolean; memory_enabled: boolean };
@@ -94,13 +95,24 @@ export default function SettingsPage() {
 
   return (
     <>
-      <header className="max-w-3xl border-b border-[#ded7cc] pb-8"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#a34f3d]">{copy.eyebrow}</p><h1 className="mt-3 font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1><p className="mt-4 text-sm leading-7 text-[#6e685f]">{copy.body}</p></header>
+      <header className="max-w-3xl border-b border-[#ded7cc] pb-7">
+        <h1 className="font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
+        <p className="mt-3 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
+      </header>
 
       {actionError && <div className="mt-6 border-l-2 border-[#b75c47] bg-[#f6eae4] px-4 py-3 text-sm text-[#813d30]" role="alert">{actionError} {copy.restored}</div>}
       {saved && !saving && <p className="mt-5 flex items-center gap-2 text-sm text-[#53634b]" role="status"><Check className="h-4 w-4" />{copy.saved}</p>}
 
       {loading ? <PageLoader /> : error ? <ErrorState message={error} onRetry={() => void load()} /> : settings ? (
         <div className="max-w-4xl">
+          <section className="border-b border-[#ded7cc] py-8">
+            <h2 className="font-serif text-2xl">{locale === "zh" ? "陪伴对象" : "Companion"}</h2>
+            <p className="mt-2 text-sm text-[#6e685f]">{locale === "zh" ? "不同角色的记忆与对话相互独立。" : "Each companion keeps separate memories and conversations."}</p>
+            <div className="mt-5">
+              <CompanionSwitcher />
+            </div>
+          </section>
+
           <section className="border-b border-[#ded7cc] py-8">
             <h2 className="font-serif text-2xl">{copy.languageTime}</h2><p className="mt-2 text-sm text-[#6e685f]">{copy.languageBody}</p>
             <div className="mt-6 grid gap-5 sm:grid-cols-2">

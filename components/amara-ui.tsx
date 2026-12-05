@@ -117,7 +117,7 @@ export function PageLoader({ label }: { label?: string }) {
   return (
     <div className="flex min-h-[45vh] items-center justify-center px-4" role={visible ? "status" : undefined} aria-live="polite">
       {visible && (
-        <div className="w-full max-w-md" aria-label={label || (locale === "zh" ? "正在收集你的瞬间…" : "Gathering your moments…")}>
+        <div className="w-full max-w-md" aria-label={label || (locale === "zh" ? "加载中…" : "Loading…")}>
           <div className="skeleton-block h-3 w-24" />
           <div className="skeleton-block mt-5 h-8 w-3/4" />
           <div className="mt-8 space-y-3 rounded-2xl border border-black/[0.05] bg-[#fdfcfa] p-6">
@@ -125,7 +125,7 @@ export function PageLoader({ label }: { label?: string }) {
             <div className="skeleton-block h-3 w-11/12" />
             <div className="skeleton-block h-3 w-2/3" />
           </div>
-          <span className="sr-only">{label || (locale === "zh" ? "正在收集你的瞬间…" : "Gathering your moments…")}</span>
+          <span className="sr-only">{label || (locale === "zh" ? "加载中…" : "Loading…")}</span>
         </div>
       )}
     </div>

@@ -79,10 +79,9 @@ export default function MomentsPage() {
 
   return (
     <>
-      <header className="max-w-3xl border-b border-[#ded7cc] pb-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#a34f3d]">{copy.eyebrow}</p>
-        <h1 className="mt-3 font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
-        <p className="mt-4 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
+      <header className="max-w-3xl border-b border-[#ded7cc] pb-7">
+        <h1 className="font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{copy.title}</h1>
+        <p className="mt-3 text-sm leading-7 text-[#6e685f]">{copy.body}</p>
       </header>
 
       {actionError && (

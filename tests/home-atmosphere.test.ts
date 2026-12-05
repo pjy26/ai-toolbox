@@ -61,11 +61,11 @@ test("beat envelopes peak inside their hold window and vanish outside bounds", (
   assert.equal(after.active, false);
 });
 
-test("homeCopy keeps pinned bilingual headlines and complete interactive day scenarios", () => {
-  assert.equal(homeCopy.zh.heroTitle, "从被记住开始，在时间里长出默契。");
+test("homeCopy keeps pinned bilingual headlines, concise dialogue budgets, and exact highlight phrases", () => {
+  assert.equal(homeCopy.zh.heroTitle, "Amara 是一个会记得你的 AI 伴侣。");
   assert.equal(
     homeCopy.en.heroTitle,
-    "It begins with memory, and deepens into understanding over time.",
+    "Amara is an AI companion who remembers you.",
   );
   assert.equal(homeCopy.zh.chapters.length, 3);
   assert.equal(homeCopy.en.chapters.length, 3);
@@ -88,6 +88,16 @@ test("homeCopy keeps pinned bilingual headlines and complete interactive day sce
 
       for (const chapter of scenario.chapters) {
         assert.equal(chapter.traces.length, 2);
+        if (locale === "zh") {
+          assert.ok(
+            chapter.userText.length <= 28,
+            `[zh/${scenario.id}/${chapter.id}] userText too long (${chapter.userText.length}): ${chapter.userText}`,
+          );
+          assert.ok(
+            chapter.amaraText.length <= 45,
+            `[zh/${scenario.id}/${chapter.id}] amaraText too long (${chapter.amaraText.length}): ${chapter.amaraText}`,
+          );
+        }
         for (const trace of chapter.traces) {
           assert.ok(
             chapter.amaraText.includes(trace.highlightPhrase),
