@@ -8,7 +8,7 @@ import {
   memoryGroundingBlock,
   type LoverPromptConfig,
 } from "../lib/amara-prompt";
-import { personaBlock, stageBlock, type PersonaType } from "../lib/amara-persona";
+import { emotionBlock, personaBlock, stageBlock, type PersonaType } from "../lib/amara-persona";
 
 const LAST_CHAT_EN = "The last conversation was earlier today. Never say that the user has been away for days or that it has been a long time.";
 const LAST_CHAT_ZH = "上次聊天就是今天。严禁说 TA 好几天没来、好久不见或很久没聊。";
@@ -47,6 +47,8 @@ const tests: [string, () => void][] = [
   ["English replies use natural, concise conversation rather than therapy scripts", () => {
     const prompt = lover();
     assert.match(prompt, /one or two is often enough/);
+    assert.match(prompt, /2–3 short messages separated by one blank line/);
+    assert.match(prompt, /never split randomly/);
     assert.match(prompt, /natural contractions/);
     assert.match(prompt, /A question is optional/);
     assert.match(prompt, /at most one/);
@@ -60,16 +62,22 @@ const tests: [string, () => void][] = [
     assert.match(prompt, /# 温柔包容型/);
     assert.match(prompt, /# 关系阶段：暧昧期/);
     assert.match(prompt, /# 对话连续性与表达/);
+    assert.match(prompt, /条与条之间空一行/);
+    assert.match(prompt, /不随机拆分，总长度不增加/);
     assert.match(prompt, /自然口语中文/);
   }],
   ["All four personas and relationship stages have both locales", () => {
     const personas: PersonaType[] = ["gentle", "playful", "quiet", "clingy"];
     for (const persona of personas) {
       assert.match(personaBlock(persona, "en"), /^# [A-Z]/);
+      assert.match(personaBlock(persona, "en"), /Message rhythm:/);
       assert.match(personaBlock(persona, "zh"), /^# /);
+      assert.match(personaBlock(persona, "zh"), /连发分寸：/);
       assert.ok(personaBlock(persona, "en") !== personaBlock(persona, "zh"));
       assert.match(lover({ persona }), new RegExp(personaBlock(persona, "en").split("\n")[0]));
     }
+    assert.match(personaBlock("playful", "en"), /most likely persona to split/);
+    assert.match(personaBlock("quiet", "zh"), /很少连发/);
     for (const stage of [5, 40, 70, 95]) {
       assert.match(stageBlock(stage, "en"), /# Relationship stage:/);
       assert.match(stageBlock(stage, "zh"), /# 关系阶段：/);
@@ -161,7 +169,8 @@ const tests: [string, () => void][] = [
     });
     assert.match(en, /# Playful and warm/);
     assert.match(en, /# Relationship stage: In love/);
-    assert.match(en, /Exactly one short sentence in natural, conversational English/);
+    assert.match(en, /two short messages separated by one blank line/);
+    assert.match(en, /Never exceed two/);
     assert.match(en, /Do not pretend to remember|Never invent a fact/);
     assert.ok(en.includes(LAST_CHAT_EN));
     const zh = buildGreetingPrompt({
@@ -178,7 +187,8 @@ const tests: [string, () => void][] = [
       is_member: false,
     });
     assert.match(zh, /# 安静细腻型/);
-    assert.match(zh, /只能一句简短、自然、口语化的中文/);
+    assert.match(zh, /可以发两条短消息，中间空一行/);
+    assert.match(zh, /最多两条，总长度不增加/);
     assert.match(zh, /不要假装记得具体事实或共同经历/);
     assert.ok(zh.includes(LAST_CHAT_ZH));
   }],
@@ -210,6 +220,25 @@ const tests: [string, () => void][] = [
     });
     assert.match(greetingWithHook, /Optional cue from last night's Dream \(imagination, not fact\)/);
     assert.match(greetingWithHook, /Mention the quiet porch gently/);
+  }],
+  ["Two-domain initiative rules, timezone-aligned mood, and empty-placeholder pruning work cleanly", () => {
+    const zh = lover({
+      locale: "zh",
+      last_chat_context: LAST_CHAT_ZH,
+      user_profile: "",
+      memory_summaries: "- 讨厌香菜",
+      timezone: "UTC",
+    });
+    assert.match(zh, /双域分离法则|双域法则/);
+    assert.match(zh, /主动"来事"/);
+    assert.doesNotMatch(zh, /档案记录（可能已过期）/, "Empty legacy profile must not emit placeholder noise");
+
+    // 10:00 UTC is morning in UTC (10:00), whereas it would be 18:00 evening in Asia/Shanghai.
+    const morningUtc = new Date("2026-11-02T10:00:00.000Z");
+    const utcMood = emotionBlock("gentle", null, morningUtc, "zh", "UTC");
+    const shanghaiMood = emotionBlock("gentle", null, morningUtc, "zh", "Asia/Shanghai");
+    assert.match(utcMood, /晨起/);
+    assert.match(shanghaiMood, /傍晚/);
   }],
 ];
 

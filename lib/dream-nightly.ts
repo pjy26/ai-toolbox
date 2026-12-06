@@ -172,28 +172,20 @@ async function generateForCandidate(
       return "succeeded";
     }
 
-    const { data: sessions, error: sessionsError } = await admin
-      .from("chat_sessions")
-      .select("id")
-      .eq("companion_id", companion.id)
-      .eq("user_id", companion.user_id);
-    if (sessionsError) throw new Error(`Could not read chat sessions: ${sessionsError.message}`);
-    const sessionIds = (sessions || []).map((session) => session.id);
-    if (sessionIds.length === 0) {
-      await finishJob(admin, job.id, "skipped", range);
-      return "skipped";
-    }
-
     const { data: rawMessages, error: messagesError } = await admin
       .from("memory_eligible_messages")
-      .select("id, role, content, created_at")
-      .in("session_id", sessionIds)
+      .select("id, role, content, created_at, companion_id, user_id")
+      .eq("companion_id", companion.id)
+      .eq("user_id", companion.user_id)
       .gte("created_at", range.start.toISOString())
       .lt("created_at", range.end.toISOString())
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(80);
     if (messagesError) throw new Error(`Could not read daily messages: ${messagesError.message}`);
 
+    // Read the newest 80 rows, then restore chronology before selecting the
+    // final model window. Ascending + LIMIT used to discard the latest day.
     const messages = (rawMessages || [])
       .filter(
         (message) =>
@@ -201,6 +193,7 @@ async function generateForCandidate(
           typeof message.content === "string" &&
           message.content.trim().length > 0,
       )
+      .reverse()
       .slice(-60) as Array<{
         id: string;
         role: "user" | "assistant";

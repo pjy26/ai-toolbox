@@ -148,7 +148,7 @@ function fakeAdmin(db) {
 }
 
 function makeDb(overrides = {}) {
-  return {
+  const db = {
     nextId: 1,
     writes: [],
     companions: [{
@@ -186,6 +186,12 @@ function makeDb(overrides = {}) {
     relationship_events: [{ id: "event-1", description: "完成一个困难目标", occurred_at: NOW.toISOString(), companion_id: "companion-1" }],
     ...overrides,
   };
+  db.memory_eligible_messages = db.memory_eligible_messages.map((message) => ({
+    companion_id: "companion-1",
+    user_id: "user-1",
+    ...message,
+  }));
+  return db;
 }
 
 function validGeneratedDream(input) {
@@ -377,4 +383,43 @@ test("并发唯一键冲突按幂等成功收尾，不产生第二条活跃梦",
   } finally {
     FakeQuery.prototype.insert = originalInsert;
   }
+});
+
+
+test("Dream 直接按 user/companion 读取并保留超过 80 条时的最新消息", async () => {
+  const base = Date.parse("2026-11-02T08:00:00.000Z");
+  const ownMessages = Array.from({ length: 90 }, (_, index) => ({
+    id: `message-${String(index + 1).padStart(3, "0")}`,
+    role: "user",
+    content: `今天完成了第 ${index + 1} 件需要耐心推进的事情，也认真记下了当时的感受。`,
+    created_at: new Date(base + index * 60_000).toISOString(),
+    session_id: index % 2 === 0 ? "old-session" : "primary-session",
+  }));
+  const db = makeDb({
+    // No session lookup is needed by the scheduler anymore.
+    chat_sessions: [],
+    memory_eligible_messages: [
+      ...ownMessages,
+      {
+        id: "other-companion-message",
+        companion_id: "companion-2",
+        user_id: "user-1",
+        role: "user",
+        content: "另一个陪伴关系的私密消息不能进入本场 Dream。",
+        created_at: "2026-11-02T16:00:00.000Z",
+      },
+    ],
+  });
+  activeAdmin = fakeAdmin(db);
+  let input;
+  generateDreamImpl = async (value) => { input = value; return validGeneratedDream(value); };
+
+  const result = await runNightlyJobs(NOW);
+  assert.equal(result.succeeded, 1);
+  assert.equal(input.messages.length, 60);
+  assert.equal(input.messages[0].id, "message-031");
+  assert.equal(input.messages.at(-1).id, "message-090");
+  assert.equal(input.messages.some((message) => message.id === "message-001"), false);
+  assert.equal(input.messages.some((message) => message.id === "other-companion-message"), false);
+  assert.deepEqual(input.messages.map((message) => message.created_at), [...input.messages.map((message) => message.created_at)].sort());
 });

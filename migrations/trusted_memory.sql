@@ -112,6 +112,7 @@ begin
     order by t.created_at,t.id limit 1 for update skip locked) returning *;
 end $$;
 
+drop function if exists public.turn_history(uuid,uuid);
 create or replace function public.turn_history(p_turn uuid,p_user uuid)
 returns table(role text,content text,created_at timestamptz) language sql stable set search_path=public,extensions,pg_temp as $$
   select m.role,m.content,m.created_at from chat_turns t join chat_messages source on source.id=t.user_message_id
@@ -240,6 +241,7 @@ begin
     case when p_text is null then null else old_value #>> '{}' end,case when p_text is null then 'deleted' else 'superseded' end);
   return 'ok';
 end $$;
+drop view if exists public.memory_eligible_messages;
 create or replace view public.memory_eligible_messages as
 select m.* from public.chat_messages m where not exists
   (select 1 from public.chat_turns t where t.session_id=m.session_id and t.excluded and m.id in(t.user_message_id,t.assistant_message_id));

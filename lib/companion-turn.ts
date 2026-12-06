@@ -19,7 +19,8 @@ import {
   loadCompanionContext,
   type CompanionRow,
 } from "@/lib/companion-context";
-import { generateCompanionText } from "@/lib/companion-model";
+import { COMPANION_MODEL_DEADLINE_MS, generateCompanionText } from "@/lib/companion-model";
+import { isNearDuplicateReply } from "@/lib/chat-reply";
 import { createCompanionStream } from "@/lib/companion-stream";
 import { recordProductEvent } from "@/lib/product-events";
 import { canAccessConsoleFeature } from "@/lib/access";
@@ -29,6 +30,11 @@ import { loadDreamResidueForChat, markDreamEngaged } from "@/lib/dream-residue";
 import { isLetterTimeLocked } from "@/lib/letter";
 import { loadLetterResidueForChat } from "@/lib/letter-residue";
 import { formatUnderstandingAnchorForPrompt, type ComfortStyle } from "@/lib/insights-v2";
+import {
+  filterUnsummarizedHistory,
+  loadSessionCompactionState,
+  maybeCompactSessionHistory,
+} from "@/lib/session-compaction";
 
 export interface CompanionTurnInput {
   message: string;
@@ -250,9 +256,10 @@ export async function runCompanionTurn({
           })()
         : Promise.resolve("");
 
-      // Load turn history + optional dream/letter handoffs + compact residues + Premium understanding anchor in parallel.
-      const [{ data: history, error: historyError }, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor] = await Promise.all([
+      // Load turn history + session compaction + optional dream/letter handoffs + compact residues + Premium understanding anchor in parallel.
+      const [{ data: history, error: historyError }, compactionState, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor] = await Promise.all([
         admin.rpc("turn_history", { p_turn: turnId, p_user: userId }),
+        loadSessionCompactionState(admin, sessionId),
         dreamPromise,
         canUseDreams
           ? loadDreamResidueForChat({
@@ -275,9 +282,10 @@ export async function runCompanionTurn({
         understandingAnchorPromise,
       ]);
       if (historyError) throw Error("History unavailable");
-      const dbHistory = (history || []).reverse();
+      const rawDbHistory = (history || []).reverse();
 
       const {
+        memoryEnabled,
         userGender,
         profileText,
         memText,
@@ -295,7 +303,12 @@ export async function runCompanionTurn({
         isMember,
         message,
         locale,
-        dbHistory.slice(-4),
+        rawDbHistory.slice(-4),
+      );
+      const activeCompaction = memoryEnabled ? compactionState : null;
+      const dbHistory = filterUnsummarizedHistory(
+        rawDbHistory,
+        activeCompaction,
       );
       const engagedDreamRow =
         dreamResult?.data && typeof dreamResult.data.content === "string"
@@ -371,6 +384,7 @@ export async function runCompanionTurn({
         dreamContext,
         letterResidue: letterResidue || null,
         letterContext,
+        sessionSummary: activeCompaction?.rollingSummary || null,
         freshEmotionState,
         freshLiveState,
         message,
@@ -380,17 +394,37 @@ export async function runCompanionTurn({
         timezone,
       });
       const requestId = crypto.randomUUID();
+      const generationStartedAt = Date.now();
+      const generate = (repeat: boolean) => {
+        const remainingMs = COMPANION_MODEL_DEADLINE_MS - (Date.now() - generationStartedAt);
+        if (remainingMs <= 0) {
+          throw Object.assign(new Error("Companion model deadline exceeded"), { code: "MODEL_DEADLINE_EXCEEDED" });
+        }
+        const retryInstruction = locale === "zh"
+          ? "上一次生成的回复与 Amara 上一条消息过于相似。请直接回应当前用户，换用新的表达与内容，不要复述上一条消息。"
+          : "The previous generation repeated Amara’s last message. Respond directly to the current user with fresh wording and substance; do not paraphrase that earlier message.";
+        return generateCompanionText({
+          messages: repeat
+            ? [...messages, { role: "system" as const, content: retryInstruction }]
+            : messages,
+          mode: "stream",
+          temperature: repeat ? 0.85 : 0.7,
+          requestId,
+          signal,
+          deadlineMs: remainingMs,
+        });
+      };
       const readable = createCompanionStream({
         locale,
         requestId,
-        generate: () =>
-          generateCompanionText({
-            messages,
-            mode: "stream",
-            temperature: 0.7,
-            requestId,
-            signal,
-          }),
+        generate: () => generate(false),
+        regenerate: () => generate(true),
+        isRepeated: (text) => {
+          const previous = [...rawDbHistory].reverse().find((item) => (
+            item.role === "assistant" && typeof item.content === "string" && item.content.trim()
+          ));
+          return previous ? isNearDuplicateReply(text, previous.content) : false;
+        },
         review: (text) => reviewContentSafety(text, locale, "output"),
         onError: async (reason) => {
           await releaseTurn();
@@ -420,6 +454,17 @@ export async function runCompanionTurn({
           await processMemoryTurn(turnId);
         } catch {
           console.warn("[memory] task remains queued");
+        }
+        try {
+          await maybeCompactSessionHistory({
+            admin,
+            userId,
+            companionId: companion_id,
+            sessionId,
+            locale,
+          });
+        } catch {
+          // Optional rolling session compaction never blocks chat or memory extraction.
         }
         // Engagement Upgrade Switch: when the user discusses a Dream, graduate it into Tier 2 (30d symbol RAG).
         if (engagedDreamRow) {

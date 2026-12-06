@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, Suspense } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useReducer, Suspense } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -8,29 +8,59 @@ import { Send, User, Crown, LogOut, ChevronRight, Mail, MoonStar, X } from "luci
 import { type Dream } from "@/components/amara-ui";
 import { type LetterDetail } from "@/lib/letter";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
-import { readSavedReply } from "@/lib/chat-reply";
+import { normalizeChatReply, readSavedReply, replyBubbleDelay, splitChatReply } from "@/lib/chat-reply";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
 import { formatUsd, SUPPORT_EMAIL } from "@/lib/membership-plans";
 import { openWaffoCheckout } from "@/lib/waffo-browser";
 import { useCompanionSpace } from "@/components/companion-space";
 import { trackProductEvent } from "@/lib/product-events";
+import {
+  appendUniqueMessage,
+  buildChatTimeline,
+  isNearChatBottom,
+  prependUniqueMessages,
+  scrollTopAfterPrepend,
+  type ChatTimelineMessage,
+} from "@/lib/chat-timeline";
+import {
+  initialSuggestionLatch,
+  normalizeChatSuggestions,
+  suggestionLatchReducer,
+  visibleChatSuggestions,
+  type ChatSuggestion,
+} from "@/lib/chat-suggestions-view";
 
-interface Message {
-  id?: string;
-  role: "user" | "assistant";
-  content: string;
-  created_at?: string;
+type Message = ChatTimelineMessage;
+type DreamContext = Pick<Dream, "id" | "title">;
+type LetterContext = Pick<LetterDetail, "id" | "title">;
+type SendReferences = { dream_id?: string; letter_id?: string };
+type PendingTurn = {
+  fingerprint: string;
+  id: string;
+  session: string | null;
+  dream_id?: string;
+  letter_id?: string;
+  locale: "en" | "zh";
+};
+
+function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-function formatMessageTime(value: string | undefined, locale: "en" | "zh"): string | null {
+function formatMessageTime(value: string | undefined, locale: "en" | "zh", timeZone: string): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
+  try {
+    return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone,
+    }).format(date);
+  } catch {
+    return null;
+  }
 }
 
 interface Companion {
@@ -82,16 +112,56 @@ function ChatInner() {
   const [quota, setQuota] = useState<Quota | null>(null);
   const [showPaywall, setShowPaywall] = useState(false);
   const [showMyDrawer, setShowMyDrawer] = useState(false);
-  const [dreamContext, setDreamContext] = useState<Dream | null>(null);
-  const [letterContext, setLetterContext] = useState<LetterDetail | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const [dreamContext, setDreamContext] = useState<DreamContext | null>(null);
+  const [letterContext, setLetterContext] = useState<LetterContext | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [sendError,setSendError] = useState("");
-  const sendingRef = useRef(false);
-  const pendingRef = useRef<{fingerprint:string;id:string;session:string|null} | null>(null);
+  const [sendError, setSendError] = useState("");
+  const [hasMore, setHasMore] = useState(false);
+  const [nextBefore, setNextBefore] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [suggestions, setSuggestions] = useState<ChatSuggestion[]>([]);
+  const [greetingSettled, setGreetingSettled] = useState(false);
+  const [greetingPresent, setGreetingPresent] = useState(false);
+  const [placeholderIndex, setPlaceholderIndex] = useState(0);
+  const [timeZone, setTimeZone] = useState("UTC");
+  const [suggestionLatch, dispatchSuggestionLatch] = useReducer(suggestionLatchReducer, initialSuggestionLatch);
   const [showPaySuccess, setShowPaySuccess] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sendingRef = useRef(false);
+  const pendingRef = useRef<PendingTurn | null>(null);
   const initRunRef = useRef(0);
   const typeWriterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typeWriterRef = useRef<{ localId: string; text: string; runId: number } | null>(null);
+  const companionRef = useRef<Companion | null>(null);
+  const initialBottomRef = useRef(false);
+  const prependScrollRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+  const followBottomRef = useRef(true);
+  const historyLoadingRef = useRef(false);
+  const activeSendAbortRef = useRef<AbortController | null>(null);
+  const suggestionRequestRef = useRef(0);
+  const suggestionLatchRef = useRef(false);
+  companionRef.current = companion;
+
+  const latchSuggestions = useCallback((type: "input" | "send") => {
+    suggestionLatchRef.current = true;
+    dispatchSuggestionLatch({ type });
+  }, []);
+
+  useEffect(() => {
+    const zone = browserTimeZone();
+    setTimeZone(zone);
+  }, []);
+
+  useEffect(() => {
+    setPlaceholderIndex(0);
+    const reduceMotion = typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion || copy.inputPlaceholders.length < 2) return;
+    const timer = setInterval(() => {
+      setPlaceholderIndex((current) => (current + 1) % copy.inputPlaceholders.length);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [locale, copy.inputPlaceholders.length]);
 
   // 支付成功回跳：刷新配额 + 显示成功提示（5 秒后自动消失）
   useEffect(() => {
@@ -111,7 +181,7 @@ function ChatInner() {
     if (showPaywall) void trackProductEvent("paywall_viewed", { companionId: companion?.id, locale });
   }, [showPaywall]);
 
-  const dreamIdParam = params.get("dream");
+  const dreamIdParam = params.get("dream") || params.get("dream_id");
   useEffect(() => {
     if (!dreamIdParam || !userId) return;
     let active = true;
@@ -132,7 +202,7 @@ function ChatInner() {
     return () => { active = false; };
   }, [dreamIdParam, userId]);
 
-  const letterIdParam = params.get("letter");
+  const letterIdParam = params.get("letter") || params.get("letter_id");
   const letterQuoteParam = params.get("quote");
   useEffect(() => {
     if (!letterIdParam || !userId) return;
@@ -157,38 +227,57 @@ function ChatInner() {
     return () => { active = false; };
   }, [letterIdParam, letterQuoteParam, userId]);
 
-  /* ── 初始化 ── */
-  // 主动消息去重锁 + 当前 session 指针：均落 sessionStorage + companion_id 维度。
-  // useRef 是组件实例内存锁，Suspense + useSearchParams 触发重挂载时会归零，
-  // 导致 greeting 被反复请求、连发雷同消息。sessionStorage 跨组件实例持久，
-  // 能扛住重挂载。生命周期 = tab 会话：
-  //   - F5 刷新：不清 → greeting 锁命中、session 指针恢复 → 对话续上（正确）
-  //   - 关 tab 重进：清空 → 锁失忆、重新发开场白 → 重新相遇（正确）
-  // session 指针同理：重挂载后 useState 清空，需从 sessionStorage 恢复，
-  // 否则只能退到 /sessions 取最近，有"刚新建空 session 排前面"的串台风险。
-  const GREETING_KEY = (cid: string) => `amara_greeting_sent:${cid}`;
-  const SESSION_KEY = (cid: string) => `amara_session:${cid}`;
+  /* ── 主线历史、开场白与分页 ── */
+  const isCurrentCompanion = useCallback((runId: number, companionId: string) => (
+    initRunRef.current === runId && companionRef.current?.id === companionId
+  ), []);
+
+  const finishTypewriter = useCallback(() => {
+    const active = typeWriterRef.current;
+    if (typeWriterTimerRef.current) clearTimeout(typeWriterTimerRef.current);
+    typeWriterTimerRef.current = null;
+    typeWriterRef.current = null;
+    if (!active || active.runId !== initRunRef.current) return;
+    setMessages((current) => current.map((message) => (
+      message.localId === active.localId ? { ...message, content: active.text, typing: false } : message
+    )));
+  }, []);
+
   const init = useCallback(async () => {
-    // 等设备选择或账号语言解析完成，再决定开场白语言。
     if (!localeReady) return;
-    // 只允许最新一轮初始化更新界面。旧请求即使在新的会话之后才返回，
-    // 也不能把旧消息铺进来，更不能让打字机继续写入新状态。
     const runId = ++initRunRef.current;
     const isCurrent = () => initRunRef.current === runId;
-    if (typeWriterTimerRef.current) {
-      clearTimeout(typeWriterTimerRef.current);
-      typeWriterTimerRef.current = null;
-    }
+    activeSendAbortRef.current?.abort();
+    activeSendAbortRef.current = null;
+    sendingRef.current = false;
+    pendingRef.current = null;
+    historyLoadingRef.current = false;
+    suggestionRequestRef.current += 1;
+    if (typeWriterTimerRef.current) clearTimeout(typeWriterTimerRef.current);
+    typeWriterTimerRef.current = null;
+    typeWriterRef.current = null;
+    prependScrollRef.current = null;
+    initialBottomRef.current = false;
+    followBottomRef.current = true;
+    companionRef.current = null;
     setInitLoading(true);
     setCompanion(null);
     setMessages([]);
     setSessionId(null);
+    setLoading(false);
+    setHistoryLoading(false);
+    setHasMore(false);
+    setNextBefore(null);
+    setSuggestions([]);
+    setGreetingSettled(false);
+    setGreetingPresent(false);
+    setSendError("");
 
-    // 无 session 的直接访问/登出不能卡在加载页。
     if (!userId) {
       if (isCurrent()) setInitLoading(false);
       return;
     }
+
     try {
       const qRes = await fetch("/api/companion/quota");
       const qData = qRes.ok ? await qRes.json() : null;
@@ -197,7 +286,6 @@ function ChatInner() {
       const c = activeProfile;
 
       if (!c) {
-        // New accounts start with the independent female Amara profile.
         const createRes = await fetch("/api/companion/list", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -207,60 +295,80 @@ function ChatInner() {
         await reloadProfiles();
         return;
       }
-      setCompanion(c);
-      // 先展示聊天框架，再恢复历史或生成开场白，避免长时间全屏加载。
-      setInitLoading(false);
 
-      // 去重锁命中：恢复本 tab 指向的同一会话历史。
-      if (sessionStorage.getItem(GREETING_KEY(c.id))) {
+      companionRef.current = c;
+      setCompanion(c);
+      setInitLoading(false);
+      const timezone = browserTimeZone();
+      const threadRes = await fetch(
+        `/api/companion/thread?companion_id=${encodeURIComponent(c.id)}&timezone=${encodeURIComponent(timezone)}&limit=40`,
+        { cache: "no-store" },
+      );
+      if (!isCurrent()) return;
+      if (!threadRes.ok) throw new Error("Could not load conversation");
+      const threadData = await threadRes.json() as {
+        session_id: string;
+        messages: Array<{ id: string; role: "user" | "assistant"; content: string; created_at?: string }>;
+        has_more: boolean;
+        next_before: string | null;
+        greeting_due: boolean;
+      };
+      if (!isCurrent() || !threadData.session_id || !Array.isArray(threadData.messages)) return;
+
+      const history = threadData.messages.map((message) => ({
+        ...message,
+        localId: `server:${message.id}`,
+        animate: false,
+      }));
+      setSessionId(threadData.session_id);
+      setHasMore(Boolean(threadData.has_more && threadData.next_before));
+      setNextBefore(threadData.has_more ? threadData.next_before : null);
+      initialBottomRef.current = true;
+      followBottomRef.current = true;
+      setMessages(history);
+
+      if (threadData.greeting_due) {
         try {
-          let lastSid = sessionStorage.getItem(SESSION_KEY(c.id));
-          if (!lastSid) {
-            const sRes = await fetch(`/api/companion/sessions?companion_id=${c.id}`);
+          let storedLocale: string | null = null;
+          try { storedLocale = window.localStorage.getItem("amara-locale"); } catch { /* use provider locale */ }
+          const requestLocale = storedLocale === "zh" || storedLocale === "en" ? storedLocale : localeRef.current;
+          const greetRes = await fetch("/api/companion/greeting", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ companion_id: c.id, locale: requestLocale, timezone }),
+          });
+          if (!isCurrent()) return;
+          if (greetRes.ok) {
+            const greetData = await greetRes.json() as {
+              greeting: string | null;
+              session_id: string;
+              message_id?: string;
+              created_at?: string;
+            };
             if (!isCurrent()) return;
-            const sData = await sRes.json();
-            if (!isCurrent()) return;
-            lastSid = sData.sessions?.[0]?.id || null;
-          }
-          if (lastSid) {
-            setSessionId(lastSid);
-            const mRes = await fetch(`/api/companion/messages?session_id=${lastSid}`);
-            if (!isCurrent()) return;
-            if (mRes.ok) {
-              const mData = await mRes.json();
-              if (!isCurrent()) return;
-              if (Array.isArray(mData.messages) && mData.messages.length > 0) {
-                setMessages(mData.messages.map((m: any) => ({ id: m.id, role: m.role, content: m.content, created_at: m.created_at })));
-              }
+            if (greetData.session_id) setSessionId(greetData.session_id);
+            const greeting = typeof greetData.greeting === "string" ? greetData.greeting.trim() : "";
+            if (greeting) {
+              setGreetingPresent(true);
+              typeWriter(greeting, {
+                id: greetData.message_id,
+                created_at: greetData.created_at || new Date().toISOString(),
+              }, runId);
             }
           }
-        } catch (e) {
-          if (isCurrent()) console.error(e);
-        }
-      } else {
-        sessionStorage.setItem(GREETING_KEY(c.id), "1");
-        const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-        // Provider 在挂载后才读取 localStorage；首个开场白直接读取同一键，避免中文选择被默认英文抢先覆盖。
-        let storedLocale: string | null = null;
-        try { storedLocale = window.localStorage.getItem("amara-locale"); } catch { /* use provider locale */ }
-        const requestLocale = storedLocale === "zh" || storedLocale === "en" ? storedLocale : localeRef.current;
-        const greetRes = await fetch(`/api/companion/greeting?companion_id=${encodeURIComponent(c.id)}&locale=${requestLocale}&timezone=${encodeURIComponent(timezone)}`);
-        if (!isCurrent()) return;
-        if (greetRes.ok) {
-          const greetData = await greetRes.json();
-          if (!isCurrent()) return;
-          if (greetData.session_id) {
-            setSessionId(greetData.session_id);
-            sessionStorage.setItem(SESSION_KEY(c.id), greetData.session_id);
-          }
-          typeWriter(greetData.greeting, undefined, runId);
+        } catch (error) {
+          if (isCurrent()) console.error("开场白加载失败:", error);
         }
       }
-    } catch (e) {
+    } catch (error) {
       if (!isCurrent()) return;
-      console.error(e);
+      console.error(error);
+      setSendError(chatCopy[localeRef.current].errorGeneric);
     } finally {
-      if (isCurrent()) setInitLoading(false);
+      if (isCurrent()) {
+        setGreetingSettled(true);
+        setInitLoading(false);
+      }
     }
   }, [userId, localeReady, role, activeProfile, reloadProfiles]);
 
@@ -268,126 +376,331 @@ function ChatInner() {
     void init();
     return () => {
       initRunRef.current += 1;
-      if (typeWriterTimerRef.current) {
-        clearTimeout(typeWriterTimerRef.current);
-        typeWriterTimerRef.current = null;
-      }
+      activeSendAbortRef.current?.abort();
+      if (typeWriterTimerRef.current) clearTimeout(typeWriterTimerRef.current);
+      typeWriterTimerRef.current = null;
+      typeWriterRef.current = null;
     };
   }, [init]);
 
-  useEffect(() => {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: reduceMotion ? "auto" : "smooth" });
-  }, [messages]);
-
-  /* ── 打字机：保留出现节奏，但不让首句动画成为数秒的输入锁 ── */
-  function typeWriter(text: string, onDone?: () => void, runId = initRunRef.current) {
-    if (runId !== initRunRef.current) return;
-    const msg: Message = { role: "assistant", content: "", created_at: new Date().toISOString() };
-    setMessages((prev) => [...prev, msg]);
-    let i = 0;
-    const chunkSize = /[\u4e00-\u9fff]/.test(text) ? 2 : 4;
-    function step() {
-      if (runId !== initRunRef.current) return;
-      if (i < text.length) {
-        i = Math.min(text.length, i + chunkSize);
-        setMessages((prev) => {
-          const arr = [...prev];
-          arr[arr.length - 1] = { ...arr[arr.length - 1], content: text.slice(0, i) };
-          return arr;
-        });
-        const d = ["，", "。", "？", "！", "…", "、", ".", "?", "!"].includes(text.charAt(i - 1)) ? 40 : 18;
-        typeWriterTimerRef.current = setTimeout(step, d);
-      } else {
-        typeWriterTimerRef.current = null;
-        onDone?.();
-      }
+  /* 首屏直接定位底部；分页只补偿高度差；流式跟随仅在用户仍接近底部时发生。 */
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const prepend = prependScrollRef.current;
+    if (prepend) {
+      prependScrollRef.current = null;
+      element.scrollTop = scrollTopAfterPrepend(prepend, element.scrollHeight);
+      followBottomRef.current = isNearChatBottom(element);
+      // Keep the request latched until the prepend has painted; otherwise the
+      // pending scroll event at the old top can request the same cursor twice.
+      historyLoadingRef.current = false;
+      setHistoryLoading(false);
+      return;
     }
+    if (initialBottomRef.current) {
+      initialBottomRef.current = false;
+      element.scrollTo({ top: element.scrollHeight, behavior: "auto" });
+      followBottomRef.current = true;
+      return;
+    }
+    if (followBottomRef.current) element.scrollTop = element.scrollHeight;
+  // Async suggestions change the viewport height after the first history paint.
+  }, [messages, suggestions.length, suggestionLatch.latched]);
+
+  function typeWriter(
+    text: string,
+    server: { id?: string; created_at: string },
+    runId: number,
+    existingLocalId?: string,
+  ) {
+    if (runId !== initRunRef.current) return;
+    const fullText = normalizeChatReply(text);
+    const bubbles = splitChatReply(fullText);
+    const localId = existingLocalId || (server.id ? `server:${server.id}` : `greeting:${runId}`);
+    const reduceMotion = typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const message: Message = {
+      id: server.id,
+      localId,
+      role: "assistant",
+      content: reduceMotion ? fullText : "",
+      created_at: server.created_at,
+      animate: true,
+      typing: !reduceMotion && bubbles.length > 0,
+    };
+    setMessages((current) => {
+      if (current.some((item) => item.localId === localId)) {
+        return current.map((item) => item.localId === localId
+          ? { ...item, ...message, id: server.id || item.id }
+          : item);
+      }
+      return appendUniqueMessage(current, message);
+    });
+    if (reduceMotion || bubbles.length === 0) return;
+
+    typeWriterRef.current = { localId, text: fullText, runId };
+    const completed: string[] = [];
+    let bubbleIndex = 0;
+    let index = 0;
+    const chunkSize = /[\u4e00-\u9fff]/.test(fullText) ? 2 : 4;
+    const step = () => {
+      if (runId !== initRunRef.current || typeWriterRef.current?.localId !== localId) return;
+      const bubble = bubbles[bubbleIndex];
+      index = Math.min(bubble.length, index + chunkSize);
+      const content = [...completed, bubble.slice(0, index)].join("\n\n");
+      setMessages((current) => current.map((item) => (
+        item.localId === localId ? { ...item, content, typing: false } : item
+      )));
+      if (index < bubble.length) {
+        const delay = ["，", "。", "？", "！", "…", "、", ".", "?", "!"].includes(bubble.charAt(index - 1)) ? 40 : 18;
+        typeWriterTimerRef.current = setTimeout(step, delay);
+        return;
+      }
+
+      completed.push(bubble);
+      bubbleIndex += 1;
+      index = 0;
+      if (bubbleIndex >= bubbles.length) {
+        typeWriterTimerRef.current = null;
+        typeWriterRef.current = null;
+        setMessages((current) => current.map((item) => (
+          item.localId === localId ? { ...item, content: fullText, typing: false } : item
+        )));
+        return;
+      }
+
+      setMessages((current) => current.map((item) => (
+        item.localId === localId ? { ...item, content: completed.join("\n\n"), typing: true } : item
+      )));
+      typeWriterTimerRef.current = setTimeout(step, replyBubbleDelay(bubbles[bubbleIndex]));
+    };
     step();
   }
 
-  /* ── 发送 ── */
-  async function handleSend() {
-    if (!input.trim() || !companion || sendingRef.current) return;
-    if (typeWriterTimerRef.current) {
-      clearTimeout(typeWriterTimerRef.current);
-      typeWriterTimerRef.current = null;
+  const loadEarlier = useCallback(async () => {
+    const companionId = companion?.id;
+    const cursor = nextBefore;
+    if (!companionId || !sessionId || !cursor || historyLoadingRef.current) return;
+    const runId = initRunRef.current;
+    historyLoadingRef.current = true;
+    // Loading earlier is an explicit reading action; streaming must not pull the
+    // viewport back down before the prepend compensation is applied. A real
+    // scroll back to the bottom re-enables following in handleTimelineScroll.
+    followBottomRef.current = false;
+    setHistoryLoading(true);
+    try {
+      const response = await fetch(
+        `/api/companion/thread?companion_id=${encodeURIComponent(companionId)}&timezone=${encodeURIComponent(browserTimeZone())}&limit=40&before=${encodeURIComponent(cursor)}`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) throw new Error("Could not load earlier messages");
+      const data = await response.json() as {
+        messages: Array<{ id: string; role: "user" | "assistant"; content: string; created_at?: string }>;
+        has_more: boolean;
+        next_before: string | null;
+      };
+      if (!isCurrentCompanion(runId, companionId)) return;
+      const older = Array.isArray(data.messages) ? data.messages.map((message) => ({
+        ...message,
+        localId: `server:${message.id}`,
+        animate: false,
+      })) : [];
+      const element = scrollRef.current;
+      if (element) {
+        prependScrollRef.current = { scrollHeight: element.scrollHeight, scrollTop: element.scrollTop };
+      }
+      setMessages((current) => prependUniqueMessages(current, older));
+      setHasMore(Boolean(data.has_more && data.next_before));
+      setNextBefore(data.has_more ? data.next_before : null);
+    } catch (error) {
+      if (isCurrentCompanion(runId, companionId)) console.error("更早消息加载失败:", error);
+    } finally {
+      if (isCurrentCompanion(runId, companionId) && !prependScrollRef.current) {
+        historyLoadingRef.current = false;
+        setHistoryLoading(false);
+      }
     }
+  }, [companion?.id, nextBefore, sessionId, isCurrentCompanion]);
+
+  function handleTimelineScroll() {
+    const element = scrollRef.current;
+    if (!element) return;
+    followBottomRef.current = isNearChatBottom(element);
+    if (element.scrollTop <= 96) void loadEarlier();
+  }
+
+  useEffect(() => {
+    const companionId = companion?.id;
+    if (!companionId || !greetingSettled || greetingPresent) {
+      setSuggestions([]);
+      return;
+    }
+    const runId = initRunRef.current;
+    const requestId = ++suggestionRequestRef.current;
+    const requestLocale = locale;
+    let active = true;
+    setSuggestions([]);
+    fetch(`/api/companion/suggestions?companion_id=${encodeURIComponent(companionId)}&locale=${requestLocale}&timezone=${encodeURIComponent(browserTimeZone())}`, { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (!active || requestId !== suggestionRequestRef.current || !isCurrentCompanion(runId, companionId)
+          || localeRef.current !== requestLocale || suggestionLatchRef.current) return;
+        const incoming = Array.isArray(data?.suggestions) ? data.suggestions as ChatSuggestion[] : [];
+        setSuggestions(normalizeChatSuggestions(incoming));
+      })
+      .catch(() => { /* Suggestions never block conversation. */ });
+    return () => { active = false; };
+  }, [companion?.id, locale, greetingSettled, greetingPresent, isCurrentCompanion]);
+
+  /* ── 发送：引用和 pending 身份绑定，本轮消息始终按本地键更新 ── */
+  const sendMessage = useCallback(async (rawText: string, references?: SendReferences) => {
+    const text = rawText.trim();
+    const companionId = companion?.id;
+    if (!text || !companionId || !sessionId || sendingRef.current) return;
+    const runId = initRunRef.current;
+    const requestLocale = localeRef.current;
+    latchSuggestions("send");
+    finishTypewriter();
+    followBottomRef.current = true;
     sendingRef.current = true;
     setLoading(true);
-    const text = input.trim();
-    const key = "amara_pending:" + companion.id;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 35000);
-    const before = messages;
     setInput("");
     setSendError("");
+
+    const activeDream: DreamContext | null = references
+      ? references.dream_id
+        ? dreamContext?.id === references.dream_id ? dreamContext : { id: references.dream_id, title: null }
+        : null
+      : dreamContext;
+    const activeLetter: LetterContext | null = references
+      ? references.letter_id
+        ? letterContext?.id === references.letter_id ? letterContext : { id: references.letter_id, title: "" }
+        : null
+      : letterContext;
+    if (activeDream && dreamContext?.id === activeDream.id) setDreamContext(null);
+    if (activeLetter && letterContext?.id === activeLetter.id) setLetterContext(null);
+
+    const key = `amara_pending:${companionId}`;
+    const controller = new AbortController();
+    activeSendAbortRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 35000);
+    let userKey = "";
+    let replyKey = "";
+
     try {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-      const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,"0")).join("");
+      const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
       let pending = pendingRef.current;
-      try { pending ||= JSON.parse(sessionStorage.getItem(key) || "null"); } catch { /* private browsing */ }
-      const retry = pending?.fingerprint === fingerprint && (!pending.session || pending.session === sessionId);
+      try { pending ||= JSON.parse(sessionStorage.getItem(key) || "null") as PendingTurn | null; } catch { /* private browsing */ }
+      const retry = Boolean(pending
+        && pending.fingerprint === fingerprint
+        && pending.session === sessionId
+        && pending.dream_id === activeDream?.id
+        && pending.letter_id === activeLetter?.id
+        && pending.locale === requestLocale);
       const id = retry && pending ? pending.id : crypto.randomUUID();
-      const remember = (sid: string | null) => {
-        pendingRef.current = {fingerprint,id,session:sid};
-        try { sessionStorage.setItem(key,JSON.stringify(pendingRef.current)); } catch { /* use in-memory identity */ }
+      userKey = `turn:${id}:user`;
+      replyKey = `turn:${id}:assistant`;
+      const remember = (sid: string) => {
+        pendingRef.current = {
+          fingerprint,
+          id,
+          session: sid,
+          dream_id: activeDream?.id,
+          letter_id: activeLetter?.id,
+          locale: requestLocale,
+        };
+        try { sessionStorage.setItem(key, JSON.stringify(pendingRef.current)); } catch { /* use in-memory identity */ }
       };
       remember(sessionId);
-      const base = retry && before.at(-1)?.role === "user" && before.at(-1)?.content === text ? before.slice(0,-1) : before;
-      const activeDream = dreamContext;
-      const activeLetter = letterContext;
-      setDreamContext(null);
-      setLetterContext(null);
+      if (!isCurrentCompanion(runId, companionId)) return;
+
       const nowIso = new Date().toISOString();
-      setMessages([...base,{role:"user",content:text,created_at:nowIso},{role:"assistant",content:"",created_at:nowIso}]);
-      const response = await fetch("/api/companion",{
-        method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
-        body:JSON.stringify({message:text,companion_id:companion.id,session_id:sessionId,dream_id:activeDream?.id || undefined,letter_id:activeLetter?.id || undefined,client_turn_id:id,
-          locale:localeRef.current,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}),
+      setMessages((current) => {
+        const withoutRetry = current.filter((message) => message.localId !== userKey && message.localId !== replyKey);
+        return [
+          ...withoutRetry,
+          { localId: userKey, role: "user", content: text, created_at: nowIso, animate: true },
+          { localId: replyKey, role: "assistant", content: "", created_at: nowIso, animate: true, typing: true },
+        ];
       });
+
+      const response = await fetch("/api/companion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          message: text,
+          companion_id: companionId,
+          session_id: sessionId,
+          dream_id: activeDream?.id || undefined,
+          letter_id: activeLetter?.id || undefined,
+          client_turn_id: id,
+          locale: requestLocale,
+          timezone: browserTimeZone(),
+        }),
+      });
+      if (!isCurrentCompanion(runId, companionId)) return;
       if (!response.ok || !response.body) {
-        const problem = await response.json().catch(()=>({}));
-        throw Error(problem.error || copy.errorGeneric);
+        const problem = await response.json().catch(() => ({}));
+        throw Error(problem.error || chatCopy[requestLocale].errorGeneric);
       }
       const sid = response.headers.get("x-session-id");
       if (sid) {
         setSessionId(sid);
         remember(sid);
-        try { sessionStorage.setItem(SESSION_KEY(companion.id),sid); } catch { /* session remains in memory */ }
       }
-      const savedReply = await readSavedReply(response, copy.networkError, (_delta, accumulated) => {
-        setMessages((prev) => {
-          if (prev.length === 0) return prev;
-          const last = prev[prev.length - 1];
-          if (last.role !== "assistant") return prev;
-          const updated = [...prev];
-          updated[updated.length - 1] = { ...last, content: accumulated };
-          return updated;
-        });
-      });
+      // Persistence and output review complete before this stream arrives. Play
+      // the saved reply locally so blank-line bubbles get a readable cadence.
+      const savedReply = await readSavedReply(response, chatCopy[requestLocale].networkError);
+      if (!isCurrentCompanion(runId, companionId)) return;
+
       const userMessageId = response.headers.get("x-user-message-id") || undefined;
       const replyId = response.headers.get("x-reply-message-id") || undefined;
-      const confirmed = [...before];
       const replyIso = new Date().toISOString();
-      if (!userMessageId || !confirmed.some(message => message.id === userMessageId)) {
-        confirmed.push({ id: userMessageId, role: "user", content: text, created_at: nowIso });
-      }
-      if (!replyId || !confirmed.some(message => message.id === replyId)) {
-        confirmed.push({ id: replyId, role: "assistant", content: savedReply, created_at: replyIso });
-      }
-      setMessages(confirmed);
-      pendingRef.current=null;
+      setMessages((current) => {
+        let foundUser = false;
+        let foundReply = false;
+        const confirmed = current.map((message) => {
+          if (message.localId === userKey) {
+            foundUser = true;
+            return { ...message, id: userMessageId, content: text, created_at: nowIso };
+          }
+          if (message.localId === replyKey) {
+            foundReply = true;
+            return { ...message, id: replyId, content: "", created_at: replyIso, typing: true };
+          }
+          return message;
+        });
+        if (!foundUser) confirmed.push({ id: userMessageId, localId: userKey, role: "user", content: text, created_at: nowIso, animate: true });
+        if (!foundReply) confirmed.push({ id: replyId, localId: replyKey, role: "assistant", content: "", created_at: replyIso, animate: true, typing: true });
+        return confirmed;
+      });
+      typeWriter(savedReply, { id: replyId, created_at: replyIso }, runId, replyKey);
+      if (pendingRef.current?.id === id) pendingRef.current = null;
       try { sessionStorage.removeItem(key); } catch { /* private browsing */ }
     } catch (error) {
-      setMessages(before);
+      if (!isCurrentCompanion(runId, companionId)) return;
+      setMessages((current) => current.filter((message) => message.localId !== userKey && message.localId !== replyKey));
       setInput(text);
-      setSendError(error instanceof Error && error.name !== "AbortError" ? error.message : copy.networkError);
+      if (activeDream) setDreamContext(activeDream);
+      if (activeLetter) setLetterContext(activeLetter);
+      setSendError(error instanceof Error && error.name !== "AbortError"
+        ? error.message
+        : chatCopy[requestLocale].networkError);
     } finally {
       clearTimeout(timeout);
-      sendingRef.current=false;
-      setLoading(false);
+      if (activeSendAbortRef.current === controller) activeSendAbortRef.current = null;
+      if (isCurrentCompanion(runId, companionId)) {
+        sendingRef.current = false;
+        setLoading(false);
+      }
     }
+  }, [companion?.id, sessionId, dreamContext, letterContext, finishTypewriter, latchSuggestions, isCurrentCompanion]);
+
+  function handleSend() {
+    void sendMessage(input);
   }
 
   const loadQuota = useCallback(async (): Promise<Quota | null> => {
@@ -402,6 +715,14 @@ function ChatInner() {
       return null;
     }
   }, []);
+
+  const timelineEntries = buildChatTimeline(messages, { locale, timeZone });
+  const shownSuggestions = visibleChatSuggestions({
+    greetingPresent,
+    latched: suggestionLatch.latched,
+    messages,
+    suggestions,
+  });
 
   if (!session) {
     return (
@@ -458,63 +779,95 @@ function ChatInner() {
       )}
 
       {/* 消息列表 */}
-      <div ref={scrollRef} className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-8 pt-5 sm:px-6 sm:pt-7">
+      <div
+        ref={scrollRef}
+        onScroll={handleTimelineScroll}
+        className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-8 pt-5 sm:px-6 sm:pt-7"
+        style={{ overflowAnchor: "none" }}
+      >
         <div className="mx-auto w-full max-w-[720px]">
-          <div className="my-5 flex items-center gap-4 motion-reduce:!animate-none sm:my-7" style={{ animation: "fadeIn 0.5s ease-out" }}>
-            <span className="h-px flex-1 bg-[#DED7CC]/70" />
-            <span className="text-[11px] font-light" style={{ color: "#817A70", letterSpacing: 1.5 }}>{copy.today}</span>
-            <span className="h-px flex-1 bg-[#DED7CC]/70" />
-          </div>
-
-          <div className="space-y-8 sm:space-y-9">
-            {messages.map((msg, i) => {
-              const isUser = msg.role === "user";
-              const fadeFrom = Math.max(0, msg.content.length - 4);
-              const timeLabel = formatMessageTime(msg.created_at, locale);
+          {hasMore && (
+            <div className="mb-4 flex justify-center">
+              <button
+                type="button"
+                onClick={() => void loadEarlier()}
+                disabled={historyLoading}
+                className="min-h-11 rounded-full border border-[#DED7CC] bg-[#FFFDF8]/70 px-5 text-xs text-[#6E685F] transition hover:bg-[#F1ECE4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
+              >
+                {historyLoading ? copy.loadingEarlier : copy.loadEarlier}
+              </button>
+            </div>
+          )}
+          {timelineEntries.map((entry) => {
+            if (entry.type === "date") {
               return (
-                <article
-                  key={msg.id || i}
-                  className={`flex min-w-0 flex-col motion-reduce:!animate-none ${isUser ? "items-end" : "items-start"}`}
-                  style={{ animation: "msgIn 0.32s ease-out", animationDelay: `${Math.min(i, 8) * 0.02}s` }}
-                >
-                  <div className={`mb-2 flex items-center gap-1.5 text-[11px] leading-none ${isUser ? "pr-1 text-[#817A70]" : "pl-0 text-[#756F66]"}`} style={{ letterSpacing: 0.8 }}>
-                    <span className={isUser ? "font-normal" : "font-medium text-[#5F5951]"}>{isUser ? (locale === "zh" ? "你" : "You") : "Amara"}</span>
-                    {timeLabel && (
-                      <>
-                        <span aria-hidden="true" className="opacity-50">·</span>
-                        <span className="tabular-nums">{timeLabel}</span>
-                      </>
-                    )}
-                  </div>
-                  <div
-                    className={isUser
-                      ? "max-w-[88%] rounded-[14px] bg-[#ECE8E1] px-4 py-3 text-[#413D37] sm:max-w-[560px] sm:px-[18px]"
-                      : "w-full max-w-[68ch] bg-transparent py-0.5 text-[#37332D]"}
-                    style={{ overflowWrap: "anywhere" }}
-                  >
-                    {msg.content ? (
-                      <p className={`whitespace-pre-wrap break-words ${isUser ? "text-[15px] leading-[1.75]" : "text-base leading-[1.85] sm:text-[17px]"}`} style={{ letterSpacing: 0.15 }}>
-                        {msg.content.slice(0, fadeFrom)}
-                        <span key={`stream-${i}-${msg.content.length}`} className="motion-reduce:!animate-none" style={{ animation: "fadeIn 0.24s ease-out" }}>
-                          {msg.content.slice(fadeFrom)}
-                        </span>
-                      </p>
-                    ) : msg.role === "assistant" ? (
-                      <div className="flex h-7 items-center gap-2" role="status" aria-label={locale === "zh" ? "Amara 正在思考" : "Amara is thinking"}>
-                        {[0, 1, 2].map((dot) => (
-                          <span
-                            key={dot}
-                            className="h-2 w-2 rounded-full bg-[#B87964] opacity-40 animate-pulse motion-reduce:!animate-none"
-                            style={{ animationDelay: `${dot * 0.24}s`, animationDuration: "1.8s" }}
-                          />
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                </article>
+                <div key={entry.key} className="my-5 flex items-center gap-4 sm:my-7">
+                  <span className="h-px flex-1 bg-[#DED7CC]/70" />
+                  <span className="text-[11px] font-light" style={{ color: "#817A70", letterSpacing: 1.5 }}>{entry.label}</span>
+                  <span className="h-px flex-1 bg-[#DED7CC]/70" />
+                </div>
               );
-            })}
-          </div>
+            }
+
+            const msg = entry.message;
+            const isUser = msg.role === "user";
+            const bubbles = isUser ? [msg.content] : splitChatReply(msg.content);
+            const showTyping = !isUser && Boolean(msg.typing || !msg.content);
+            const timeLabel = formatMessageTime(msg.created_at, locale, timeZone);
+            return (
+              <article
+                key={entry.key}
+                className={`mb-8 flex min-w-0 flex-col motion-reduce:!animate-none sm:mb-9 ${isUser ? "items-end" : "items-start"}`}
+                style={{ animation: msg.animate ? "msgIn 0.32s ease-out" : "none" }}
+              >
+                <div className={`mb-2 flex items-center gap-1.5 text-[11px] leading-none ${isUser ? "pr-1 text-[#817A70]" : "pl-0 text-[#756F66]"}`} style={{ letterSpacing: 0.8 }}>
+                  <span className={isUser ? "font-normal" : "font-medium text-[#5F5951]"}>{isUser ? (locale === "zh" ? "你" : "You") : "Amara"}</span>
+                  {timeLabel && (
+                    <>
+                      <span aria-hidden="true" className="opacity-50">·</span>
+                      <span className="tabular-nums">{timeLabel}</span>
+                    </>
+                  )}
+                </div>
+                <div
+                  className={isUser
+                    ? "max-w-[88%] rounded-[14px] bg-[#ECE8E1] px-4 py-3 text-[#413D37] sm:max-w-[560px] sm:px-[18px]"
+                    : "w-full max-w-[68ch] space-y-3 bg-transparent py-0.5 text-[#37332D]"}
+                  style={{ overflowWrap: "anywhere" }}
+                >
+                  {bubbles.map((bubble, index) => {
+                    const isLastBubble = index === bubbles.length - 1;
+                    const fadeFrom = msg.animate && isLastBubble ? Math.max(0, bubble.length - 4) : bubble.length;
+                    return (
+                      <div key={`${msg.localId}:bubble:${index}`} data-chat-bubble={isUser ? "user" : "assistant"}>
+                        <p className={`whitespace-pre-wrap break-words ${isUser ? "text-[15px] leading-[1.75]" : "text-base leading-[1.85] sm:text-[17px]"}`} style={{ letterSpacing: 0.15 }}>
+                          {bubble.slice(0, fadeFrom)}
+                          <span
+                            key={`stream-${msg.localId}-${index}-${bubble.length}`}
+                            className="motion-reduce:!animate-none"
+                            style={{ animation: msg.animate && isLastBubble ? "fadeIn 0.24s ease-out" : "none" }}
+                          >
+                            {bubble.slice(fadeFrom)}
+                          </span>
+                        </p>
+                      </div>
+                    );
+                  })}
+                  {showTyping && (
+                    <div className="flex h-7 items-center gap-2" role="status" data-typing-indicator="true" aria-label={locale === "zh" ? (msg.content ? "Amara 正在输入" : "Amara 正在思考") : (msg.content ? "Amara is typing" : "Amara is thinking")}>
+                      {[0, 1, 2].map((dot) => (
+                        <span
+                          key={dot}
+                          className="h-2 w-2 rounded-full bg-[#B87964] opacity-40 animate-pulse motion-reduce:!animate-none"
+                          style={{ animationDelay: `${dot * 0.24}s`, animationDuration: "1.8s" }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       </div>
 
@@ -522,6 +875,28 @@ function ChatInner() {
       {/* 输入框 */}
       <div className="relative z-10 shrink-0 border-t border-[#DED7CC]/70 px-3 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-[max(18px,env(safe-area-inset-bottom))] sm:pt-4" style={{ background: "rgba(241,236,228,0.88)", backdropFilter: "blur(18px)", WebkitBackdropFilter: "blur(18px)" }}>
         <div className="pointer-events-none absolute -top-5 left-0 right-0 h-5" style={{ background: "linear-gradient(180deg, transparent, rgba(241,236,228,0.88))" }} />
+        {shownSuggestions.length > 0 && (
+          <div className="mx-auto mb-3 flex w-full max-w-[720px] flex-wrap gap-2" role="group" aria-label={copy.suggestionsLabel}>
+            {shownSuggestions.map((suggestion, index) => (
+              <button
+                key={suggestion.id}
+                type="button"
+                disabled={loading || !sessionId}
+                onClick={() => void sendMessage(suggestion.text, {
+                  dream_id: suggestion.dream_id,
+                  letter_id: suggestion.letter_id,
+                })}
+                className="min-h-11 max-w-full rounded-full border px-4 py-2 text-left text-[13px] leading-5 text-[#5F5951] transition hover:border-[#C9B7A8] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                style={{
+                  background: ["#F3E9E1", "#E9EEE7", "#ECEAF3"][index % 3],
+                  borderColor: ["#E5D6CA", "#D5DFD2", "#DCD7E8"][index % 3],
+                }}
+              >
+                {suggestion.text}
+              </button>
+            ))}
+          </div>
+        )}
         {dreamContext && (
           <div className="mx-auto mb-2.5 flex w-full max-w-[720px] items-center justify-between gap-3 rounded-xl border border-[#d9c3b3] bg-[#faf2e8] px-3.5 py-2 text-xs text-[#6f483b]">
             <span className="flex min-w-0 items-center gap-2">
@@ -545,7 +920,7 @@ function ChatInner() {
             <span className="flex min-w-0 items-center gap-2">
               <Mail className="h-3.5 w-3.5 shrink-0 text-[#a34f3d]" aria-hidden="true" />
               <span className="truncate font-medium">
-                {copy.letterBadge} · {letterContext.title}
+                {copy.letterBadge} · {letterContext.title || (locale === "zh" ? "那封信" : "Your letter")}
               </span>
             </span>
             <button
@@ -561,18 +936,23 @@ function ChatInner() {
         <div className="mx-auto flex w-full max-w-[720px] items-center rounded-[22px] border border-[#D8CFC2] bg-[#FFFDF8] shadow-[0_4px_20px_rgba(91,65,47,0.05)] transition duration-200 focus-within:border-[#B87964] focus-within:ring-4 focus-within:ring-[#A34F3D]/10">
           <input
             value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-            placeholder={copy.inputPlaceholder}
+            onChange={(event) => { latchSuggestions("input"); setInput(event.target.value); }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                handleSend();
+              }
+            }}
+            placeholder={copy.inputPlaceholders[placeholderIndex % copy.inputPlaceholders.length]}
             className="h-12 min-w-0 flex-1 rounded-l-[22px] bg-transparent px-4 text-base font-light leading-6 text-[#282621] outline-none placeholder:text-[#91887D] sm:px-5"
           />
           <button
             type="button"
             onClick={handleSend}
-            disabled={loading || !input.trim() || !companion}
+            disabled={loading || !input.trim() || !companion || !sessionId}
             aria-label={copy.send}
             className="mr-1 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#A34F3D] bg-[#A34F3D] text-[#FFFDF8] transition duration-200 hover:-translate-y-px hover:bg-[#893F31] hover:shadow-[0_5px_16px_rgba(163,79,61,0.18)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:bg-[#A34F3D] disabled:hover:shadow-none disabled:active:scale-100 motion-reduce:transform-none"
-            style={{ opacity: loading || !input.trim() || !companion ? 0.4 : 1 }}
+            style={{ opacity: loading || !input.trim() || !companion || !sessionId ? 0.4 : 1 }}
           >
             <Send className="h-[18px] w-[18px]" />
           </button>
@@ -649,8 +1029,8 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
   };
 
   const handleLogout = async () => {
-    // 清理 amara_* sessionStorage：现在里面存的是真实 session 指针（用户作用域数据），
-    // 换号登录后残留会指向别人的会话。封板该清干净，不靠后端 404 兜底。
+    // 清理 amara_* sessionStorage：pending 重试身份和引用都属于用户作用域数据，
+    // 换号登录后不能残留，也不靠后端校验代替本地清理。
     try {
       const keys = Object.keys(sessionStorage).filter((k) => k.startsWith("amara_"));
       keys.forEach((k) => sessionStorage.removeItem(k));

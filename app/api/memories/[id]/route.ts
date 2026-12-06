@@ -7,6 +7,7 @@ import {
   PROFILE_MEMORY_PREFIX,
 } from "@/lib/memory-records";
 import { embedText } from "@/lib/embedding";
+import { invalidateCompanionSuggestionCache } from "@/lib/suggestion-cache-invalidation";
 
 export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<{ id: string }> };
@@ -101,6 +102,13 @@ async function change(req: Request, { params }: RouteContext, forget: boolean) {
   ) {
     return NextResponse.json({ error: "Missing version" }, { status: 400 });
   }
+  // Resolve ownership before a forget operation can remove the source row.
+  const suggestionCompanionId = profile?.companionId || (await db
+    .from("memory_summaries")
+    .select("companion_id,companions!inner(user_id)")
+    .eq("id", id)
+    .eq("companions.user_id", user.id)
+    .maybeSingle()).data?.companion_id as string | undefined;
   const result = profile
     ? await db.rpc("edit_profile_fact", {
         p_user: user.id,
@@ -169,6 +177,9 @@ async function change(req: Request, { params }: RouteContext, forget: boolean) {
     }
   }
 
+  if (suggestionCompanionId) {
+    await invalidateCompanionSuggestionCache(db, user.id, suggestionCompanionId);
+  }
   return NextResponse.json({ ok: true });
 }
 export const PATCH = (req: Request, ctx: RouteContext) =>

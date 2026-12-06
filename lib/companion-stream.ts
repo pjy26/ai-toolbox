@@ -1,10 +1,13 @@
 import { contentSafetyMessage, contentSafetyUnavailableMessage, type ContentReview } from "@/lib/content-safety";
 import type { CompanionGenerationResult } from "@/lib/companion-model";
+import { normalizeChatReply } from "@/lib/chat-reply";
 
 interface CompanionStreamOptions {
   locale: "en" | "zh";
   requestId: string;
   generate: () => Promise<CompanionGenerationResult>;
+  regenerate?: () => Promise<CompanionGenerationResult>;
+  isRepeated?: (text: string) => boolean;
   review: (text: string) => Promise<ContentReview>;
   onPersist: (text: string) => Promise<void>;
   onError?: (reason: string) => Promise<void>;
@@ -15,6 +18,8 @@ export function createCompanionStream({
   locale,
   requestId,
   generate,
+  regenerate,
+  isRepeated,
   review,
   onPersist,
   onError,
@@ -26,8 +31,8 @@ export function createCompanionStream({
       controller.enqueue(encoder.encode(": heartbeat\n\n"));
       try {
         const generation = await generate();
-        const assistantFull = generation.text;
-        if (!assistantFull.trim()) {
+        let assistantFull = normalizeChatReply(generation.text);
+        if (!assistantFull) {
           await onError?.("EMPTY_MODEL_RESPONSE");
           send({
             error: locale === "zh" ? "我这次没能组织好语言，请再发一次。" : "I couldn’t put my thoughts into words. Please send that again.",
@@ -35,6 +40,20 @@ export function createCompanionStream({
           });
           controller.close();
           return;
+        }
+
+        if (regenerate && isRepeated?.(assistantFull)) {
+          const replacement = await regenerate();
+          assistantFull = normalizeChatReply(replacement.text);
+          if (!assistantFull || isRepeated(assistantFull)) {
+            await onError?.("REPEATED_MODEL_RESPONSE");
+            send({
+              error: locale === "zh" ? "我还在整理这句话，请再发一次。" : "I’m still finding the right words. Please send that again.",
+              code: "REPEATED_MODEL_RESPONSE",
+            });
+            controller.close();
+            return;
+          }
         }
 
         const outputReview = await review(assistantFull);

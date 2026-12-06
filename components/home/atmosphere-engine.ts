@@ -127,22 +127,21 @@ function sampleOklchSky(progress: number): { top: Rgb; bottom: Rgb } {
 
 function formatClock(progress: number): string {
   const p = clamp01(progress);
+  const format = (minutes: number) => {
+    const wrapped = Math.round(minutes) % (24 * 60);
+    return `${String(Math.floor(wrapped / 60)).padStart(2, "0")}:${String(wrapped % 60).padStart(2, "0")}`;
+  };
   if (p < 0.09) return "06:30";
-  if (p < 0.33) {
-    const mins = Math.round(lerp(7 * 60 + 40, 9 * 60 + 20, smoothstep(0.09, 0.33, p)));
-    return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
-  }
-  if (p < 0.5) {
-    const mins = Math.round(lerp(13 * 60 + 40, 15 * 60 + 20, smoothstep(0.33, 0.5, p)));
-    return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
-  }
-  if (p < 0.65) {
-    const mins = Math.round(lerp(18 * 60 + 40, 19 * 60 + 50, smoothstep(0.5, 0.65, p)));
-    return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
-  }
-  if (p < 0.76) return "23:45";
-  if (p < 0.94) return "02:18";
-  return "05:40";
+  if (p < 0.21) return format(lerp(6 * 60 + 30, 8 * 60 + 15, smoothstep(0.09, 0.21, p)));
+  if (p < 0.29) return "08:15";
+  if (p < 0.42) return format(lerp(8 * 60 + 15, 14 * 60 + 40, smoothstep(0.29, 0.42, p)));
+  if (p < 0.48) return "14:40";
+  if (p < 0.58) return format(lerp(14 * 60 + 40, 19 * 60 + 20, smoothstep(0.48, 0.58, p)));
+  if (p < 0.65) return "19:20";
+  if (p < 0.75) return format(lerp(19 * 60 + 20, 23 * 60 + 45, smoothstep(0.65, 0.75, p)));
+  if (p < 0.81) return "23:45";
+  if (p < 0.91) return format(lerp(23 * 60 + 45, 26 * 60 + 18, smoothstep(0.81, 0.91, p)));
+  return "02:18";
 }
 
 export function evaluateAtmosphere(rawProgress: number): AtmosphereState {

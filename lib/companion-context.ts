@@ -3,12 +3,18 @@ import { type PersonaType } from "@/lib/amara-persona";
 import {
   buildLoverStaticPrompt,
   buildLoverStatePrompt,
+  sessionSummaryBlock,
   type DreamPromptContext,
   type LetterPromptContext,
 } from "@/lib/amara-prompt";
-import { buildRecallQuery, semanticRecall } from "@/lib/memory-retrieval";
+import { buildRecallQuery, isPureFillerMessage, semanticRecall } from "@/lib/memory-retrieval";
 import { isMemoryEnabled } from "@/lib/user-settings";
-import { dedupeMemoryEntries, isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
+import {
+  dedupeMemoryEntries,
+  findMemoryTextMatch,
+  isExpiredTransientMemory,
+  isUserScopedMemoryText,
+} from "@/lib/memory-reliability";
 import { classifyMemoryCategory, isCareConstraintMemory } from "@/lib/memory-categories";
 import { formatPeopleForPrompt } from "@/lib/people-records";
 import {
@@ -16,10 +22,12 @@ import {
   daysSinceLastChat,
   lastChatContext,
   outputLanguageBlock,
+  withConversationTimeGaps,
 } from "@/lib/conversation-context";
 
 export const LIVE_STATE_TTL_MS = 6 * 60 * 60 * 1000;
 export const EMOTION_STATE_TTL_MS = 12 * 60 * 60 * 1000;
+export const MAX_PROMPT_MEMORY_ITEMS = 14;
 
 export interface CompanionRow {
   id: string;
@@ -45,6 +53,7 @@ interface ProfileRow {
 export interface ConversationMessage {
   role: string;
   content: string;
+  created_at?: string | null;
 }
 
 export function getFreshState<T extends Record<string, any>>(
@@ -98,7 +107,12 @@ function shortDateTag(timestamp: string | null | undefined, locale: "en" | "zh")
   return `[${formatted}] `;
 }
 
-function profileToStructuredParts(profile: Record<string, any> | null, locale: "en" | "zh") {
+function profileToStructuredParts(
+  profile: Record<string, any> | null,
+  locale: "en" | "zh",
+  contextText = "",
+  alreadyPlaced: string[] = [],
+) {
   if (!profile || Object.keys(profile).length === 0) {
     return { profileText: "", peopleText: "", legacyOngoing: [] as string[] };
   }
@@ -108,24 +122,38 @@ function profileToStructuredParts(profile: Record<string, any> | null, locale: "
     ? { basic: "Basic info", preferences: "Preferences", personality: "Personality notes", other: "Other records" }
     : { basic: "基本信息", preferences: "偏好", personality: "性格特点", other: "其他" };
 
+  const keepUnseen = (text: string) => {
+    const clean = text.trim();
+    return Boolean(clean) && !findMemoryTextMatch(clean, alreadyPlaced);
+  };
+
   const basic = profile.basic_info;
   if (basic && typeof basic === "object") {
-    const parts = Object.entries(basic).map(([key, value]) => `${key}: ${value}`).join(separator);
+    const parts = Object.entries(basic)
+      .map(([key, value]) => `${key}: ${value}`)
+      .filter((entry) => keepUnseen(entry) && keepUnseen(String(entry.split(": ").slice(1).join(": "))))
+      .join(separator);
     if (parts) lines.push(`${locale === "en" ? "" : "【"}${labels.basic}${locale === "en" ? ":" : "】"}${parts}`);
   }
-  if (profile.preferences && Object.keys(profile.preferences).length > 0) {
-    const parts = Object.entries(profile.preferences).map(([key, value]) => `${key}: ${value}`).join(separator);
+  if (profile.preferences && typeof profile.preferences === "object" && Object.keys(profile.preferences).length > 0) {
+    const parts = Object.entries(profile.preferences)
+      .map(([key, value]) => `${key}: ${value}`)
+      .filter((entry) => keepUnseen(entry) && keepUnseen(String(entry.split(": ").slice(1).join(": "))))
+      .join(separator);
     if (parts) lines.push(`${locale === "en" ? "" : "【"}${labels.preferences}${locale === "en" ? ":" : "】"}${parts}`);
   }
-  if (profile.personality_notes) {
-    lines.push(`${locale === "en" ? "" : "【"}${labels.personality}${locale === "en" ? ":" : "】"}${profile.personality_notes}`);
+  if (typeof profile.personality_notes === "string" && keepUnseen(profile.personality_notes)) {
+    lines.push(`${locale === "en" ? "" : "【"}${labels.personality}${locale === "en" ? ":" : "】"}${profile.personality_notes.trim()}`);
   }
   if (Array.isArray(profile.key_facts) && profile.key_facts.length > 0) {
-    lines.push(`${locale === "en" ? "" : "【"}${labels.other}${locale === "en" ? ":" : "】"}${profile.key_facts.join(separator)}`);
+    const unseenFacts = profile.key_facts.filter((f): f is string => typeof f === "string" && keepUnseen(f));
+    if (unseenFacts.length > 0) {
+      lines.push(`${locale === "en" ? "" : "【"}${labels.other}${locale === "en" ? ":" : "】"}${unseenFacts.join(separator)}`);
+    }
   }
 
   const peopleText = Array.isArray(profile.important_people) && profile.important_people.length > 0
-    ? formatPeopleForPrompt(profile.important_people, locale)
+    ? formatPeopleForPrompt(profile.important_people, locale, { contextText })
     : "";
   const legacyOngoing = Array.isArray(profile.ongoing_matters)
     ? profile.ongoing_matters
@@ -215,13 +243,6 @@ export async function loadCompanionContext(
       console.error("记忆核心层读取失败:", summaryRowsResult.error.message);
     }
 
-    const structuredProfile = profileToStructuredParts(
-      (profileResult.data as ProfileRow | null)?.profile || null,
-      locale,
-    );
-    profileText = structuredProfile.profileText;
-    peopleText = structuredProfile.peopleText;
-
     const now = new Date();
     const activeRows = dedupeMemoryEntries(
       ((summaryRowsResult.data || []) as StoredSummaryRow[]),
@@ -231,82 +252,121 @@ export async function loadCompanionContext(
         (!row.is_pinned && isExpiredTransientMemory(row.summary, row.updated_at || row.created_at, now)),
     );
 
-    // Tier 0 (Zero-Decay Pinned Core) + Tier 1 (Always-Active Core): Care boundaries, Ongoing matters, Stable background
-    const placedTexts = new Set<string>();
+    // Cross-tier near-duplicate tracker + global attention budget (MAX_PROMPT_MEMORY_ITEMS)
+    const placedTexts: string[] = [];
+    const tryClaim = (text: string): boolean => {
+      const clean = text.trim();
+      if (!clean || findMemoryTextMatch(clean, placedTexts)) return false;
+      placedTexts.push(clean);
+      return true;
+    };
+
     const pinnedLines: string[] = [];
     const explicitCareLines: string[] = [];
     const observedCareLines: string[] = [];
     const ongoingLines: string[] = [];
-    const backgroundLines: string[] = [];
+    const backgroundCandidates: string[] = [];
 
     for (const row of activeRows) {
       const clean = row.summary.trim();
-      if (row.is_pinned && pinnedLines.length < 12) {
-        placedTexts.add(clean);
-        pinnedLines.push(`- ${clean}`);
+      if (row.is_pinned && pinnedLines.length < 8) {
+        if (tryClaim(clean)) pinnedLines.push(`- ${clean}`);
         continue;
       }
       const cat = classifyMemoryCategory({ summary: clean, memory_key: row.memory_key });
       if (isCareConstraintMemory({ summary: clean, memory_key: row.memory_key })) {
-        placedTexts.add(clean);
-        if (row.provenance === "user_edit") {
-          explicitCareLines.push(`- ${clean}`);
-        } else {
-          observedCareLines.push(`${locale === "en" ? "- Care note:" : "- 【相处与照顾】"}${clean}`);
+        if (row.provenance === "user_edit" && explicitCareLines.length < 5) {
+          if (tryClaim(clean)) explicitCareLines.push(`- ${clean}`);
+        } else if (observedCareLines.length < 3) {
+          if (tryClaim(clean)) {
+            observedCareLines.push(`${locale === "en" ? "- Care note:" : "- 【相处与照顾】"}${clean}`);
+          }
         }
       } else if (cat === "ongoing" && ongoingLines.length < 3) {
-        placedTexts.add(clean);
-        ongoingLines.push(`- ${shortDateTag(row.updated_at || row.created_at, locale)}${clean}`);
-      } else if (cat === "background" && backgroundLines.length < 5) {
-        placedTexts.add(clean);
-        backgroundLines.push(`- ${clean}`);
+        if (tryClaim(clean)) {
+          ongoingLines.push(`- ${shortDateTag(row.updated_at || row.created_at, locale)}${clean}`);
+        }
+      } else if (cat === "background" && backgroundCandidates.length < 4) {
+        backgroundCandidates.push(clean);
       }
     }
 
-    for (const item of structuredProfile.legacyOngoing) {
+    const rawProfile = (profileResult.data as ProfileRow | null)?.profile || null;
+    const legacyOngoingRaw = Array.isArray(rawProfile?.ongoing_matters)
+      ? rawProfile.ongoing_matters.filter((item: unknown): item is string => typeof item === "string" && Boolean(item.trim()))
+      : [];
+    for (const item of legacyOngoingRaw) {
       if (ongoingLines.length >= 3) break;
-      if (!placedTexts.has(item)) {
-        placedTexts.add(item);
-        ongoingLines.push(`- ${item}`);
+      if (tryClaim(item)) {
+        ongoingLines.push(`- ${item.trim()}`);
       }
     }
 
-    pinnedMemories = pinnedLines.join("\n");
-    userAuthoredCare = explicitCareLines.slice(0, 8).join("\n");
-    ongoingText = ongoingLines.join("\n");
-    backgroundText = backgroundLines.join("\n");
+    // Tier 2 (Topic-Relevant Preferences & Habits): Semantic recall + recent edits within attention budget
+    const rawPrefPool: string[] = [];
+    const recentEdits = activeRows
+      .filter((row) => row.provenance === "user_edit" || row.provenance === "message")
+      .slice(0, 4)
+      .map((row) => row.summary.trim());
+    rawPrefPool.push(...recentEdits);
 
-    // Tier 2 (Topic-Relevant Preferences & Habits): Semantic recall + recent edits fallback
-    const preferenceCandidates: string[] = [];
     if (recall && recall.memories.length > 0) {
       for (const hit of recall.memories) {
-        const clean = hit.summary.trim();
-        if (!placedTexts.has(clean)) preferenceCandidates.push(`- ${clean}`);
+        rawPrefPool.push(hit.summary.trim());
       }
     } else {
       const fallbackTop = activeRows
-        .filter((row) => !placedTexts.has(row.summary.trim()))
+        .slice()
         .sort((a, b) => (Number(b.importance) || 0) - (Number(a.importance) || 0))
         .slice(0, 5);
       for (const row of fallbackTop) {
-        preferenceCandidates.push(`- ${row.summary.trim()}`);
+        rawPrefPool.push(row.summary.trim());
       }
     }
 
-    // Ensure recently added/edited non-core preferences stay fresh even without embeddings.
-    const recentEdits = activeRows
-      .filter(
-        (row) =>
-          (row.provenance === "user_edit" || row.provenance === "message") &&
-          !placedTexts.has(row.summary.trim()),
-      )
-      .slice(0, 4)
-      .map((row) => `- ${row.summary.trim()}`);
+    // Reserve at least 1 slot for stable background if available, then fill preferences up to budget.
+    const reserveBg = backgroundCandidates.length > 0 ? 1 : 0;
+    const prefCap = Math.min(5, Math.max(1, MAX_PROMPT_MEMORY_ITEMS - placedTexts.length - reserveBg));
+    const selectedPrefLines: string[] = [];
+    for (const candidate of rawPrefPool) {
+      if (selectedPrefLines.length >= prefCap) break;
+      if (backgroundCandidates.includes(candidate)) continue;
+      if (tryClaim(candidate)) {
+        selectedPrefLines.push(`- ${candidate}`);
+      }
+    }
 
-    const combinedPrefText = [...new Set([...recentEdits, ...preferenceCandidates])].slice(0, 8).join("\n");
+    const bgCap = Math.min(3, Math.max(0, MAX_PROMPT_MEMORY_ITEMS - placedTexts.length));
+    const backgroundLines: string[] = [];
+    for (const bg of backgroundCandidates) {
+      if (backgroundLines.length >= bgCap) break;
+      if (tryClaim(bg)) {
+        backgroundLines.push(`- ${bg}`);
+      }
+    }
+
+    const activeContextSnippet = [
+      message,
+      ...recentHistory.slice(-2).map((item) => item.content || ""),
+    ].filter(Boolean).join("\n");
+    const structuredProfile = profileToStructuredParts(
+      rawProfile,
+      locale,
+      activeContextSnippet,
+      placedTexts,
+    );
+    profileText = structuredProfile.profileText;
+    peopleText = structuredProfile.peopleText;
+
+    pinnedMemories = pinnedLines.join("\n");
+    userAuthoredCare = explicitCareLines.join("\n");
+    ongoingText = ongoingLines.join("\n");
+    backgroundText = backgroundLines.join("\n");
+
+    const combinedPrefText = selectedPrefLines.join("\n");
     const { vetoText: patternVetoText, restText } = splitVetoMemories(combinedPrefText, locale);
     memText = restText;
-    vetoText = [...observedCareLines.slice(0, 6), ...patternVetoText.split("\n").filter(Boolean)].join("\n");
+    vetoText = [...observedCareLines, ...patternVetoText.split("\n").filter(Boolean)].join("\n");
 
     // Shared Moments: semantic hits first; fall back to top 2 recent important moments on short messages.
     if (recall && recall.events.length > 0) {
@@ -317,6 +377,7 @@ export async function loadCompanionContext(
   }
 
   return {
+    memoryEnabled,
     userGender,
     profileText,
     memText,
@@ -347,6 +408,7 @@ export function buildCompanionMessages({
   dreamContext,
   letterResidue,
   letterContext,
+  sessionSummary,
   freshEmotionState,
   freshLiveState,
   message,
@@ -372,6 +434,7 @@ export function buildCompanionMessages({
   dreamContext?: DreamPromptContext | null;
   letterResidue?: string | null;
   letterContext?: LetterPromptContext | null;
+  sessionSummary?: string | null;
   freshEmotionState: Record<string, any> | null;
   freshLiveState: Record<string, any> | null;
   message: string;
@@ -385,18 +448,28 @@ export function buildCompanionMessages({
   const currentTime = conversationTimeBlock(now, timezone, locale);
   const lastChat = lastChatContext(daysApart, locale);
 
-  // Static prefix (identity, personality, style, safety) never changes between
-  // turns, so it leads the message array as a stable, cacheable block.
-  const staticPrompt = buildLoverStaticPrompt({
+  // Static prefix + optional chunk-stabilized session summary lead the array so
+  // both static instructions and verbatim recent history hit DeepSeek Prefix Cache.
+  const baseStaticPrompt = buildLoverStaticPrompt({
     locale,
     persona: companion.persona || "gentle",
     companion_gender: companion.gender || "不限",
     companion_name: companion.companion_name || "",
   });
+  const summarySection = sessionSummaryBlock(sessionSummary, locale);
+  const leadingSystemPrompt = summarySection
+    ? `${baseStaticPrompt}\n\n${summarySection}`
+    : baseStaticPrompt;
 
-  // Dynamic state (time, emotion, stage, care constraints, layered memory records)
-  // changes every turn and is injected right before the latest user message so
-  // the model treats it as the current context.
+  // Mid-conversation filler light mode: when already in an active back-and-forth and the
+  // user sends a pure short acknowledgement ("好呀", "嗯嗯", "ok"), keep safety/care/core
+  // anchors intact while shedding background records so the model stays locked on the exchange.
+  const lightMidTurn =
+    dbHistory.length >= 2 &&
+    isPureFillerMessage(message) &&
+    !dreamContext &&
+    !letterContext;
+
   const statePrompt = `${buildLoverStatePrompt({
     locale,
     persona: companion.persona || "gentle",
@@ -406,27 +479,28 @@ export function buildCompanionMessages({
     last_chat_context: lastChat,
     relationship_stage: companion.relationship_stage || 5,
     emotion_state: freshEmotionState,
-    user_profile: profileText,
-    memory_summaries: memText,
+    timezone,
+    user_profile: lightMidTurn ? "" : profileText,
+    memory_summaries: lightMidTurn ? "" : memText,
     user_gender: userGender,
     live_state: freshLiveState,
-    events_text: eventsText,
+    events_text: lightMidTurn ? "" : eventsText,
     veto_text: vetoText,
     user_authored_care: userAuthoredCare,
     pinned_memories: pinnedMemories,
     ongoing_text: ongoingText,
-    background_text: backgroundText,
-    people_text: peopleText,
+    background_text: lightMidTurn ? "" : backgroundText,
+    people_text: lightMidTurn ? "" : peopleText,
     understanding_anchor: understandingAnchor,
-    dream_residue: dreamResidue,
+    dream_residue: lightMidTurn ? null : dreamResidue,
     dream_context: dreamContext,
-    letter_residue: letterResidue,
+    letter_residue: lightMidTurn ? null : letterResidue,
     letter_context: letterContext,
   })}\n\n${outputLanguageBlock(locale)}`;
 
-  const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "system", content: staticPrompt }];
-  for (const item of dbHistory) {
-    if (item.role === "user" || item.role === "assistant") {
+  const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "system", content: leadingSystemPrompt }];
+  for (const item of withConversationTimeGaps(dbHistory, locale, now)) {
+    if (item.role === "user" || item.role === "assistant" || item.role === "system") {
       messages.push({ role: item.role, content: item.content });
     }
   }

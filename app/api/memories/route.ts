@@ -13,6 +13,7 @@ import {
 import { isUserScopedMemoryText } from "@/lib/memory-reliability";
 import { embedText } from "@/lib/embedding";
 import { scanWaffoContent } from "@/lib/content-safety";
+import { invalidateCompanionSuggestionCache } from "@/lib/suggestion-cache-invalidation";
 
 export const dynamic = "force-dynamic";
 
@@ -116,6 +117,7 @@ export async function POST(req: Request) {
   if (insertError || !inserted) {
     return NextResponse.json({ error: "保存偏好失败，请稍后重试。" }, { status: 503 });
   }
+  await invalidateCompanionSuggestionCache(admin, user.id, resolved.id);
 
   return NextResponse.json(
     {

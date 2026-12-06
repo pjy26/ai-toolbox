@@ -2,6 +2,123 @@ import { getLocalDate, getZonedParts, normalizeTimeZone } from "@/lib/timezone";
 
 export type ConversationLocale = "en" | "zh";
 
+export const PROACTIVE_DAILY_LIMIT = 1;
+export const PROACTIVE_UNANSWERED_GAP_MS = 3 * 24 * 60 * 60 * 1000;
+export const PROACTIVE_RETURN_GAP_MS = 6 * 60 * 60 * 1000;
+export const CONVERSATION_GAP_MARKER_MS = 6 * 60 * 60 * 1000;
+
+export interface ProactiveMessageState {
+  role: "user" | "assistant";
+  created_at: string;
+  is_proactive: boolean;
+}
+
+export type ProactiveGreetingReason =
+  | "first_meeting"
+  | "unanswered_return"
+  | "dream"
+  | "new_day_return"
+  | "not_due";
+
+/**
+ * Ordered, server-authoritative proactive-message policy. `lastProactiveAt` may
+ * be older than the latest message; the local-day cap always wins after the
+ * first meeting, including when the user has already replied today.
+ */
+export function proactiveGreetingDecision({
+  now = new Date(),
+  timezone = "UTC",
+  hasMessages,
+  lastMessage,
+  lastProactiveAt,
+  dreamDue = false,
+}: {
+  now?: Date;
+  timezone?: string;
+  hasMessages: boolean;
+  lastMessage?: ProactiveMessageState | null;
+  lastProactiveAt?: string | null;
+  dreamDue?: boolean;
+}): { due: boolean; reason: ProactiveGreetingReason } {
+  if (!hasMessages) return { due: true, reason: "first_meeting" };
+
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) return { due: false, reason: "not_due" };
+  const zone = normalizeTimeZone(timezone);
+  const proactiveMs = lastProactiveAt ? Date.parse(lastProactiveAt) : NaN;
+  if (
+    Number.isFinite(proactiveMs) &&
+    proactiveMs <= nowMs &&
+    getLocalDate(new Date(proactiveMs), zone) === getLocalDate(now, zone)
+  ) {
+    return { due: false, reason: "not_due" };
+  }
+
+  const lastMessageMs = lastMessage ? Date.parse(lastMessage.created_at) : NaN;
+  if (lastMessage?.role === "assistant" && lastMessage.is_proactive) {
+    return Number.isFinite(lastMessageMs) && nowMs - lastMessageMs >= PROACTIVE_UNANSWERED_GAP_MS
+      ? { due: true, reason: "unanswered_return" }
+      : { due: false, reason: "not_due" };
+  }
+
+  if (dreamDue) return { due: true, reason: "dream" };
+
+  if (
+    Number.isFinite(lastMessageMs) &&
+    lastMessageMs <= nowMs &&
+    nowMs - lastMessageMs >= PROACTIVE_RETURN_GAP_MS &&
+    daysSinceLastChat(lastMessage?.created_at, now, zone) >= 1
+  ) {
+    return { due: true, reason: "new_day_return" };
+  }
+  return { due: false, reason: "not_due" };
+}
+
+export interface ConversationGapMessage {
+  role: string;
+  content: string;
+  created_at?: string | null;
+}
+
+export function conversationGapBlock(gapMs: number, locale: ConversationLocale): string | null {
+  if (!Number.isFinite(gapMs) || gapMs < CONVERSATION_GAP_MARKER_MS) return null;
+  const hours = Math.floor(gapMs / (60 * 60 * 1000));
+  if (hours >= 48) {
+    const days = Math.floor(hours / 24);
+    return locale === "zh"
+      ? `（距离上一条消息已经过去了 ${days} 天）`
+      : `(${days} days have passed since the previous message.)`;
+  }
+  return locale === "zh"
+    ? `（距离上一条消息已经过去了 ${hours} 小时）`
+    : `(${hours} hours have passed since the previous message.)`;
+}
+
+/** Adds model-only temporal markers without changing persisted chat content. */
+export function withConversationTimeGaps<T extends ConversationGapMessage>(
+  history: T[],
+  locale: ConversationLocale,
+  currentTime?: Date,
+): Array<T | ConversationGapMessage> {
+  const result: Array<T | ConversationGapMessage> = [];
+  let previousMs: number | null = null;
+  const appendGap = (nextMs: number) => {
+    if (previousMs !== null) {
+      const block = conversationGapBlock(nextMs - previousMs, locale);
+      if (block) result.push({ role: "system", content: block, created_at: null });
+    }
+  };
+
+  for (const item of history) {
+    const itemMs = item.created_at ? Date.parse(item.created_at) : NaN;
+    if (Number.isFinite(itemMs)) appendGap(itemMs);
+    result.push(item);
+    if (Number.isFinite(itemMs)) previousMs = itemMs;
+  }
+  if (currentTime && Number.isFinite(currentTime.getTime())) appendGap(currentTime.getTime());
+  return result;
+}
+
 export function normalizeConversationLocale(value: unknown): ConversationLocale {
   return typeof value === "string" && value.toLowerCase().startsWith("zh") ? "zh" : "en";
 }

@@ -252,20 +252,82 @@ export function mergeExtractedPeople(
   return { people: list, changed };
 }
 
-/** Formats important people naturally for the conversation system prompt (instead of raw JSON). */
-export function formatPeopleForPrompt(raw: unknown, locale: Locale): string {
+export interface FormatPeopleOptions {
+  contextText?: string;
+  maxMentioned?: number;
+  maxUnmentioned?: number;
+}
+
+function personHeader(person: ImportantPerson, locale: Locale): string {
+  return person.relation
+    ? (locale === "en" ? `${person.name} (${person.relation})` : `${person.name}（${person.relation}）`)
+    : person.name;
+}
+
+function isPersonMentionedInContext(person: ImportantPerson, lowerContext: string): boolean {
+  if (!lowerContext) return false;
+  const nameKey = person.name.trim().toLowerCase();
+  if (nameKey && lowerContext.includes(nameKey)) return true;
+  const relKey = person.relation.trim().toLowerCase();
+  return relKey.length >= 2 && lowerContext.includes(relKey);
+}
+
+/**
+ * Formats important people naturally for the conversation system prompt:
+ * - People mentioned in the active turn/context get full recent details (up to maxMentioned).
+ * - Unmentioned people are capped to maxUnmentioned brief entries so large social graphs
+ *   never flood prompt attention on unrelated turns.
+ */
+export function formatPeopleForPrompt(
+  raw: unknown,
+  locale: Locale,
+  options: FormatPeopleOptions = {},
+): string {
   const people = normalizePeopleList(raw);
   if (people.length === 0) return "";
   const separator = locale === "en" ? "; " : "；";
-  return people
-    .map((person) => {
-      const header = person.relation
-        ? (locale === "en" ? `${person.name} (${person.relation})` : `${person.name}（${person.relation}）`)
-        : person.name;
-      const latestNotes = person.updates.slice(0, 2).map((u) => u.text);
-      const extras = person.extraDetails.slice(0, 2).map(([k, v]) => `${k}: ${v}`);
-      const details = [...latestNotes, ...extras].join(locale === "en" ? " / " : " / ");
-      return details ? `${header}: ${details}` : header;
-    })
-    .join(separator);
+  const maxMentioned = options.maxMentioned ?? 3;
+  const maxUnmentioned = options.maxUnmentioned ?? 3;
+  const lowerContext = (options.contextText || "").trim().toLowerCase();
+
+  const sortByRecency = (a: ImportantPerson, b: ImportantPerson) =>
+    (Date.parse(b.updated_at || "") || 0) - (Date.parse(a.updated_at || "") || 0);
+
+  if (!lowerContext && people.length <= maxUnmentioned) {
+    return people
+      .map((person) => {
+        const header = personHeader(person, locale);
+        const latestNotes = person.updates.slice(0, 2).map((u) => u.text);
+        const extras = person.extraDetails.slice(0, 2).map(([k, v]) => `${k}: ${v}`);
+        const details = [...latestNotes, ...extras].join(" / ");
+        return details ? `${header}: ${details}` : header;
+      })
+      .join(separator);
+  }
+
+  const mentioned = people.filter((p) => isPersonMentionedInContext(p, lowerContext)).slice(0, maxMentioned);
+  const mentionedIds = new Set(mentioned.map((p) => p.id));
+  const unmentioned = people
+    .filter((p) => !mentionedIds.has(p.id))
+    .sort(sortByRecency)
+    .slice(0, maxUnmentioned);
+
+  const formattedMentioned = mentioned.map((person) => {
+    const header = personHeader(person, locale);
+    const latestNotes = person.updates.slice(0, 2).map((u) => u.text);
+    const extras = person.extraDetails.slice(0, 2).map(([k, v]) => `${k}: ${v}`);
+    const details = [...latestNotes, ...extras].join(" / ");
+    return details ? `${header}: ${details}` : header;
+  });
+
+  const formattedUnmentioned = unmentioned.map((person) => {
+    const header = personHeader(person, locale);
+    // Keep 1 short latest note when total social list is small (<= 2), otherwise header-only index.
+    if (people.length <= 2 && person.updates[0]?.text) {
+      return `${header}: ${person.updates[0].text}`;
+    }
+    return header;
+  });
+
+  return [...formattedMentioned, ...formattedUnmentioned].join(separator);
 }

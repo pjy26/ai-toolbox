@@ -129,6 +129,19 @@ test("clean install and upgrade preserve legacy data; retries, evidence, correct
     assert.equal((await one("select count(*)::int n from amara_schema_versions where version='dream_cognitive_layer_v1'")).n,1);
     assert.equal((await one("select count(*)::int n from amara_schema_versions where version='letters_v2'")).n,1);
     assert.equal((await one("select count(*)::int n from amara_schema_versions where version='multidimensional_memory_v1'")).n,1);
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='session_compaction_v1'")).n,1);
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='continuous_thread_v1'")).n,1);
+    await db.query(
+      "insert into chat_session_summaries(session_id,companion_id,user_id,rolling_summary,summary_through_at,summary_through_id,summarized_count) values($1,$2,$3,'刚才聊到搬去上海的事，泡了一壶热乌龙茶。',now(),$4,12)",
+      [t.session_id, c, u, t.message_id],
+    );
+    await db.exec("set role authenticated");
+    await assert.rejects(
+      db.query("select * from chat_session_summaries"),
+      /permission denied/,
+    );
+    await db.exec("reset role;set role service_role");
+    assert.equal((await one("select count(*)::int n from chat_session_summaries where session_id=$1", [t.session_id])).n, 1);
     await db.query("update memory_summaries set is_pinned=true, pinned_at=now() where id=$1", [first.id]);
     assert.equal((await one("select is_pinned from memory_summaries where id=$1", [first.id])).is_pinned, true);
     await db.query(
@@ -175,6 +188,11 @@ test("clean install and upgrade preserve legacy data; retries, evidence, correct
     assert.equal(await edit(randomUUID(), 2, "Other"), "missing");
     assert.equal(await edit(u, 1, "Stale"), "conflict");
     assert.equal(await edit(u, 2, "Now in Suzhou"), "ok");
+    assert.equal(
+      (await one("select count(*)::int n from chat_session_summaries where session_id=$1", [t.session_id])).n,
+      0,
+      "Excluding a turn automatically invalidates the session rolling summary",
+    );
     assert.equal(
       (
         await one("select summary from memory_summaries where id=$1", [
@@ -295,6 +313,356 @@ test("clean install and upgrade preserve legacy data; retries, evidence, correct
       ).result,
       "ok",
     );
+  } finally {
+    await db.close();
+  }
+});
+
+
+async function createContinuousTestDb(includeContinuous = true) {
+  const db = new PGlite({ extensions: { vector } });
+  await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+    create schema auth;
+    create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb);
+    create function auth.uid() returns uuid language sql stable as $$select null::uuid$$;
+    alter default privileges in schema public grant all on tables to service_role, authenticated, anon;`);
+  const fresh = plan("fresh");
+  await db.exec(includeContinuous ? fresh : fresh.split("-- migrations/continuous_thread.sql")[0] + "commit;");
+  await db.exec("grant usage on schema auth to service_role; grant all on auth.users to service_role; set role service_role");
+  return db;
+}
+
+async function seedRelationship(db, email = "continuous@example.test") {
+  const user = randomUUID();
+  const companion = randomUUID();
+  await db.query("insert into auth.users values ($1,$2,'{}')", [user, email]);
+  await db.query("insert into companions(id,user_id,relationship_type) values($1,$2,'lover')", [companion, user]);
+  return { user, companion };
+}
+
+async function insertMessage(db, session, role, content, createdAt, id = randomUUID()) {
+  await db.query(
+    "insert into chat_messages(id,session_id,role,content,created_at) values($1,$2,$3,$4,$5)",
+    [id, session, role, content, createdAt],
+  );
+  return id;
+}
+
+async function insertCompletedTurn(db, {
+  user, companion, session, at, excluded = false, text = "historical user", reply = "historical assistant",
+}) {
+  const turn = randomUUID();
+  const userMessage = await insertMessage(db, session, "user", text, at);
+  const assistantMessage = await insertMessage(db, session, "assistant", reply, at);
+  await db.query(
+    `insert into chat_turns(
+      id,user_id,companion_id,session_id,user_message_id,assistant_message_id,
+      request_lease,request_until,locale,excluded,created_at
+    ) values($1,$2,$3,$4,$5,$6,$7,now(),'en',$8,$9)`,
+    [turn, user, companion, session, userMessage, assistantMessage, randomUUID(), excluded, at],
+  );
+  return { turn, userMessage, assistantMessage };
+}
+
+test("continuous thread merges old sessions, protects server fields, and compacts atomically", async () => {
+  const db = await createContinuousTestDb();
+  const rows = async (q, params = []) => (await db.query(q, params)).rows;
+  const one = async (q, params = []) => (await rows(q, params))[0];
+  try {
+    const { user: u, companion: c } = await seedRelationship(db);
+    const { companion: otherCompanion } = await seedRelationship(db, "other@example.test");
+    // seedRelationship creates a second user; use an owned second companion for the cross-owner pointer check.
+    const otherSession = randomUUID();
+    await db.query(
+      "insert into chat_sessions(id,user_id,companion_id) values($1,(select user_id from companions where id=$2),$2)",
+      [otherSession, otherCompanion],
+    );
+
+    const oldSession = randomUUID(), recentSession = randomUUID(), emptySession = randomUUID();
+    await db.query(
+      "insert into chat_sessions(id,user_id,companion_id,created_at,updated_at) values($1,$2,$3,'2026-01-01','2026-01-02')",
+      [oldSession, u, c],
+    );
+    await db.query(
+      "insert into chat_sessions(id,user_id,companion_id,created_at,updated_at) values($1,$2,$3,'2026-01-03','2026-01-04')",
+      [recentSession, u, c],
+    );
+    await db.query(
+      "insert into chat_sessions(id,user_id,companion_id,created_at,updated_at) values($1,$2,$3,'2026-01-05','2026-01-06')",
+      [emptySession, u, c],
+    );
+    const excluded = await insertCompletedTurn(db, {
+      user: u, companion: c, session: oldSession, at: "2026-01-02T00:00:00Z", excluded: true,
+      text: "excluded old question", reply: "excluded old reply",
+    });
+    const invalidating = await insertCompletedTurn(db, {
+      user: u, companion: c, session: oldSession, at: "2026-01-02T01:00:00Z",
+      text: "old question later corrected", reply: "old reply later corrected",
+    });
+    const recent = await insertCompletedTurn(db, {
+      user: u, companion: c, session: recentSession, at: "2026-01-04T00:00:00Z",
+      text: "recent primary question", reply: "recent primary reply",
+    });
+    const oldProactive = await insertMessage(
+      db, oldSession, "assistant", "old proactive still visible", "2026-01-02T02:00:00Z",
+    );
+
+    // A forged pointer to another companion's session is repaired, and the
+    // newest non-empty owned session wins over the newer empty session.
+    const sortTime = async () => Date.parse((await one("select updated_at from companions where id=$1", [c])).updated_at);
+    await db.exec("reset role; alter table companions disable trigger companions_set_updated_at");
+    await db.query("update companions set updated_at='2001-01-01T00:00:00Z' where id=$1", [c]);
+    await db.exec("alter table companions enable trigger companions_set_updated_at; set role service_role");
+    const originalSortTime = await sortTime();
+    await db.query("update companions set primary_session_id=$1 where id=$2", [otherSession, c]);
+    assert.equal(await sortTime(), originalSortTime);
+    await db.query("update companions set suggested_openers=$1 where id=$2", [{ entries: [], attempt_at: "2026-01-04" }, c]);
+    assert.equal(await sortTime(), originalSortTime);
+    const ensured = await one("select ensure_primary_session($1,$2) as id", [u, c]);
+    assert.equal(ensured.id, recentSession);
+    const concurrentEnsures = await Promise.all(
+      Array.from({ length: 6 }, () => one("select ensure_primary_session($1,$2) as id", [u, c])),
+    );
+    assert.deepEqual(new Set(concurrentEnsures.map((row) => row.id)), new Set([recentSession]));
+    assert.equal((await one("select count(*)::int n from chat_sessions where companion_id=$1", [c])).n, 3);
+    assert.equal(await sortTime(), originalSortTime);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await db.query("update companions set user_nickname='Visible profile edit' where id=$1", [c]);
+    assert.notEqual(await sortTime(), originalSortTime);
+
+    const blank = await seedRelationship(db, "blank-race@example.test");
+    const blankEnsures = await Promise.all(
+      Array.from({ length: 6 }, () => one("select ensure_primary_session($1,$2) as id", [blank.user, blank.companion])),
+    );
+    assert.equal(new Set(blankEnsures.map((row) => row.id)).size, 1);
+    assert.equal((await one("select count(*)::int n from chat_sessions where companion_id=$1", [blank.companion])).n, 1);
+    const emptyState = (await one("select companion_proactive_state($1,$2) as state", [blank.user, blank.companion])).state;
+    assert.deepEqual(emptyState, { has_messages: false, last_message: null, last_proactive_at: null });
+
+    const tiedAt = "2026-02-01T00:00:00.000Z";
+    const tiedIds = [];
+    for (const [index, session] of [oldSession, recentSession, oldSession, recentSession].entries()) {
+      tiedIds.push(await insertMessage(
+        db,
+        session,
+        index % 2 === 0 ? "user" : "assistant",
+        `tied message ${index}`,
+        tiedAt,
+      ));
+    }
+    const expectedPage = await rows(
+      "select id from chat_messages where session_id=any($1::uuid[]) order by created_at desc,id desc",
+      [[oldSession, recentSession, emptySession]],
+    );
+    const page1 = await rows(
+      "select * from companion_thread_page($1,$2,null,null,2)",
+      [u, c],
+    );
+    const page2 = await rows(
+      "select * from companion_thread_page($1,$2,$3,$4,2)",
+      [u, c, page1.at(-1).created_at, page1.at(-1).id],
+    );
+    assert.equal(page1.length, 2);
+    assert.equal(page2.length, 2);
+    assert.deepEqual([...page1, ...page2].map((row) => row.id), expectedPage.slice(0, 4).map((row) => row.id));
+    assert.equal(new Set([...page1, ...page2].map((row) => row.id)).size, 4);
+
+    const allThread = await rows("select * from companion_thread_page($1,$2,null,null,100)", [u, c]);
+    assert.equal(allThread.some((row) => row.id === excluded.userMessage), true, "excluded user text stays visible");
+    assert.equal(allThread.some((row) => row.id === excluded.assistantMessage), true, "excluded reply stays visible");
+    assert.equal(allThread.find((row) => row.id === recent.assistantMessage).is_proactive, false);
+    assert.equal(allThread.find((row) => row.id === oldProactive).is_proactive, true);
+    const proactiveState = (await one("select companion_proactive_state($1,$2) as state", [u, c])).state;
+    assert.equal(proactiveState.has_messages, true);
+    assert.equal(proactiveState.last_message.role, allThread[0].role);
+    assert.equal(proactiveState.last_message.is_proactive, allThread[0].is_proactive);
+    assert.equal(Date.parse(proactiveState.last_message.created_at), Date.parse(allThread[0].created_at));
+    assert.ok(proactiveState.last_proactive_at);
+
+    const begin = (turn, text, lease = randomUUID()) =>
+      one("select begin_companion_turn($1,$2,$3,null,$4,'en',$5) as result", [turn, u, c, text, lease])
+        .then((row) => row.result);
+    const firstTurn = randomUUID(), firstLease = randomUUID();
+    const first = await begin(firstTurn, "first null-session turn", firstLease);
+    await db.query("select finish_companion_turn($1,$2,'first saved reply')", [firstTurn, firstLease]);
+    const secondTurn = randomUUID();
+    const second = await begin(secondTurn, "second null-session turn");
+    assert.equal(first.session_id, recentSession);
+    assert.equal(second.session_id, recentSession);
+    assert.equal((await one("select primary_session_id from companions where id=$1", [c])).primary_session_id, recentSession);
+
+    const history = await rows("select * from turn_history($1,$2)", [secondTurn, u]);
+    assert.equal(history.length > 0, true);
+    assert.equal(history.every((row) => Boolean(row.id)), true);
+    assert.equal(history.some((row) => row.id === oldProactive), true, "model history crosses old sessions");
+    assert.equal(history.some((row) => row.id === excluded.userMessage), false);
+    assert.equal(history.some((row) => row.id === excluded.assistantMessage), false);
+    const eligible = await rows("select * from memory_eligible_messages where companion_id=$1 and user_id=$2", [c, u]);
+    assert.equal(eligible.some((row) => row.id === excluded.userMessage || row.id === excluded.assistantMessage), false);
+
+    const compacted = await one(
+      `select commit_session_compaction(
+        $1,$2,$3,null,null,$4,$5,$6,1,$7::uuid[]
+      ) as result`,
+      [u, c, recentSession, "first atomic summary", "2026-01-04T00:00:00Z", recent.assistantMessage, [recent.assistantMessage]],
+    );
+    assert.equal(compacted.result, "compacted");
+    const stale = await one(
+      `select commit_session_compaction(
+        $1,$2,$3,null,null,$4,$5,$6,1,$7::uuid[]
+      ) as result`,
+      [u, c, recentSession, "stale overwrite must not win", "2026-01-04T00:00:00Z", recent.assistantMessage, [recent.assistantMessage]],
+    );
+    assert.equal(stale.result, "conflict");
+    assert.equal((await one("select rolling_summary from chat_session_summaries where companion_id=$1", [c])).rolling_summary, "first atomic summary");
+
+    // Excluding a turn in an old session clears the summary stored against the
+    // primary session for the whole relationship.
+    await db.query("update chat_turns set excluded=true where id=$1", [invalidating.turn]);
+    assert.equal((await one("select count(*)::int n from chat_session_summaries where companion_id=$1", [c])).n, 0);
+
+    // The HTTP route asks for 101 rows to detect another page after exactly 100.
+    await db.query(
+      `insert into chat_messages(session_id,role,content,created_at)
+       select $1,'assistant','lookahead '||n,'2026-03-01'::timestamptz+n*interval '1 microsecond'
+       from generate_series(1,101) n`,
+      [recentSession],
+    );
+    const lookAhead = await rows("select * from companion_thread_page($1,$2,null,null,101)", [u, c]);
+    assert.equal(lookAhead.length, 101);
+    const capped = await rows("select * from companion_thread_page($1,$2,null,null,999)", [u, c]);
+    assert.equal(capped.length, 101);
+
+    await db.exec("set role authenticated");
+    for (const query of [
+      "select ensure_primary_session(null,null)",
+      "select * from companion_thread_page(null,null,null,null,1)",
+      "select companion_proactive_state(null,null)",
+      "select * from turn_history(null,null)",
+    ]) {
+      await assert.rejects(db.query(query), /permission denied/);
+    }
+    await assert.rejects(
+      db.query("update companions set primary_session_id=null where id=$1", [c]),
+      /permission denied/,
+    );
+    await assert.rejects(
+      db.query("update companions set suggested_openers='[]' where id=$1", [c]),
+      /permission denied/,
+    );
+    await db.exec("reset role");
+    assert.equal((await one("select has_column_privilege('authenticated','public.companions','companion_name','UPDATE') as allowed")).allowed, true);
+    assert.equal((await one("select has_column_privilege('authenticated','public.companions','stage_date','UPDATE') as allowed")).allowed, true);
+    assert.equal((await one("select has_column_privilege('authenticated','public.companions','primary_session_id','UPDATE') as allowed")).allowed, false);
+    assert.equal((await one("select has_column_privilege('authenticated','public.companions','suggested_openers','UPDATE') as allowed")).allowed, false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("append_companion_greeting rechecks ordered rules and serializes concurrent callers", async () => {
+  const db = await createContinuousTestDb();
+  const one = async (q, params = []) => (await db.query(q, params)).rows[0];
+  try {
+    const { user: u, companion: c } = await seedRelationship(db, "greeting@example.test");
+    const session = (await one("select ensure_primary_session($1,$2) as id", [u, c])).id;
+    const append = (companion = c, target = session, dream = false, text = "hello") =>
+      one(
+        "select append_companion_greeting($1,$2,$3,$4,'UTC',$5) as result",
+        [u, companion, target, text, dream],
+      ).then((row) => row.result);
+
+    const raced = await Promise.all(Array.from({ length: 6 }, (_, index) => append(c, session, false, `hello ${index}`)));
+    assert.equal(raced.filter((result) => result.state === "inserted").length, 1);
+    assert.equal(raced.filter((result) => result.state === "not_due").length, 5);
+    assert.equal((await one("select count(*)::int n from chat_messages where session_id=$1", [session])).n, 1);
+
+    // Under 72 hours, even a due Dream cannot repeat an unanswered proactive.
+    await db.query("update chat_messages set created_at=clock_timestamp()-interval '71 hours' where session_id=$1", [session]);
+    assert.equal((await append(c, session, true, "too soon")).state, "not_due");
+    await db.query("update chat_messages set created_at=clock_timestamp()-interval '73 hours' where session_id=$1", [session]);
+    assert.equal((await append(c, session, true, "after seventy two hours")).state, "inserted");
+
+    // The daily cap still wins after the user has replied.
+    const daily = await seedRelationship(db, "daily@example.test");
+    const dailySession = (await one("select ensure_primary_session($1,$2) as id", [daily.user, daily.companion])).id;
+    const dailyAppend = () => one(
+      "select append_companion_greeting($1,$2,$3,'daily','UTC',true) as result",
+      [daily.user, daily.companion, dailySession],
+    ).then((row) => row.result);
+    assert.equal((await dailyAppend()).state, "inserted");
+    await insertMessage(db, dailySession, "user", "user replied", new Date().toISOString());
+    assert.equal((await dailyAppend()).state, "not_due");
+
+    // A normal recent message permits a Dream, but not an ordinary return.
+    const dream = await seedRelationship(db, "dream@example.test");
+    const dreamSession = (await one("select ensure_primary_session($1,$2) as id", [dream.user, dream.companion])).id;
+    await insertMessage(db, dreamSession, "user", "recent ordinary message", new Date(Date.now() - 3600_000).toISOString());
+    const dreamResult = await one(
+      "select append_companion_greeting($1,$2,$3,'dream opening','UTC',true) as result",
+      [dream.user, dream.companion, dreamSession],
+    );
+    assert.equal(dreamResult.result.state, "inserted");
+
+    const ordinary = await seedRelationship(db, "ordinary@example.test");
+    const ordinarySession = (await one("select ensure_primary_session($1,$2) as id", [ordinary.user, ordinary.companion])).id;
+    await insertMessage(db, ordinarySession, "user", "too recent", new Date(Date.now() - 3600_000).toISOString());
+    assert.equal((await one(
+      "select append_companion_greeting($1,$2,$3,'quiet','UTC',false) as result",
+      [ordinary.user, ordinary.companion, ordinarySession],
+    )).result.state, "not_due");
+    await db.query("update chat_messages set created_at=clock_timestamp()-interval '26 hours' where session_id=$1", [ordinarySession]);
+    assert.equal((await one(
+      "select append_companion_greeting($1,$2,$3,'new day','UTC',false) as result",
+      [ordinary.user, ordinary.companion, ordinarySession],
+    )).result.state, "inserted");
+
+    await assert.rejects(
+      db.query("select append_companion_greeting($1,$2,$3,'wrong owner','UTC',false)", [u, c, ordinarySession]),
+      /Session does not belong/,
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+
+test("continuous_thread migration clears legacy summaries once and remains retryable", async () => {
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const migration = readFileSync(join(__dirname, "..", "migrations", "continuous_thread.sql"), "utf8");
+  const db = await createContinuousTestDb(false);
+  const one = async (q, params = []) => (await db.query(q, params)).rows[0];
+  try {
+    const { user, companion } = await seedRelationship(db, "retry@example.test");
+    const session = randomUUID();
+    await db.query("insert into chat_sessions(id,user_id,companion_id) values($1,$2,$3)", [session, user, companion]);
+    const message = await insertMessage(db, session, "user", "summary source", "2026-03-01T00:00:00Z");
+    // This is the actual pre-continuous_thread table shape: no user_id column.
+    await db.query(
+      `insert into chat_session_summaries(
+        session_id,companion_id,rolling_summary,summary_through_at,summary_through_id,summarized_count
+      ) values($1,$2,'legacy summary','2026-03-01T00:00:00Z',$3,1)`,
+      [session, companion, message],
+    );
+    await db.exec("reset role");
+    await db.exec(migration);
+    assert.equal((await one("select count(*)::int n from chat_session_summaries where companion_id=$1", [companion])).n, 0);
+
+    await db.query(
+      `insert into chat_session_summaries(
+        session_id,companion_id,user_id,rolling_summary,summary_through_at,summary_through_id,summarized_count
+      ) values($1,$2,$3,'current summary','2026-03-01T00:00:00Z',$4,1)`,
+      [session, companion, user, message],
+    );
+    await db.exec(migration);
+    await db.exec(migration);
+    assert.equal(
+      (await one("select count(*)::int n from chat_session_summaries where companion_id=$1", [companion])).n,
+      1,
+      "retrying an installed migration must not erase current summaries",
+    );
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='continuous_thread_v1'")).n, 1);
   } finally {
     await db.close();
   }

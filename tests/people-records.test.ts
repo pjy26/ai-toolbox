@@ -60,4 +60,15 @@ test("enforces maxPeople limit for newly extracted people and formats clean prom
   const promptZh = formatPeopleForPrompt(serializePeopleList(allowed.people), "zh");
   assert.match(promptZh, /Maya（sister）：|Maya（sister）:/);
   assert.doesNotMatch(promptZh, /\{.*"name"/);
+
+  const manyPeople = Array.from({ length: 8 }, (_, idx) => ({
+    name: `朋友${idx + 1}`,
+    relation: "同事",
+    notes: `第${idx + 1}个人的很长近况描述`,
+    updated_at: new Date(Date.now() - idx * 60_000).toISOString(),
+  }));
+  const focused = formatPeopleForPrompt(manyPeople, "zh", { contextText: "今天和朋友6一起吃午饭了" });
+  assert.match(focused, /朋友6（同事）: 第6个人的很长近况描述/);
+  assert.doesNotMatch(focused, /朋友8/, "Capped unmentioned people prevent 8-person prompt bloat");
+  assert.doesNotMatch(focused, /第1个人的很长近况描述/, "Unmentioned people stay brief when social graph is large");
 });

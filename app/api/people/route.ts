@@ -15,6 +15,7 @@ import {
   type ImportantPerson,
 } from "@/lib/people-records";
 import { scanWaffoContent } from "@/lib/content-safety";
+import { invalidateCompanionSuggestionCache } from "@/lib/suggestion-cache-invalidation";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +61,7 @@ async function loadOwnedCompanionAndProfile(
 }
 
 async function savePeople(
+  userId: string,
   companionId: string,
   profile: Record<string, unknown>,
   people: ImportantPerson[],
@@ -77,6 +79,7 @@ async function savePeople(
       },
       { onConflict: "companion_id" },
     );
+  if (!error) await invalidateCompanionSuggestionCache(admin, userId, companionId);
   return error;
 }
 
@@ -172,7 +175,7 @@ export async function POST(req: Request) {
     });
   }
 
-  const writeError = await savePeople(loaded.companionId, loaded.profile, people);
+  const writeError = await savePeople(user.id, loaded.companionId, loaded.profile, people);
   if (writeError) {
     return NextResponse.json({ error: "保存人物记录失败，请稍后重试。" }, { status: 503 });
   }
@@ -244,7 +247,7 @@ export async function PATCH(req: Request) {
   }
   target.updated_at = nowIso;
 
-  const writeError = await savePeople(loaded.companionId, loaded.profile, people);
+  const writeError = await savePeople(user.id, loaded.companionId, loaded.profile, people);
   if (writeError) {
     return NextResponse.json({ error: "更新人物记录失败，请稍后重试。" }, { status: 503 });
   }
@@ -283,7 +286,7 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: "未找到该人物记录" }, { status: 404 });
   }
 
-  const writeError = await savePeople(loaded.companionId, loaded.profile, nextPeople);
+  const writeError = await savePeople(user.id, loaded.companionId, loaded.profile, nextPeople);
   if (writeError) {
     return NextResponse.json({ error: "删除人物记录失败，请稍后重试。" }, { status: 503 });
   }

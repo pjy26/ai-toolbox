@@ -54,4 +54,39 @@ assert.equal(messages.at(-1)?.content, "现在的消息");
 assert.equal(messages.at(-2)?.role, "system");
 console.log("✓ Message order, client-history dedupe, and the current-user turn stay stable");
 
-console.log("\n3/3 companion context tests passed.");
+// Mid-conversation pure filler sheds background clutter while keeping care rules & session summary prefix
+const fillerMessages = buildCompanionMessages({
+  companion,
+  userGender: "",
+  profileText: "【基本信息】city: 杭州",
+  memText: "- 喜欢独立民谣",
+  eventsText: "- 一起熬夜看雨",
+  vetoText: "- 【注意】最近失眠",
+  userAuthoredCare: "- 别催我早起",
+  pinnedMemories: "- 养了一只橘猫叫团子",
+  backgroundText: "- 做产品设计",
+  peopleText: "林琳（妹妹）",
+  sessionSummary: "刚才聊了刚下班淋雨的事，Amara 刚递了一条干毛巾并泡了姜茶。",
+  freshEmotionState: null,
+  freshLiveState: null,
+  message: "好呀！",
+  dbHistory: [
+    { role: "user", content: "刚下班淋雨了" },
+    { role: "assistant", content: "快把头发擦干，给你煮了点热姜茶，喝一口暖暖？" },
+  ],
+  clientHistory: [],
+  locale: "zh",
+  timezone: "Asia/Shanghai",
+  now: new Date(now),
+});
+assert.deepEqual(fillerMessages.map((m) => m.role), ["system", "user", "assistant", "system", "user"]);
+assert.match(String(fillerMessages[0]?.content), /本场对话前情提要/);
+assert.match(String(fillerMessages[0]?.content), /泡了姜茶/);
+const fillerState = String(fillerMessages.at(-2)?.content);
+assert.match(fillerState, /别催我早起/);
+assert.match(fillerState, /橘猫叫团子/);
+assert.doesNotMatch(fillerState, /喜欢独立民谣/, "Filler light mode omits generic preferences");
+assert.doesNotMatch(fillerState, /一起熬夜看雨/, "Filler light mode omits past events");
+console.log("✓ Session summary prefix and mid-chat filler light mode preserve focus & cache");
+
+console.log("\n4/4 companion context tests passed.");

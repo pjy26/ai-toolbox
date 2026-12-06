@@ -21,6 +21,11 @@ export const SHORT_MESSAGE_THRESHOLD = 8;
 const PURE_FILLER_PATTERN =
   /^(?:嗯+|哦+|噢+|啊+|好+|好的|好呀|好哒|行|行吧|可以|知道了|明白|收到|哈哈+|呵呵+|嘿嘿+|嗯嗯|ok+|okay|yep|yeah|yes|no|nope|haha+|lol|thx|thanks|谢谢)[。！!~～.…\s]*$/i;
 
+export function isPureFillerMessage(message: string): boolean {
+  const clean = (message || "").trim();
+  return clean.length > 0 && PURE_FILLER_PATTERN.test(clean);
+}
+
 /**
  * Builds a context-aware query for semantic recall.
  * Pure acknowledgement fillers ("嗯", "好的", "ok") skip embedding; short topical

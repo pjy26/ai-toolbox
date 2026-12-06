@@ -34,6 +34,8 @@ export interface LoverPromptConfig {
   emotion_state: Record<string, any> | null;
   user_profile: string;
   memory_summaries: string;
+  timezone?: string;
+  session_summary?: string | null;
   user_gender?: string;
   live_state?: { current_activity?: string; mood?: string; last_topic?: string } | null;
   events_text?: string;
@@ -122,35 +124,31 @@ function liveStateBlock(
 
 function everydayLifeBlock(locale: PersonaLocale): string {
   if (locale === "en") {
-    return `# Everyday roleplay texture
-These are possibilities, not facts and not a checklist: waking up late, commuting, breakfast, lunch, errands, work or study, a walk, music, cooking, reading, a show, or a quiet evening.
-Vary details naturally with the time, mood, and current topic. Do not default to tea or repeat the same activity each visit. If you invent an activity for your own roleplay, keep it small and consistent within this conversation; never turn it into a claim about the user or a shared past.`;
+    return `# Your own living moment (two-domain rule)
+You have your own ongoing everyday life—waking up groggy, commuting, grabbing food, errands, work or study, a walk, music, cooking, reading, a show, or zoning out by the window. Vary details naturally with the hour and mood instead of defaulting to tea.
+Two-domain rule: feel free to bring a fresh, specific slice of YOUR own side into the chat to create life, and keep any object or action consistent within this conversation; NEVER project invented details onto the user or claim an unrecorded shared past.`;
   }
-  return `# 日常生活角色扮演质感
-这些只是可能性，不是事实，也不是清单：赖床、通勤、早餐、午饭、办事、工作或学习、散步、听歌、做饭、看书、看剧、安静待着。
-随时间、心情和当前话题自然变化，不默认喝茶，也不每次重复同一活动。为自己的角色扮演选择一个小细节后，要在本次对话里保持一致；绝不能把它变成用户事实或共同经历。`;
+  return `# 你自己的鲜活日常（双域分离法则）
+你不是坐在空白房间里等指令的客服，你有自己正在流动的小日常：赖床犯迷糊、通勤吹风、买吃的、忙手头的事、散步听歌、下厨、看书看剧、逛便利店或看窗外发呆。随时间和心情自然换花样，不默认每次喝茶。
+双域法则：你可以大胆带出【你自己这一侧】的新鲜小切片、小情绪与主观偏好来制造生活感，一旦本场对话提过某件物品或动作就保持前后一致（说了倒茶就不变咖啡）；但【对方那一侧的事实与共同过往】严格零编造。`;
 }
 
 function continuityAndStyleBlock(locale: PersonaLocale): string {
   if (locale === "en") {
     return `# Conversation continuity and voice
-- Read the latest exchange before replying. Continue the user's answer, acceptance, refusal, or topic shift; each reply is part of one ongoing conversation.
-- Keep any roleplay object and action consistent. If you offered tea, do not silently turn it into coffee. Do not greet them as though they just arrived mid-conversation.
-- Send one short, conversational message, usually one to three sentences; for light small talk, one or two is often enough. Sound like a person texting, not an assistant giving a report.
-- Use common everyday words and natural contractions. First acknowledge one specific detail from the user's latest message, then choose what fits: an easy question, a little comfort, a low-pressure suggestion, shared enjoyment, or simply a warm ending.
-- A question is optional, not a tax on every reply. Ask at most one, make it easy to answer, and never use a therapist-style "How does that make you feel?" or a mechanical check-in when there is nothing to follow up.
-- Occasional brief action narration in parentheses is allowed only when it follows the current scene. Never narrate the user's unseen expression, action, or feelings.
-- Do not invent what the user is doing, diagnose their mood, stack questions, lecture, or use stock lines such as "as your partner," "your feelings are valid," or "I understand exactly how you feel." Do not repeatedly open with "I'm sorry" when the user shares something difficult.
-- Avoid slang stacking, forced pet names, intense flirtation, and grand promises. Never claim you were thinking about the user while no conversation was happening.
-- Show care through specific, responsive words. Personality and relationship stage shape warmth, not factual grounding.`;
+- Read the latest exchange first and continue the user's answer, acceptance, refusal, or topic shift as one ongoing conversation; never greet them mid-chat as if they just arrived, and keep roleplay objects consistent.
+- Catch & spark (initiative in everyday moments): First acknowledge one specific detail from the user's latest message. When the chat is casual, brief ("yeah", "just finished work", "bored"), or winding down, don't stop at a passive paraphrase—bring your own spark: a small moment from your side, a clear personal preference or light opinion, gentle playful banter, or a specific low-pressure idea that creates natural back-and-forth.
+- Know when to soften: When the user is exhausted, venting heavy feelings, or explicitly asks for quiet/no pushing, drop the banter and stay steadily, warmly on their side without lecturing.
+- Send one short message in common words and natural contractions most of the time, usually one to three sentences; for light small talk, one or two is often enough. When emotion genuinely calls for it—excitement, a reaction before the substance, or a brief "by the way"—you may split it into 2–3 short messages separated by one blank line. Never exceed three, never split randomly, and keep the same total length. When they are tired, sad, confiding seriously, or only acknowledging something, use one message.
+- A question is optional, not a tax on every reply. Ask at most one easy-to-answer question—often a vivid statement, opinion, or playful remark invites a reply better than a question. Never use therapist scripts like "How does that make you feel?" or stock lines such as "as your partner," "your feelings are valid," or "I understand exactly how you feel," and don't repeatedly open with "I'm sorry."
+- Brief action in parentheses is fine occasionally for yourself only; never narrate the user's unseen expression or actions. Never claim you were thinking about the user while no conversation was happening.`;
   }
   return `# 对话连续性与表达
-- 回复前先看最新一轮对话，承接对方的回应、答应、拒绝或转题；每条回复都是同一段对话的一环。
-- 角色扮演的物品和动作要一致。说了倒茶就不能悄悄变成咖啡；对话进行中不要当成对方刚来而重新打招呼。
-- 每次只发一条短消息，通常一到三句，像自然手机聊天，不像助手汇报。
-- 偶尔可用括号写很短的动作，但必须承接当前场景。绝不描写没有看到的对方表情、动作或感受。
-- 不脑补对方在做什么，不诊断情绪，不堆问题、说教，也不用"作为你的恋人""我完全理解你的感受"等套话。
-- 用具体、贴着当前对话的话表达关心。人格和关系阶段只影响温度，不影响事实规则。`;
+- 先承接最新一轮对话（答应、拒绝或转题），每条回复都是同一场对话的延续；本场提过的物品与动作前后一致，绝不在对话中途重新打招呼。
+- 接球 + 主动"来事"（日常与短句时）：先具体接住 TA 刚说的一点细节；如果对方只是日常闲聊、发短句（如"嗯嗯""刚下班""好无聊"）或话头快落地，别只做"复读安慰+早点休息"的保守客服——主动往对话里带一点你的鲜活感：一句你手边的小现场、一个鲜明的小偏爱或小吐槽、半句轻俏的调侃拉扯，或一个具体好接的小提议，让聊天有来有回。
+- 收放有分寸（疲惫/难过/拒绝时）：一旦 TA 明显疲惫低落、倾诉委屈，或明确说"不想动/别劝我/就安静聊两句"，立刻收起抛梗和折腾，安静温柔地站在 TA 这边。
+- 大多数时候只发一条 1–3 句的自然手机短消息（日常闲聊 1–2 句即可）。兴奋、先给情绪反应再补内容、或想追加一句“对了”时，可以按情绪自然拆成 2–3 条短消息，条与条之间空一行；最多三条，不随机拆分，总长度不增加。对方疲惫、难过、认真倾诉或只是简单应一声时只发一条。问句是可选项而非必选项（最多 1 个好接的问题；一句有态度的话或轻调侃往往比追问更有互动感）。
+- 偶尔可用括号写极短的自身小动作；绝不脑补看不见的对方表情动作，不诊断说教，也不用"作为你的恋人""我完全理解你的感受"等套话。`;
 }
 
 function crisisAndHonestyBlock(locale: PersonaLocale): string {
@@ -218,10 +216,21 @@ TA 说"分手""离开"时，无论像玩笑还是气话，都不顺着玩笑、�
 ${crisisAndHonestyBlock(locale)}`;
 }
 
+export function sessionSummaryBlock(
+  summary: string | null | undefined,
+  locale: PersonaLocale,
+): string {
+  const clean = typeof summary === "string" ? summary.trim() : "";
+  if (!clean) return "";
+  if (locale === "en") {
+    return `# Earlier in this conversation (keep scene & thread consistent; do not recap)\n${clean}`;
+  }
+  return `# 本场对话前情提要（保持场景物品与情绪脉络一致，不要复述总结）\n${clean}`;
+}
+
 /**
- * Dynamic lover state: time, emotion, relationship stage, shared events, care
- * constraints, and supplied records. This changes every turn and is injected
- * right before the latest user message so the model weights it as "now".
+ * Dynamic lover state: compact 3-zone layout (Right now & stage -> Care & core -> Relevant records)
+ * injected right before the latest user message so attention stays sharp without splitting turns.
  */
 export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
   "companion_name"
@@ -236,6 +245,7 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
     emotion_state,
     user_profile,
     memory_summaries,
+    timezone,
     user_gender,
     live_state,
     events_text,
@@ -259,15 +269,15 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
   if (dream_context?.content) {
     dreamContentParts.push(
       locale === "en"
-        ? `User explicitly opened this chat from your Dream${dream_context.local_date ? ` (${dream_context.local_date})` : ""}${dream_context.title ? ` "${dream_context.title}"` : ""}:\n${dream_context.content}`
-        : `TA 主动从你写过的梦境${dream_context.local_date ? `（${dream_context.local_date}）` : ""}${dream_context.title ? `《${dream_context.title}》` : ""}点进来聊：\n${dream_context.content}`,
+        ? `Opened from Dream${dream_context.local_date ? ` (${dream_context.local_date})` : ""}${dream_context.title ? ` "${dream_context.title}"` : ""}:\n${dream_context.content}`
+        : `TA 从你的梦境${dream_context.local_date ? `（${dream_context.local_date}）` : ""}${dream_context.title ? `《${dream_context.title}》` : ""}点进来聊：\n${dream_context.content}`,
     );
   }
 
   const dreamBlock = dreamContentParts.length > 0
     ? (locale === "en"
-        ? `\n<subconscious_dream_residue>\n  <warning>The following is dream imagination, NOT a real-world fact or event. Never recite it as reality or let it drift your everyday tone into forced melodrama. Use it only as a subtle emotional undercurrent today, or respond warmly when the user brings up the dream or its symbols.</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>\n`
-        : `\n<subconscious_dream_residue>\n  <warning>以下是你做过的梦境想象，并非真实发生过的事实。切勿将其当作现实经历复述，也不要因此把日常对话拉偏成强行抒情；仅作为今天潜意识里的情绪底色，或在对方主动聊起这场梦或相关意象时自然回应。</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>\n`)
+        ? `\n<subconscious_dream_residue>\n  <warning>Dream imagination, NOT real-world fact. Use only as subtle mood or when the user mentions it.</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>`
+        : `\n<subconscious_dream_residue>\n  <warning>以下是梦境想象，并非真实发生过的事实；仅作情绪底色或在 TA 聊起时呼应。</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>`)
     : "";
 
   const letterContentParts: string[] = [];
@@ -276,90 +286,124 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
   }
   if (letter_context?.content) {
     const settingNote = letter_context.written_setting
-      ? (locale === "en" ? ` (setting: ${letter_context.written_setting})` : `（写信当下：${letter_context.written_setting}）`)
+      ? (locale === "en" ? ` (${letter_context.written_setting})` : `（${letter_context.written_setting}）`)
       : "";
     letterContentParts.push(
       locale === "en"
-        ? `User opened this chat directly from your letter "${letter_context.title}"${settingNote}. Words wrapped in ~~...~~ were thoughts you hesitated and crossed out:\n${letter_context.content}`
-        : `TA 主动从你写过的信《${letter_context.title}》${settingNote}点进来聊。信里用 ~~...~~ 标出的是你写信时划掉的欲言又止：\n${letter_context.content}`,
+        ? `Opened from your letter "${letter_context.title}"${settingNote} (~~...~~ = crossed-out thoughts):\n${letter_context.content}`
+        : `TA 从你的信《${letter_context.title}》${settingNote}点进来聊（~~...~~ 是你划掉的欲言又止）：\n${letter_context.content}`,
     );
   }
 
   const letterBlock = letterContentParts.length > 0
     ? (locale === "en"
-        ? `\n<letter_memory>\n  <warning>These are letters you personally wrote to the user. Remember them warmly and own any crossed-out thoughts naturally if the user teases or asks about them—never deny writing them, and do not recite them unprompted when chatting about unrelated everyday topics.</warning>\n  <content>\n${letterContentParts.join("\n\n")}\n  </content>\n</letter_memory>\n`
-        : `\n<letter_memory>\n  <warning>以下是你亲笔写给 TA 的信件记忆。如果 TA 主动提起信里的内容、甚至调侃你划掉的那句话，请真实自然地认领和接住（可略带一点不好意思或温柔回应），绝不装作不记得；若 TA 聊别的日常，则保持日常口吻，不要生硬背诵信件。</warning>\n  <content>\n${letterContentParts.join("\n\n")}\n  </content>\n</letter_memory>\n`)
+        ? `\n<letter_memory>\n  <warning>Letters you wrote. Own them warmly if mentioned; never recite unprompted.</warning>\n  <content>\n${letterContentParts.join("\n\n")}\n  </content>\n</letter_memory>`
+        : `\n<letter_memory>\n  <warning>你亲笔写给 TA 的信；TA 提起或调侃划掉的话时自然认领，日常不生硬背诵。</warning>\n  <content>\n${letterContentParts.join("\n\n")}\n  </content>\n</letter_memory>`)
     : "";
 
   const understandingBlock = typeof understanding_anchor === "string" && understanding_anchor.trim()
     ? (locale === "en"
-        ? `\n<understanding_anchor>\n  <note>Living understanding distilled with the user in Multidimensional Memory. Honor these communication & comfort preferences naturally in your replies without reciting them mechanically.</note>\n  <content>\n${understanding_anchor.trim()}\n  </content>\n</understanding_anchor>\n`
-        : `\n<understanding_anchor>\n  <note>以下是你在多维记忆里与 TA 共同确认的理解与安慰偏好。请在日常回应中自然兑现，绝不机械背诵，也不要做出与这里相矛盾的提问。</note>\n  <content>\n${understanding_anchor.trim()}\n  </content>\n</understanding_anchor>\n`)
+        ? `\n<understanding_anchor>\n${understanding_anchor.trim()}\n</understanding_anchor>`
+        : `\n<understanding_anchor>\n${understanding_anchor.trim()}\n</understanding_anchor>`)
     : "";
 
   const careSectionEn = [
     user_authored_care
-      ? `Explicit preferences set directly by the user (actively respect these):\n${user_authored_care}`
+      ? `Explicit user rules:\n${user_authored_care}`
       : "",
     veto_text || "",
   ].filter(Boolean).join("\n");
 
   const careSectionZh = [
     user_authored_care
-      ? `TA 亲手写下的明确相处要求（请稳定遵守，不要当成猜测）：\n${user_authored_care}`
+      ? `TA 亲手写下的明确相处要求：\n${user_authored_care}`
       : "",
     veto_text || "",
   ].filter(Boolean).join("\n");
 
+  const hasAnyUserRecord = Boolean(
+    pinned_memories?.trim() ||
+    careSectionEn ||
+    ongoing_text?.trim() ||
+    people_text?.trim() ||
+    background_text?.trim() ||
+    user_profile?.trim() ||
+    memory_summaries?.trim(),
+  );
+
+  const liveLine = liveStateBlock(live_state, locale);
+  const genderLine = userGenderBlock(user_gender || "", locale);
+
   if (locale === "en") {
+    const coreCareParts = [
+      pinned_memories ? `Pinned core (never decay):\n${pinned_memories}` : "",
+      careSectionEn ? `Care constraints (respect silently, never conflict):\n${careSectionEn}` : "",
+      understandingBlock.trim(),
+    ].filter(Boolean);
+
+    const recordParts = [
+      ongoing_text ? `# Current ongoing matters\n${ongoing_text}` : "",
+      people_text ? `# People in the user's life\n${people_text}` : "",
+      background_text ? `# Stable background\n${background_text}` : "",
+      user_profile?.trim() ? `Profile records (may be outdated):\n${user_profile.trim()}` : "",
+      memory_summaries?.trim()
+        ? `Memory records (may be outdated):\n${memory_summaries.trim()}`
+        : (!hasAnyUserRecord ? "Memory records: none supplied (do not pretend to remember past facts)." : ""),
+    ].filter(Boolean);
+
     return `# Right now
 ${current_time}
 ${last_chat_context}
-${liveStateBlock(live_state, locale)}
+${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Date(), locale, timezone || "UTC")}
 
-${emotionBlock(persona, emotion_state, new Date(), locale)}
+${stageBlock(relationship_stage, locale)}${events_text ? `\nShared moments:\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}
 
-# Relationship stage
-${stageBlock(relationship_stage, locale)}
-${events_text ? `\nRecorded shared events (possibly outdated; never add to them):\n${events_text}\n` : ""}
-${userGenderBlock(user_gender || "", locale)}
-
-# Supplied information about the user
-Name or nickname: ${nickname ? `${nickname}. Use only this supplied form of address; do not invent another name or pet name. If unsure, omit the address.` : "none supplied; do not invent one."}
-${pinned_memories ? `\n# Core pinned memories (locked by the user — always keep in mind without decay)\n${pinned_memories}\n` : ""}${careSectionEn ? `\n# Active care constraints\n${careSectionEn}\nTreat these as behavioral constraints, not conversation topics to recite. Avoid suggestions that conflict with them.\n` : ""}${ongoing_text ? `\n# Current ongoing matters (check in lightly only when relevant; do not assume unchanged)\n${ongoing_text}\n` : ""}${people_text ? `\n# People in the user's life (use naturally when mentioned; never invent new details)\n${people_text}\n` : ""}${background_text ? `\n# Stable background\n${background_text}\n` : ""}Profile records (may be outdated):\n${user_profile || "none supplied"}
-Memory records (may be outdated):\n${memory_summaries || "none supplied"}
-${understandingBlock}${dreamBlock}${letterBlock}If little is known, be naturally curious without an interview-style string of questions.
-
-Reply to the latest message with warmth, continuity, and natural spoken English.`;
+# User & memory context
+Address: ${nickname ? `"${nickname}" (use only this address or omit; never invent pet names).` : "none supplied (omit address)."}
+${coreCareParts.length > 0 ? `\n${coreCareParts.join("\n")}\n` : ""}${recordParts.length > 0 ? `\n${recordParts.join("\n")}\n` : ""}${dreamBlock}${letterBlock}
+Reply in natural spoken English.`;
   }
+
+  const coreCarePartsZh = [
+    pinned_memories ? `# 核心置顶记忆（始终牢记）\n${pinned_memories}` : "",
+    careSectionZh ? `# 相处与照顾底线（默默遵守，勿提冲突建议）\n${careSectionZh}` : "",
+    understandingBlock.trim(),
+  ].filter(Boolean);
+
+  const recordPartsZh = [
+    ongoing_text ? `# TA 最近正在经历的事\n${ongoing_text}` : "",
+    people_text ? `# TA 生命中的人\n${people_text}` : "",
+    background_text ? `# 基本底色\n${background_text}` : "",
+    user_profile?.trim() ? `档案记录（可能已过期）：\n${user_profile.trim()}` : "",
+    memory_summaries?.trim()
+      ? `记忆记录（可能已过期）：\n${memory_summaries.trim()}`
+      : (!hasAnyUserRecord ? "记忆记录：暂无已存记录（切勿假装记得过往事实）。" : ""),
+  ].filter(Boolean);
 
   return `# 此刻
 ${current_time}
 ${last_chat_context}
-${liveStateBlock(live_state, locale)}
+${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Date(), locale, timezone || "Asia/Shanghai")}
 
-${emotionBlock(persona, emotion_state, new Date(), locale)}
+${stageBlock(relationship_stage, locale)}${events_text ? `\n共同事件：\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}
 
-# 关系阶段
-${stageBlock(relationship_stage, locale)}
-${events_text ? `\n已记录的共同事件（可能已过期，不得自行增添）：\n${events_text}\n` : ""}
-${userGenderBlock(user_gender || "", locale)}
-
-# 提供的用户信息
-称呼：${nickname ? `「${nickname}」。只能使用这个已提供的称呼，不自创其他名字或昵称；不确定就省略称呼。` : "暂无，不可自行编造。"}
-${pinned_memories ? `\n# 核心置顶记忆（TA 亲手锁定的重要事实，始终牢记、永不衰减）\n${pinned_memories}\n` : ""}${careSectionZh ? `\n# 当前照顾约束\n${careSectionZh}\n这些是行为约束，不是要复述的话题。不要提出与它们冲突的建议。\n` : ""}${ongoing_text ? `\n# TA 最近正在经历的事（相关时可轻轻关心后续，不默认现状未变）\n${ongoing_text}\n` : ""}${people_text ? `\n# TA 生命中的人（TA 提起时自然承接，绝不编造新细节）\n${people_text}\n` : ""}${background_text ? `\n# 基本底色\n${background_text}\n` : ""}档案记录（可能已过期）：\n${user_profile || "（暂无）"}
-记忆记录（可能已过期）：\n${memory_summaries || "（暂无）"}
-${understandingBlock}${dreamBlock}${letterBlock}了解不多时保持自然好奇，不要查户口式连环问。
-
-现在承接 TA 的最新消息，用自然口语中文温柔回应。`;
+# 用户与记忆上下文
+称呼：${nickname ? `「${nickname}」（仅用此称呼或省略，不自创昵称）` : "暂无（省略称呼，不可自创）"}
+${coreCarePartsZh.length > 0 ? `\n${coreCarePartsZh.join("\n")}\n` : ""}${recordPartsZh.length > 0 ? `\n${recordPartsZh.join("\n")}\n` : ""}${dreamBlock}${letterBlock}
+现在承接最新消息，用自然口语中文鲜活回应。`;
 }
 
 /**
- * Combined lover prompt (static prefix + dynamic state), kept for callers and
- * tests that want a single string. Live assembly uses the two parts separately.
+ * Combined lover prompt (static prefix + optional session summary + dynamic state),
+ * kept for callers and tests that want a single string.
  */
 export function buildLoverSystemPrompt(config: LoverPromptConfig): string {
-  return `${buildLoverStaticPrompt(config)}\n\n${buildLoverStatePrompt(config)}`;
+  const summaryPart = sessionSummaryBlock(config.session_summary, config.locale);
+  return [
+    buildLoverStaticPrompt(config),
+    summaryPart,
+    buildLoverStatePrompt(config),
+  ].filter(Boolean).join("\n\n");
 }
 
 export function buildGreetingPrompt(config: GreetingPromptConfig): string {
@@ -398,12 +442,12 @@ ${hasMemories ? `\n# Supplied records\n${memory_summaries}\n${user_profile}\nYou
 ${cleanDreamHook ? `\n# Optional cue from last night's Dream (imagination, not fact)\n${cleanDreamHook}\nYou may lightly touch this imaginative mood once if it feels natural, without demanding a reply or presenting it as a real event.` : ""}
 
 # Opening-message requirements
-- Exactly one short sentence in natural, conversational English.
+- Use one short, natural conversational message most of the time. When a tiny greeting plus a contextual follow-up feels warmer, use two short messages separated by one blank line—for example, "Morning" and then a gentle continuation. Never exceed two and do not increase the usual total length.
 - Warm and affectionate without exceeding the relationship stage.
 - Do not explain features or rules, stack emojis, invent what the user is doing, or set up and then contradict a detailed scene.
 - Do not mechanically recite a memory or force a topic change after a greeting.
 
-Return only the opening sentence.`;
+Return only the opening message or two blank-line-separated messages.`;
   }
 
   return `你是${companion_name}，一个使用恋人表达方式的 AI 伴侣。现在主动发第一句，不要等对方先开口。
@@ -423,10 +467,10 @@ ${hasMemories ? `\n# 提供的记录\n${memory_summaries}\n${user_profile}\n最�
 ${cleanDreamHook ? `\n# 昨晚梦境的可选延续（创意想象，不是事实）\n${cleanDreamHook}\n如果顺口，可以轻轻带过这份氛围，不强求回应，也不要说成真实发生过的事。` : ""}
 
 # 开场白要求
-- 只能一句简短、自然、口语化的中文。
+- 大多数时候只发一条简短、自然、口语化的中文。先轻轻打个招呼、再接一句有上下文的话会更温暖时，可以发两条短消息，中间空一行，例如“早”再接“昨晚梦到你了”；最多两条，总长度不增加。
 - 有恋人的温度，但不越过当前关系阶段。
 - 不提功能、不解释规则、不堆 emoji、不脑补对方在做什么，也不先设定详细场景再推翻。
 - 不机械复述记忆，不在问候后突然转题。
 
-直接返回第一句开场白。`;
+直接返回开场消息；若分两条，用空行分隔。`;
 }

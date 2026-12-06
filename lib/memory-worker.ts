@@ -19,6 +19,7 @@ import {
 } from "./people-records";
 import { classifyMoodWeather } from "./insights-v2";
 import { getLocalDateAndHour } from "./timezone";
+import { invalidateCompanionSuggestionCache } from "./suggestion-cache-invalidation";
 
 export async function processMemoryTurn(turnId: string | null = null) {
   const db = createServerAdminClient();
@@ -275,6 +276,10 @@ export async function processMemoryTurn(turnId: string | null = null) {
       }
     }
 
+    // Revoke stale source copy and any in-flight writer, never the daily attempt budget.
+    if (turn.excluded || (pref.data?.memory_enabled !== false && (appliedFacts.length > 0 || appliedPeople.length > 0))) {
+      await invalidateCompanionSuggestionCache(db, turn.user_id, turn.companion_id);
+    }
     await recordProductEvent(db, turn.user_id, "memory_extract_completed", {
       companionId: turn.companion_id,
       locale: turn.locale,
