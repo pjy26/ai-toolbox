@@ -79,7 +79,7 @@ export function createCompanionClient() {
 }
 
 export function getCompanionModel() {
-  return process.env.OPENAI_MODEL || "deepseek-v4-pro";
+  return process.env.OPENAI_MODEL || "deepseek-flash";
 }
 
 function normalizeUsage(raw: any): CompanionUsage | null {

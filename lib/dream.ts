@@ -249,7 +249,7 @@ function buildDreamClient() {
 
 /** Network access occurs only when this function is explicitly called by a protected server path. */
 export async function generateDream(input: DreamGenerationInput) {
-  const model = process.env.OPENAI_MODEL || "deepseek-v4-pro";
+  const model = process.env.OPENAI_MODEL || "deepseek-flash";
   const openai = buildDreamClient();
   const systemPrompt = buildDreamSystemPrompt(input);
   const userPayload = JSON.stringify({

@@ -4,7 +4,7 @@
 - Next.js 15.5.29（App Router）+ React 18 + TypeScript
 - Tailwind CSS
 - Supabase（Auth + Postgres + pgvector）
-- DeepSeek API（OpenAI 兼容接口，`deepseek-v4-pro`）
+- DeepSeek API（OpenAI 兼容接口，`deepseek-flash`）
 - Waffo Pancake 订阅支付（Plus / Premium）
 - Vercel 部署
 

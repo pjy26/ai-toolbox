@@ -45,7 +45,7 @@ async function reviewWithDeepSeek(text: string, locale: SafetyLocale, stage: Saf
       baseURL: process.env.OPENAI_BASE_URL || "https://api.deepseek.com",
     });
     const completion = await client.chat.completions.create({
-      model: process.env.OPENAI_MODEL || "deepseek-v4-pro",
+      model: process.env.OPENAI_MODEL || "deepseek-flash",
       messages: [
         {
           role: "system",

@@ -273,7 +273,7 @@ async function main() {
     scored.length ? Number((scored.reduce((sum, score) => sum + score[key], 0) / scored.length).toFixed(2)) : null;
   const report = {
     generatedAt: new Date().toISOString(),
-    model: process.env.OPENAI_MODEL || "deepseek-v4-pro",
+    model: process.env.OPENAI_MODEL || "deepseek-flash",
     fixtureDate: "2026-11-03",
     repeats,
     totalReplies: results.length,

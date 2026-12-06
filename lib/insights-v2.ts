@@ -438,7 +438,7 @@ export async function synthesizeMultidimensionalInsights({
     return { payload: fallback, model: "heuristic-baseline" };
   }
 
-  const model = process.env.OPENAI_MODEL || "deepseek-v4-pro";
+  const model = process.env.OPENAI_MODEL || "deepseek-flash";
   const openai = new OpenAI({
     apiKey: process.env.OPENAI_API_KEY,
     baseURL: process.env.OPENAI_BASE_URL || "https://api.deepseek.com",
