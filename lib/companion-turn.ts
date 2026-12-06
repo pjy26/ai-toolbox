@@ -408,7 +408,7 @@ export async function runCompanionTurn({
             ? [...messages, { role: "system" as const, content: retryInstruction }]
             : messages,
           mode: "stream",
-          temperature: repeat ? 0.85 : 0.7,
+          temperature: repeat ? 0.92 : 0.85,
           requestId,
           signal,
           deadlineMs: remainingMs,

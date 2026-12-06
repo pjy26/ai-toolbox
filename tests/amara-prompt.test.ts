@@ -64,6 +64,8 @@ const tests: [string, () => void][] = [
     assert.match(prompt, /# 对话连续性与表达/);
     assert.match(prompt, /条与条之间空一行/);
     assert.match(prompt, /不随机拆分，总长度不增加/);
+    assert.match(prompt, /绝不在消息里使用括号动作描写/);
+    assert.match(prompt, /无论当前处于哪个关系阶段，都要自然、甜甜地接住并温柔回暖/);
     assert.match(prompt, /自然口语中文/);
   }],
   ["All four personas and relationship stages have both locales", () => {
