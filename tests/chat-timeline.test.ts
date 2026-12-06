@@ -96,3 +96,28 @@ test("prepend compensation preserves the viewport and bottom proximity is bounde
   assert.equal(isNearChatBottom({ scrollHeight: 1000, scrollTop: 500, clientHeight: 400 }), true);
   assert.equal(isNearChatBottom({ scrollHeight: 1000, scrollTop: 300, clientHeight: 400 }), false);
 });
+
+test("timeline clusters timestamps at five-minute boundaries and groups consecutive same-role messages", () => {
+  const entries = buildChatTimeline([
+    { localId: "a1", role: "assistant", content: "早", created_at: "2026-12-06T01:00:00.000Z" },
+    { localId: "a2", role: "assistant", content: "刚醒吗", created_at: "2026-12-06T01:01:00.000Z" },
+    { localId: "u1", role: "user", content: "刚起", created_at: "2026-12-06T01:02:00.000Z" },
+    { localId: "u2", role: "user", content: "还在赖床", created_at: "2026-12-06T01:08:00.000Z" },
+  ], { locale: "zh", timeZone: "Asia/Shanghai", now: new Date("2026-12-06T08:00:00.000Z") });
+
+  const messageEntries = entries.filter((entry) => entry.type === "message");
+  assert.equal(messageEntries.length, 4);
+  assert.equal(messageEntries[0].showTime, true);
+  assert.equal(messageEntries[0].timeLabel, "09:00");
+  assert.equal(messageEntries[0].groupedWithPrevious, false);
+
+  assert.equal(messageEntries[1].showTime, false);
+  assert.equal(messageEntries[1].groupedWithPrevious, true);
+
+  assert.equal(messageEntries[2].showTime, false);
+  assert.equal(messageEntries[2].groupedWithPrevious, false);
+
+  assert.equal(messageEntries[3].showTime, true);
+  assert.equal(messageEntries[3].timeLabel, "09:08");
+  assert.equal(messageEntries[3].groupedWithPrevious, false);
+});

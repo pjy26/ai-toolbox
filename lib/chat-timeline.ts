@@ -1,3 +1,5 @@
+export const CHAT_TIME_CLUSTER_MS = 5 * 60 * 1000;
+
 export type ChatTimelineMessage = {
   id?: string;
   localId: string;
@@ -6,11 +8,20 @@ export type ChatTimelineMessage = {
   created_at?: string;
   animate?: boolean;
   typing?: boolean;
+  /** Number of bubbles already revealed for live bubble-by-bubble delivery. */
+  revealedBubbles?: number;
 };
 
 export type ChatTimelineEntry =
   | { type: "date"; key: string; dateKey: string; label: string }
-  | { type: "message"; key: string; message: ChatTimelineMessage };
+  | {
+      type: "message";
+      key: string;
+      message: ChatTimelineMessage;
+      showTime: boolean;
+      timeLabel: string | null;
+      groupedWithPrevious: boolean;
+    };
 
 type Locale = "en" | "zh";
 type DateParts = { year: number; month: number; day: number };
@@ -69,25 +80,80 @@ export function formatChatDateLabel(
   }).format(utcDate);
 }
 
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+export function formatChatTimeLabel(
+  value: string | undefined,
+  options: { locale: Locale; timeZone: string },
+): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const cacheKey = `${options.locale}:${options.timeZone}`;
+  try {
+    let formatter = timeFormatters.get(cacheKey);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(options.locale === "zh" ? "zh-CN" : "en", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+        timeZone: options.timeZone,
+      });
+      timeFormatters.set(cacheKey, formatter);
+    }
+    return formatter.format(date);
+  } catch {
+    return null;
+  }
+}
+
 export function buildChatTimeline(
   messages: ChatTimelineMessage[],
   options: { locale: Locale; timeZone: string; now?: Date },
 ): ChatTimelineEntry[] {
   const entries: ChatTimelineEntry[] = [];
   let currentDateKey: string | null = null;
+  let previousTimestampMs: number | null = null;
+  let previousRole: "user" | "assistant" | null = null;
 
   for (const message of messages) {
     const parsed = message.created_at ? new Date(message.created_at) : null;
+    const parsedMs = parsed && !Number.isNaN(parsed.getTime()) ? parsed.getTime() : null;
     const parts = parsed ? datePartsAt(parsed, options.timeZone) : null;
+    let startedNewDate = false;
     if (parts) {
       const key = dateKey(parts);
       if (key !== currentDateKey) {
         const label = formatChatDateLabel(parts, { ...options, now: options.now });
         if (label) entries.push({ type: "date", key: `date:${key}`, dateKey: key, label });
         currentDateKey = key;
+        startedNewDate = true;
       }
     }
-    entries.push({ type: "message", key: message.localId, message });
+
+    const gapExceeded =
+      parsedMs !== null &&
+      previousTimestampMs !== null &&
+      Math.abs(parsedMs - previousTimestampMs) >= CHAT_TIME_CLUSTER_MS;
+    const showTime = Boolean(parsedMs !== null && (startedNewDate || previousTimestampMs === null || gapExceeded));
+    const timeLabel = showTime ? formatChatTimeLabel(message.created_at, options) : null;
+    const groupedWithPrevious = Boolean(
+      !startedNewDate &&
+      !showTime &&
+      previousRole === message.role,
+    );
+
+    entries.push({
+      type: "message",
+      key: message.localId,
+      message,
+      showTime,
+      timeLabel,
+      groupedWithPrevious,
+    });
+
+    if (parsedMs !== null) previousTimestampMs = parsedMs;
+    previousRole = message.role;
   }
 
   return entries;
