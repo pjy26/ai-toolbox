@@ -1,6 +1,7 @@
 import { createServerAdminClient } from "@/lib/supabase";
 import { activeMembershipTier } from "@/lib/admin-membership";
 import { DREAM_PROMPT_VERSION, generateDream, type PastDreamHint } from "@/lib/dream";
+import { resolveKnappRelationshipState, type KnappRelationshipState } from "@/lib/knapp-relationship";
 import { scanWaffoContent } from "@/lib/content-safety";
 import { embedText } from "@/lib/embedding";
 import {
@@ -31,6 +32,7 @@ type CompanionRow = {
   user_nickname: string | null;
   persona: string | null;
   relationship_stage: number | null;
+  relationship_state?: KnappRelationshipState | null;
   emotion_state?: Record<string, any> | null;
 };
 
@@ -305,6 +307,7 @@ async function generateForCandidate(
       persona: companion.persona || "gentle",
       relationshipType: companion.relationship_type,
       relationshipStage: companion.relationship_stage || 5,
+      relationshipState: companion.relationship_state ? resolveKnappRelationshipState(companion) : null,
       localDate,
       timezone,
       locale: settings.locale || "en",
@@ -391,11 +394,19 @@ export async function runNightlyJobs(now = new Date()): Promise<NightlySummary> 
     already_processed: 0,
   };
 
-  const { data: companions, error: companionsError } = await admin
+  const richCompanions = await admin
     .from("companions")
-    .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, relationship_stage, emotion_state")
+    .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, relationship_stage, relationship_state, emotion_state")
     .order("last_active_at", { ascending: false })
     .limit(SCAN_LIMIT);
+  const { data: companions, error: companionsError } =
+    richCompanions.error && (richCompanions.error.code === "42703" || richCompanions.error.code === "PGRST204")
+      ? await admin
+          .from("companions")
+          .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, relationship_stage, emotion_state")
+          .order("last_active_at", { ascending: false })
+          .limit(SCAN_LIMIT)
+      : richCompanions;
   if (companionsError) throw new Error(`Could not scan companions: ${companionsError.message}`);
 
   const rows = (companions || []) as CompanionRow[];

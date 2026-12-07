@@ -23,5 +23,6 @@
   "migrations/letters_v2.sql",
   "migrations/multidimensional_memory_v1.sql",
   "migrations/session_compaction.sql",
-  "migrations/continuous_thread.sql"
+  "migrations/continuous_thread.sql",
+  "migrations/knapp_relationship_v1.sql"
 ]

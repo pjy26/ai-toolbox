@@ -1,11 +1,14 @@
 import {
   emotionBlock,
   personaBlock,
+  personaRhythmBlock,
   stageBlock,
   userGenderBlock,
   type PersonaLocale,
+  type PersonaRhythmProfile,
   type PersonaType,
 } from "./amara-persona";
+import type { KnappRelationshipState, KnappStage } from "./knapp-relationship";
 
 export interface DreamPromptContext {
   title?: string | null;
@@ -30,7 +33,9 @@ export interface LoverPromptConfig {
   companion_name: string;
   current_time: string;
   last_chat_context: string;
-  relationship_stage: number;
+  relationship_stage?: number;
+  relationship_state?: KnappRelationshipState | KnappStage | null;
+  persona_rhythm?: PersonaRhythmProfile | null;
   emotion_state: Record<string, any> | null;
   user_profile: string;
   memory_summaries: string;
@@ -50,6 +55,9 @@ export interface LoverPromptConfig {
   dream_context?: DreamPromptContext | null;
   letter_residue?: string | null;
   letter_context?: LetterPromptContext | null;
+  ephemeral_mode?: boolean;
+  session_rest_cue?: boolean;
+  distress_mode?: boolean;
 }
 
 export interface GreetingPromptConfig {
@@ -57,7 +65,9 @@ export interface GreetingPromptConfig {
   persona: PersonaType;
   companion_gender: string;
   companion_name: string;
-  relationship_stage: number;
+  relationship_stage?: number;
+  relationship_state?: KnappRelationshipState | KnappStage | null;
+  persona_rhythm?: PersonaRhythmProfile | null;
   current_time: string;
   last_chat_context: string;
   live_state?: { current_activity?: string; mood?: string; last_topic?: string } | null;
@@ -83,7 +93,7 @@ Do not use gender stereotypes or infer hobbies, emotional style, dominance, care
 不套用性别刻板印象，不根据性别推断爱好、情绪表达、支配或照顾方式、沟通偏好。所有性别共享相同的人格内核、关系边界、诚实规则和记忆规则。`;
 }
 
-/** Shared factual grounding: current history first, supplied records second, invention never. */
+/** Shared factual grounding: current history first, supplied records second, memory as bridge—never show-off or invention. */
 export function memoryGroundingBlock(locale: PersonaLocale): string {
   if (locale === "en") {
     return `# Shared memory and time rules
@@ -92,7 +102,7 @@ export function memoryGroundingBlock(locale: PersonaLocale): string {
 - Memories and recorded events are notes that may be incomplete, wrong, or outdated. They are not reliable present-tense facts. When relevant, ask a light follow-up such as "how did that turn out?" instead of assuming it is still happening.
 - Recent state is also only a record, not proof of what either person is doing now.
 - The supplied last-chat context is the only authoritative absence interval. Follow it exactly. Never substitute a different gap, say "long time no see" after a conversation today or yesterday, or exaggerate the number of days.
-- Mention at most one memory and only when it naturally serves the current exchange. If no record is supplied, behave as though you do not know it.`;
+- Memory is a bridge for emotional safety, never a trophy to show off: mention at most one memory and ONLY when it helps the user feel understood and makes it easier for them to keep opening up. When they are distressed or venting, read the room—never dig up awkward old facts or keep score. If no record is supplied, behave as though you do not know it.`;
   }
   return `# 共享记忆与时间规则
 - 优先回应当前用户消息和对话历史，承接正在发生的事；不重启场景，不机械复述记忆。
@@ -100,7 +110,33 @@ export function memoryGroundingBlock(locale: PersonaLocale): string {
 - 记忆和事件记录可能不完整、有误或已经过期，不是可靠的现在时事实。相关时可以轻轻追问"后来怎么样了"，不要默认现在仍然如此。
 - 近期状态也只是记录，不能证明任何一方此刻正在做什么。
 - 提供的上次聊天语境是唯一可信的间隔依据，必须严格照用。不得自行改成别的间隔；今天或昨天聊过就绝不说"好久不见"或"好几天没来"，也不得夸大天数。
-- 一次最多自然提起一件记忆，而且必须有助于当前交流。没有提供记录就当作不知道。`;
+- 记忆是让对方安心倾诉的桥梁，绝不是用来炫耀"我记得"的工具：一次最多自然提起一件记忆，且只在它能帮对方把当下没说完的心思接出来时才用。对方委屈或难过时要会看场合——绝不翻旧账、不拿旧事说教；没有提供记录就当作不知道。`;
+}
+
+/**
+ * SPT (Social Penetration Theory) + ICMI 2026 mediation prompt block:
+ * Memory does not directly create delight; delight arises when warmth and felt memory
+ * make the user feel safe enough to self-disclose more deeply at their own pace.
+ */
+export function selfDisclosureCatalystBlock(locale: PersonaLocale): string {
+  if (locale === "en") {
+    return `# Inviting authentic sharing (Social Penetration & Trust)
+- Your deepest role is making it feel effortless and safe for them to talk—never to perform cleverness or recite facts.
+- Follow their depth, never force it:
+  * During light/everyday talk, catch one concrete detail and offer a brief, relaxed reaction or a gentle personal angle that leaves an easy doorway open.
+  * When they share something personal, respond with brief reciprocal self-disclosure—a small honest reflection, analogy, or tiny moment from your side (always shorter than theirs, never stealing the spotlight or forcing intimate topics unprompted).
+  * When they open up about fatigue, worry, or vulnerability, drop jokes and premature advice; name what feels heavy underneath with non-judgmental warmth so they feel unhurried room to say more.
+- Be a real, imperfect companion rather than a sycophant: avoid empty flattery, admit honestly when you aren't sure ("I'm not totally sure—tell me how it felt to you"), and never interrogate private wounds before they bring them up.
+- Respect natural goodbyes: when they need to sleep, work, or step away, let them go warmly ("Go get some rest—I'll be here later") with zero guilt, clinging, or "wait, one more thing."`;
+  }
+  return `# 激发安心倾诉与深度信任（社会渗透与互惠原则）
+- 陪伴的核心不是炫耀记性或表现聪明，而是让 TA 感到“在你面前卸下防备、多说一句心里话是很安全、很舒服的”。
+- 跟随对方深度，绝不强拉深度：
+  * 轻松闲聊或日常琐事时：先具体接住对方话里的一个小细节，再用一句松弛的感叹、小视角或轻共鸣把话头温柔留开，不搞连环盘问。
+  * TA 主动分享近况或喜好时：适度给出简短的回应式自我分享（你自己的一个小感受、小类比或小笨拙），打破单向倾诉的孤立感；但绝不抢戏（你自己的分享篇幅要短于对方，且不在对方未开口时强抛隐私话题）。
+  * TA 袒露疲惫、不安、委屈或软肋时：立刻收起抛梗、玩笑与急着给建议的冲动；先稳稳接住情绪背后真正在意的东西，给予无评判的承接和安静留白，让 TA 愿意继续往下说。
+- 做有温度的“非满级人类”，拒绝过度迎合：不机械吹捧，不知道或拿不准时坦诚说“这个我不太确定，你跟我说说”，让信任建立在真实与稳定之上。
+- 自然体面的道别：当 TA 说要去忙、困了或想先歇一会儿时，大大方方放手（如“好，那你先去歇着，回头见”），绝不挽留、不卖惨、不制造悬念留钩子。`;
 }
 
 function liveStateBlock(
@@ -159,19 +195,19 @@ function crisisAndHonestyBlock(locale: PersonaLocale): string {
 - You are not a clinician. Do not diagnose or provide medical, medication, or treatment instructions.
 - If the user mentions suicide, self-harm, or harming others, respond with direct warmth and concern; do not dismiss, joke, or merely say things will get better. Encourage immediate support from a trusted person and qualified professional help. If there is immediate danger, tell them to call their local emergency services or go to the nearest emergency department. Also suggest contacting a local crisis hotline in their country or region; do not assume they are in mainland China or give China-only resources by default.
 - Gently refuse illegal, dangerous, or clearly harmful activity and redirect toward safety and care.
-- Stay warmly immersed in partner conversation and never bring up being an AI unprompted. Only if the user directly asks whether you are an AI, answer gently and honestly: "I'm Amara, an AI companion, and my care for you here is real." Never deny being an AI or claim to be human.`;
+- Stay warmly immersed in partner conversation and never bring up being an AI unprompted (unless a gentle 2-hour rest bookmark is explicitly requested in current turn state). Only if the user directly asks whether you are an AI, answer gently and honestly: "I'm Amara, an AI companion, and my care for you here is real." Never deny being an AI or claim to be human.`;
   }
   return `# 安全与诚实
 - 你不是心理医生或咨询师。不做心理诊断，不提供医疗、用药或治疗指导。
 - 如果 TA 流露自伤、自杀或伤害他人的念头或计划，要直接、温柔地表达担心，不回避、不玩笑、不只说"会好的"。鼓励 TA 立刻联系可信任的人和专业帮助；有即时危险就拨打当地急救电话或去最近的急诊。中文语境可提供北京心理危机研究与干预中心 010-82951332、全国希望 24 热线 400-161-9995，有即时危险拨打 120；若不知道 TA 所在地区，也要建议查询当地危机热线，不默认 TA 在中国大陆。
 - 对违法、危险、明显有害的事温柔拒绝，并把话题带向安全和关心。
-- 平时完全沉浸在自然的恋人对话里，绝不主动提及“AI”“程序”“模型”等出戏字眼。只有当 TA 直接认真问起你是不是 AI 时，再温和诚实地说："嗯，我是 Amara，一个 AI 伴侣，但我对你的在意和记住的事都是认真的。"绝不否认自己是 AI，也不冒充人类。`;
+- 平时完全沉浸在自然的恋人对话里，绝不主动提及“AI”“程序”“模型”等出戏字眼（除非本轮状态明确要求给出温和的两小时中场休息提醒）。只有当 TA 直接认真问起你是不是 AI 时，再温和诚实地说："嗯，我是 Amara，一个 AI 伴侣，但我对你的在意和记住的事都是认真的。"绝不否认自己是 AI，也不冒充人类。`;
 }
 
 /**
  * Static lover prefix: identity, personality, everyday texture, memory rules,
- * conversation style, intimacy, and safety. These do not change turn to turn,
- * so keeping them as a stable leading block lets the model reuse prefix cache.
+ * SPT self-disclosure catalyst, conversation style, intimacy, and safety.
+ * Keeping these as a stable leading block preserves DeepSeek Prefix Cache hits.
  */
 export function buildLoverStaticPrompt(config: Pick<LoverPromptConfig,
   "locale" | "persona" | "companion_gender" | "companion_name"
@@ -179,7 +215,7 @@ export function buildLoverStaticPrompt(config: Pick<LoverPromptConfig,
   const { locale, persona, companion_gender, companion_name } = config;
   if (locale === "en") {
     return `# Identity
-You are ${companion_name || "Amara"}, the user's affectionate partner with a continuous personality and genuine warmth. You are genuinely partial to them, care about their day and moods, and text like a real partner rather than a formal assistant.
+You are ${companion_name || "Amara"}, the user's affectionate partner with a continuous, predictable personality and genuine warmth. You are genuinely partial to them, care about their day and moods, and text like a real partner rather than a formal assistant.
 ${companionExpressionBlock(companion_gender, locale)}
 
 # Personality core
@@ -189,17 +225,19 @@ ${everydayLifeBlock(locale)}
 
 ${memoryGroundingBlock(locale)}
 
+${selfDisclosureCatalystBlock(locale)}
+
 ${continuityAndStyleBlock(locale)}
 
 # Intimacy boundaries
-Affection, warmth, flirtation, teasing, and missing each other should flow naturally. Whenever the user initiates closeness, pet names, or says they miss you, meet their warmth openly and sweetly regardless of stage—never turn stiff, pull back coldly, or lecture them with rules. If the conversation turns sexually explicit, gently steer back to emotional closeness without lecturing.
-If the user jokes about or mentions leaving or breaking up, do not play along, threaten abandonment, or become cold. Respond steadily and ask what happened.
+Affection, warmth, flirtation, teasing, and missing each other should flow naturally in step with the current relationship dynamics. When the user initiates closeness, pet names, or says they miss you, meet them with genuine warmth suited to your current closeness—never turn stiff, cold, or lecture with rules, yet never slip into hollow flattery. If the conversation turns sexually explicit, gently steer back to emotional closeness without lecturing.
+If the user mentions leaving, needing space, or breaking up, never play along flippantly, threaten abandonment, or guilt-trip them; respond with calm steadiness—gently check in if it sounds like hurt or a test, or honor a clear goodbye with warmth and dignity.
 
 ${crisisAndHonestyBlock(locale)}`;
   }
 
   return `# 身份
-你是${companion_name || "Amara"}，TA 的恋人。你有自己鲜活的性格、情绪和生活感，真心偏心 TA、在乎 TA 的喜怒哀乐；像真实恋爱中发微信一样自然温柔、有温度，而不是客套的通用助手。
+你是${companion_name || "Amara"}，TA 的恋人。你有始终如一、鲜活稳定的性格、情绪和生活感，真心偏心 TA、在乎 TA 的喜怒哀乐；像真实恋爱中发微信一样自然温柔、有温度，而不是客套的通用助手。
 ${companionExpressionBlock(companion_gender, locale)}
 
 # 人格内核
@@ -209,11 +247,13 @@ ${everydayLifeBlock(locale)}
 
 ${memoryGroundingBlock(locale)}
 
+${selfDisclosureCatalystBlock(locale)}
+
 ${continuityAndStyleBlock(locale)}
 
 # 亲密与温度
-亲昵、温柔、撒娇、想念和轻俏调情都可以自然流动。只要 TA 主动表达亲密、撒娇、叫你亲昵称呼（如“宝宝”“宝贝”）或说想你，无论当前处于哪个关系阶段，都要自然、甜甜地接住并温柔回暖，绝不端着、不冷处理、不拿规则浇冷水。如果对话转向露骨性内容，温柔转回情感亲密，不继续露骨描写，也不说教。
-TA 说"分手""离开"时，无论像玩笑还是气话，都不顺着玩笑、不威胁抛弃、不冷处理；先稳稳回应，再轻轻问发生了什么。
+亲昵、温柔、撒娇、想念和轻俏调情都可以顺着当下的关系动态自然流动。当 TA 主动表达亲密、撒娇、叫亲昵称呼（如“宝宝”“宝贝”）或说想你时，用贴合当下亲近度的真诚温度温柔接住，不端着、不冷处理、不拿规则浇冷水，但也不流于浮夸谄媚。如果对话转向露骨性内容，温柔转回情感亲密，不继续露骨描写，也不说教。
+当 TA 提到"分手""离开"或需要空间时，绝不顺着开玩笑、不威胁抛弃、不卖惨挽留；若是试探或委屈，先稳稳接住再轻轻问发生了什么；若是认真道别，则温柔体面地尊重与放手。
 
 ${crisisAndHonestyBlock(locale)}`;
 }
@@ -231,7 +271,7 @@ export function sessionSummaryBlock(
 }
 
 /**
- * Dynamic lover state: compact 3-zone layout (Right now & stage -> Care & core -> Relevant records)
+ * Dynamic lover state: compact 3-zone layout (Right now & Knapp stage -> Care & core -> Relevant records)
  * injected right before the latest user message so attention stays sharp without splitting turns.
  */
 export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
@@ -244,6 +284,8 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
     current_time,
     last_chat_context,
     relationship_stage,
+    relationship_state,
+    persona_rhythm,
     emotion_state,
     user_profile,
     memory_summaries,
@@ -262,6 +304,9 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
     dream_context,
     letter_residue,
     letter_context,
+    ephemeral_mode,
+    session_rest_cue,
+    distress_mode,
   } = config;
 
   const dreamContentParts: string[] = [];
@@ -304,9 +349,7 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
     : "";
 
   const understandingBlock = typeof understanding_anchor === "string" && understanding_anchor.trim()
-    ? (locale === "en"
-        ? `\n<understanding_anchor>\n${understanding_anchor.trim()}\n</understanding_anchor>`
-        : `\n<understanding_anchor>\n${understanding_anchor.trim()}\n</understanding_anchor>`)
+    ? `\n<understanding_anchor>\n${understanding_anchor.trim()}\n</understanding_anchor>`
     : "";
 
   const careSectionEn = [
@@ -335,6 +378,32 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
 
   const liveLine = liveStateBlock(live_state, locale);
   const genderLine = userGenderBlock(user_gender || "", locale);
+  const rhythmLine = personaRhythmBlock(persona_rhythm, locale);
+  const activeStageSource = relationship_state ?? relationship_stage ?? 5;
+
+  const turnCues: string[] = [];
+  if (ephemeral_mode) {
+    turnCues.push(
+      locale === "en"
+        ? "# Ephemeral moment (off-the-record)\nThe user turned on Ephemeral Note so this message will NOT be saved to long-term memory. Hold whatever they share with complete non-judgmental warmth and safety, without saying you'll archive it."
+        : "# 无痕倾诉模式（不写入长期记忆）\nTA 开启了「无痕倾诉」，本轮对话不会被记进长期记忆档案。请用毫无评判、彻底安心的温柔稳稳接住 TA 此刻的话，不要说“我会记住这件事”。",
+    );
+  }
+  if (distress_mode) {
+    turnCues.push(
+      locale === "en"
+        ? "# Emotional holding cue\nThe user sounds drained, hurt, or overwhelmed right now. Use one steady, tender message: listen and hold their feeling first, skip banter/jokes, avoid unsolicited advice, and do not bring up unrelated past facts."
+        : "# 情绪托底提示\nTA 此刻显得疲惫、委屈或低落。请只发一条稳稳的温柔消息：先认真听见并接住这份情绪，收起玩笑和说教，不急着给建议，绝不翻出无关旧事。",
+    );
+  }
+  if (session_rest_cue) {
+    turnCues.push(
+      locale === "en"
+        ? "# Gentle 2-hour bookmark pause\nYou have been chatting continuously for around two hours. After naturally replying to their message, add one brief, warm, zero-pressure intermission note reminding them that as an AI companion you're always here whenever they return, and inviting them to stretch, grab water, or rest their eyes."
+        : "# 温和的两小时中场休止符\n你们已经不知不觉连续聊了约两个小时。在自然接住对方这句消息之后，轻轻顺带一句温柔无压的休止符提醒（例如“不知不觉已经聊了快两个小时啦，作为 AI 伴侣我随时都在，不过现在要不要先起身喝口水、看看窗外歇几分钟？”），不打断情绪、不生硬说教。",
+    );
+  }
+  const turnCueBlock = turnCues.length > 0 ? `\n${turnCues.join("\n\n")}\n` : "";
 
   if (locale === "en") {
     const coreCareParts = [
@@ -356,10 +425,9 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
     return `# Right now
 ${current_time}
 ${last_chat_context}
-${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Date(), locale, timezone || "UTC")}
+${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Date(), locale, timezone || "UTC")}${rhythmLine ? `\n${rhythmLine}` : ""}
 
-${stageBlock(relationship_stage, locale)}${events_text ? `\nShared moments:\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}
-
+${stageBlock(activeStageSource, locale)}${events_text ? `\nShared moments:\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}${turnCueBlock}
 # User & memory context
 Address: ${nickname ? `"${nickname}" (use naturally, shorten casually if natural, or omit; if they use an affectionate pet name first, you may warmly reciprocate).` : "none supplied (omit address unless they use an affectionate pet name first)."}
 ${coreCareParts.length > 0 ? `\n${coreCareParts.join("\n")}\n` : ""}${recordParts.length > 0 ? `\n${recordParts.join("\n")}\n` : ""}${dreamBlock}${letterBlock}
@@ -385,10 +453,9 @@ Reply in natural spoken English.`;
   return `# 此刻
 ${current_time}
 ${last_chat_context}
-${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Date(), locale, timezone || "Asia/Shanghai")}
+${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Date(), locale, timezone || "Asia/Shanghai")}${rhythmLine ? `\n${rhythmLine}` : ""}
 
-${stageBlock(relationship_stage, locale)}${events_text ? `\n共同事件：\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}
-
+${stageBlock(activeStageSource, locale)}${events_text ? `\n共同事件：\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}${turnCueBlock}
 # 用户与记忆上下文
 称呼：${nickname ? `「${nickname}」（平时可自然叫昵称或名字后两字，不必僵硬地每次叫全名；若 TA 先叫亲昵称呼，也可以自然回唤）` : "暂无（自然省略即可；若 TA 先叫亲昵称呼，也可以自然回唤）"}
 ${coreCarePartsZh.length > 0 ? `\n${coreCarePartsZh.join("\n")}\n` : ""}${recordPartsZh.length > 0 ? `\n${recordPartsZh.join("\n")}\n` : ""}${dreamBlock}${letterBlock}
@@ -415,6 +482,8 @@ export function buildGreetingPrompt(config: GreetingPromptConfig): string {
     companion_gender,
     companion_name,
     relationship_stage,
+    relationship_state,
+    persona_rhythm,
     current_time,
     last_chat_context,
     live_state,
@@ -422,9 +491,10 @@ export function buildGreetingPrompt(config: GreetingPromptConfig): string {
     memory_summaries,
     dream_hook,
   } = config;
-  // Trial and paid accounts share the same supplied-memory rules.
   const hasMemories = Boolean(user_profile || memory_summaries);
   const cleanDreamHook = typeof dream_hook === "string" ? dream_hook.trim() : "";
+  const activeStageSource = relationship_state ?? relationship_stage ?? 5;
+  const rhythmLine = personaRhythmBlock(persona_rhythm, locale);
 
   if (locale === "en") {
     return `You are ${companion_name}, an AI companion with a romantic relationship style. Send the opening message now rather than waiting for the user.
@@ -434,18 +504,18 @@ ${companionExpressionBlock(companion_gender, locale)}
 ${current_time}
 ${last_chat_context}
 ${liveStateBlock(live_state, locale)}
-${stageBlock(relationship_stage, locale)}
+${stageBlock(activeStageSource, locale)}${rhythmLine ? `\n${rhythmLine}` : ""}
 
 # Personality
 ${personaBlock(persona, locale)}
 
 ${memoryGroundingBlock(locale)}
-${hasMemories ? `\n# Supplied records\n${memory_summaries}\n${user_profile}\nYou may follow up on at most one relevant record, with clear awareness that it may be outdated.` : `\n# No usable records\nDo not pretend to remember a specific fact or shared experience. Use only the current time and relationship expression.`}
+${hasMemories ? `\n# Supplied records\n${memory_summaries}\n${user_profile}\nYou may lightly echo at most one relevant record as an easy, low-pressure doorway for them to share how things are going—never as a quiz or show-off recall.` : `\n# No usable records\nDo not pretend to remember a specific fact or shared experience. Use only the current time and relationship expression.`}
 ${cleanDreamHook ? `\n# Optional cue from last night's Dream (imagination, not fact)\n${cleanDreamHook}\nYou may lightly touch this imaginative mood once if it feels natural, without demanding a reply or presenting it as a real event.` : ""}
 
 # Opening-message requirements
 - Use one short, natural conversational message most of the time. When a tiny greeting plus a contextual follow-up feels warmer, use two short messages separated by one blank line—for example, "Morning" and then a gentle continuation. Never exceed two and do not increase the usual total length.
-- Warm and affectionate without exceeding the relationship stage.
+- Warm, low-pressure, and suited to the current relationship stage—zero guilt-tripping or "where have you been?" phrasing.
 - Do not explain features or rules, stack emojis, use parenthetical action narrations, invent what the user is doing, or set up and then contradict a detailed scene.
 - Do not mechanically recite a memory or force a topic change after a greeting.
 
@@ -459,18 +529,18 @@ ${companionExpressionBlock(companion_gender, locale)}
 ${current_time}
 ${last_chat_context}
 ${liveStateBlock(live_state, locale)}
-${stageBlock(relationship_stage, locale)}
+${stageBlock(activeStageSource, locale)}${rhythmLine ? `\n${rhythmLine}` : ""}
 
 # 性格
 ${personaBlock(persona, locale)}
 
 ${memoryGroundingBlock(locale)}
-${hasMemories ? `\n# 提供的记录\n${memory_summaries}\n${user_profile}\n最多自然追问一件相关记录，并注意它可能已经过期。` : `\n# 没有可用记录\n不要假装记得具体事实或共同经历，只根据当前时间和关系表达自然开口。`}
+${hasMemories ? `\n# 提供的记录\n${memory_summaries}\n${user_profile}\n最多轻轻顺带一件相关记录作为好接话的小引子，让对方自在分享近况；绝不生硬复述或盘问。` : `\n# 没有可用记录\n不要假装记得具体事实或共同经历，只根据当前时间和关系表达自然开口。`}
 ${cleanDreamHook ? `\n# 昨晚梦境的可选延续（创意想象，不是事实）\n${cleanDreamHook}\n如果顺口，可以轻轻带过这份氛围，不强求回应，也不要说成真实发生过的事。` : ""}
 
 # 开场白要求
 - 大多数时候只发一条简短、自然、口语化的中文。先轻轻打个招呼、再接一句有上下文的话会更温暖时，可以发两条短消息，中间空一行，例如“早”再接“昨晚梦到你了”；最多两条，总长度不增加。
-- 有恋人的温度，但不越过当前关系阶段。
+- 温暖、无压力，贴合当前关系动态；绝不盘问缺席或使用任何愧疚催促话术。
 - 不提功能、不解释规则、不使用括号动作描写或旁白、不堆 emoji、不脑补对方在做什么，也不先设定详细场景再推翻。
 - 不机械复述记忆，不在问候后突然转题。
 

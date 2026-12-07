@@ -4,7 +4,7 @@ import { withGenerationGuard } from "@/lib/generation-guard";
 import { createServerAdminClient } from "@/lib/supabase";
 import { processMemoryTurn } from "@/lib/memory-worker";
 import { matchCompanionPersona } from "@/lib/persona-matching";
-import { computeStageAdvance } from "@/lib/amara-persona";
+import { resolveKnappRelationshipState } from "@/lib/knapp-relationship";
 import { normalizeConversationLocale } from "@/lib/conversation-context";
 import {
   contentSafetyMessage,
@@ -17,6 +17,7 @@ import {
   getFreshState,
   LIVE_STATE_TTL_MS,
   loadCompanionContext,
+  shouldEmitSessionRestCue,
   type CompanionRow,
 } from "@/lib/companion-context";
 import { COMPANION_MODEL_DEADLINE_MS, generateCompanionText } from "@/lib/companion-model";
@@ -42,6 +43,7 @@ export interface CompanionTurnInput {
   session_id?: string | null;
   dream_id?: string | null;
   letter_id?: string | null;
+  ephemeral?: boolean;
   locale?: string;
   timezone?: string;
   client_turn_id?: string;
@@ -90,14 +92,25 @@ export async function runCompanionTurn({
       );
     }
 
-    const { data: companionData, error: compErr } = await supabase
+    const richCompanion = await supabase
       .from("companions")
       .select(
-        "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, relationship_stage, stage_date, stage_day_count, emotion_state, live_state, last_active_at",
+        "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, stage_date, stage_day_count, emotion_state, live_state, last_active_at",
       )
       .eq("id", companion_id)
       .eq("user_id", userId)
       .single();
+    const { data: companionData, error: compErr } =
+      richCompanion.error && (richCompanion.error.code === "42703" || richCompanion.error.code === "PGRST204")
+        ? await supabase
+            .from("companions")
+            .select(
+              "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, relationship_stage, stage_date, stage_day_count, emotion_state, live_state, last_active_at",
+            )
+            .eq("id", companion_id)
+            .eq("user_id", userId)
+            .single()
+        : richCompanion;
     const companion = companionData as CompanionRow | null;
 
     if (compErr || !companion) {
@@ -162,13 +175,25 @@ export async function runCompanionTurn({
         { status: 409 },
       );
     }
+    const ephemeralMode = Boolean(input.ephemeral);
+    if (ephemeralMode && turn.state === "claimed") {
+      // Ephemeral Note (CHI 2026): keep turn coherent inside current conversation,
+      // but disable long-term memory/people/moment/relationship extraction permanently for this turn.
+      await admin
+        .from("chat_turns")
+        .update({ allow_memory: false })
+        .eq("id", turnId)
+        .eq("request_lease", lease);
+    }
+
     const sessionId = turn.session_id;
-    const headers = {
+    const headers: Record<string, string> = {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-store",
       "x-session-id": sessionId,
       "x-user-message-id": turn.message_id,
       "x-is-member": isMember ? "1" : "0",
+      ...(ephemeralMode ? { "x-ephemeral-turn": "1" } : {}),
     };
     if (turn.state === "complete") {
       const chunk = JSON.stringify({ choices: [{ delta: { content: turn.reply } }] });
@@ -359,16 +384,13 @@ export async function runCompanionTurn({
         EMOTION_STATE_TTL_MS,
       );
       const freshLiveState = getFreshState(companion.live_state, LIVE_STATE_TTL_MS);
-      const updates: any = { last_active_at: new Date().toISOString() };
-      if (companion.relationship_type === "lover") {
-        const adv = computeStageAdvance({
-          ...companion,
-          emotion_state: freshEmotionState,
-        });
-        if (adv) Object.assign(updates, adv);
-      }
+      const resolvedKnappState = resolveKnappRelationshipState(companion);
+      const sessionRestCue = shouldEmitSessionRestCue(rawDbHistory);
+      // Relationship transitions are now driven asynchronously by the Knapp 10-stage rubric engine
+      // in memory-worker (no longer incremented synchronously by arousal count).
+      const updates: Record<string, unknown> = { last_active_at: new Date().toISOString() };
       const messages = buildCompanionMessages({
-        companion,
+        companion: { ...companion, relationship_state: resolvedKnappState },
         userGender,
         profileText,
         memText,
@@ -392,6 +414,8 @@ export async function runCompanionTurn({
         clientHistory: [],
         locale,
         timezone,
+        ephemeralMode,
+        sessionRestCue,
       });
       const requestId = crypto.randomUUID();
       const generationStartedAt = Date.now();
@@ -450,10 +474,12 @@ export async function runCompanionTurn({
       });
 
       after(async () => {
-        try {
-          await processMemoryTurn(turnId);
-        } catch {
-          console.warn("[memory] task remains queued");
+        if (!ephemeralMode) {
+          try {
+            await processMemoryTurn(turnId);
+          } catch {
+            console.warn("[memory] task remains queued");
+          }
         }
         try {
           await maybeCompactSessionHistory({
@@ -498,14 +524,14 @@ export async function runCompanionTurn({
           }
         }
       });
-      if (companion.relationship_type === "lover" && !companion.persona_locked_at) {
+      if (companion.relationship_type === "lover" && !companion.persona_locked_at && !ephemeralMode) {
         after(async () => {
           try {
             await withGenerationGuard(userId, () =>
-              matchCompanionPersona(supabase, userId, companion.id),
+              matchCompanionPersona(supabase, userId, companion.id, undefined, admin),
             );
           } catch {
-            console.warn("[persona] background matching unavailable");
+            console.warn("[persona] background rhythm calibration unavailable");
           }
         });
       }

@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useReducer, 
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Send, User, Crown, LogOut, ChevronRight, Mail, MoonStar, X } from "lucide-react";
+import { Send, User, Crown, LogOut, ChevronRight, Mail, MoonStar, EyeOff, X } from "lucide-react";
 import { type Dream } from "@/components/amara-ui";
 import { type LetterDetail } from "@/lib/letter";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
@@ -39,13 +39,14 @@ import {
 type Message = ChatTimelineMessage;
 type DreamContext = Pick<Dream, "id" | "title">;
 type LetterContext = Pick<LetterDetail, "id" | "title">;
-type SendReferences = { dream_id?: string; letter_id?: string };
+type SendReferences = { dream_id?: string; letter_id?: string; ephemeral?: boolean };
 type PendingTurn = {
   fingerprint: string;
   id: string;
   session: string | null;
   dream_id?: string;
   letter_id?: string;
+  ephemeral?: boolean;
   locale: "en" | "zh";
 };
 
@@ -120,6 +121,7 @@ function ChatInner() {
   const [showMyDrawer, setShowMyDrawer] = useState(false);
   const [dreamContext, setDreamContext] = useState<DreamContext | null>(null);
   const [letterContext, setLetterContext] = useState<LetterContext | null>(null);
+  const [ephemeralMode, setEphemeralMode] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sendError, setSendError] = useState("");
   const [hasMore, setHasMore] = useState(false);
@@ -624,6 +626,7 @@ function ChatInner() {
 
     const activeDreamId = draft.references.dream_id;
     const activeLetterId = draft.references.letter_id;
+    const activeEphemeral = Boolean(draft.references.ephemeral);
     const key = `amara_pending:${companionId}`;
     const controller = new AbortController();
     activeSendAbortRef.current = controller;
@@ -641,6 +644,7 @@ function ChatInner() {
         && pending.session === activeSessionId
         && pending.dream_id === activeDreamId
         && pending.letter_id === activeLetterId
+        && Boolean(pending.ephemeral) === activeEphemeral
         && pending.locale === requestLocale);
       const id = retry && pending ? pending.id : crypto.randomUUID();
       replyKey = `turn:${id}:assistant`;
@@ -651,6 +655,7 @@ function ChatInner() {
           session: sid,
           dream_id: activeDreamId,
           letter_id: activeLetterId,
+          ephemeral: activeEphemeral || undefined,
           locale: requestLocale,
         };
         try { sessionStorage.setItem(key, JSON.stringify(pendingRef.current)); } catch { /* use in-memory identity */ }
@@ -694,6 +699,7 @@ function ChatInner() {
           session_id: activeSessionId,
           dream_id: activeDreamId || undefined,
           letter_id: activeLetterId || undefined,
+          ephemeral: activeEphemeral || undefined,
           client_turn_id: id,
           locale: requestLocale,
           timezone: browserTimeZone(),
@@ -841,6 +847,7 @@ function ChatInner() {
       references: {
         dream_id: activeDream?.id || undefined,
         letter_id: activeLetter?.id || undefined,
+        ephemeral: (references?.ephemeral ?? ephemeralMode) || undefined,
       },
     });
     if (!nextDraft) return;
@@ -870,7 +877,7 @@ function ChatInner() {
     if (!sendingRef.current) {
       scheduleBurstFlush(Boolean(options?.immediate));
     }
-  }, [dreamContext, letterContext, latchSuggestions, scheduleBurstFlush]);
+  }, [dreamContext, letterContext, ephemeralMode, latchSuggestions, scheduleBurstFlush]);
 
   function handleSend() {
     sendMessage(input);
@@ -1126,7 +1133,37 @@ function ChatInner() {
             </button>
           </div>
         )}
+        {ephemeralMode && (
+          <div className="mx-auto mb-2.5 flex w-full max-w-[720px] items-center justify-between gap-3 rounded-xl border border-[#d6d0c6] bg-[#f4efe7] px-3.5 py-2 text-xs text-[#5d574f]">
+            <span className="flex min-w-0 items-center gap-2">
+              <EyeOff className="h-3.5 w-3.5 shrink-0 text-[#7d7367]" aria-hidden="true" />
+              <span className="truncate">{copy.ephemeralBanner}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setEphemeralMode(false)}
+              className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-[#7d7367] hover:bg-[#e7e0d5] hover:text-[#3e3a34]"
+            >
+              {copy.ephemeralTurnOff}
+            </button>
+          </div>
+        )}
         <div className="mx-auto flex w-full max-w-[720px] items-center rounded-[22px] border border-[#D8CFC2] bg-[#FFFDF8] shadow-[0_4px_20px_rgba(91,65,47,0.05)] transition duration-200 focus-within:border-[#B87964] focus-within:ring-4 focus-within:ring-[#A34F3D]/10">
+          <button
+            type="button"
+            onClick={() => setEphemeralMode((current) => !current)}
+            aria-pressed={ephemeralMode}
+            aria-label={copy.ephemeralToggle}
+            title={copy.ephemeralToggle}
+            className={`ml-1.5 flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 ${
+              ephemeralMode
+                ? "bg-[#ebe4d9] font-medium text-[#5a5045]"
+                : "text-[#8e857a] hover:bg-[#f4efe7] hover:text-[#5d554b]"
+            }`}
+          >
+            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{copy.ephemeralToggle}</span>
+          </button>
           <input
             value={input}
             onChange={(event) => { latchSuggestions("input"); setInput(event.target.value); }}

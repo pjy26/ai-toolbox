@@ -6,6 +6,7 @@ import { createServerAdminClient } from "@/lib/supabase";
 import { generateCompanionText } from "@/lib/companion-model";
 import { type PersonaType } from "@/lib/amara-persona";
 import { buildGreetingPrompt } from "@/lib/amara-prompt";
+import { resolveKnappRelationshipState, shouldSuppressProactiveOutreach } from "@/lib/knapp-relationship";
 import { isMemoryEnabled } from "@/lib/user-settings";
 import {
   conversationTimeBlock,
@@ -47,13 +48,27 @@ export async function POST(req: Request) {
 
   const supabase = await createRouteHandlerClient();
   const admin = createServerAdminClient();
-  const { data: companion, error: compErr } = await supabase
+  const richCompanion = await supabase
     .from("companions")
-    .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, relationship_stage, live_state, last_active_at")
+    .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, live_state, last_active_at")
     .eq("id", companionId)
     .eq("user_id", user.id)
     .single();
+  const { data: companion, error: compErr } =
+    richCompanion.error && (richCompanion.error.code === "42703" || richCompanion.error.code === "PGRST204")
+      ? await supabase
+          .from("companions")
+          .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, relationship_stage, live_state, last_active_at")
+          .eq("id", companionId)
+          .eq("user_id", user.id)
+          .single()
+      : richCompanion;
   if (compErr || !companion) return NextResponse.json({ error: "陪伴角色不存在" }, { status: 404 });
+
+  const knappState = resolveKnappRelationshipState(companion as any);
+  if (shouldSuppressProactiveOutreach(knappState)) {
+    return NextResponse.json({ greeting: null, session_id: null });
+  }
 
   const { data: sessionId, error: sessionError } = await admin.rpc("ensure_primary_session", {
     p_user: user.id,
@@ -165,6 +180,8 @@ export async function POST(req: Request) {
       companion_gender: companion.gender || "不限",
       companion_name: companionName,
       relationship_stage: companion.relationship_stage || 5,
+      relationship_state: knappState,
+      persona_rhythm: (companion as any).persona_rhythm || null,
       current_time: conversationTimeBlock(now, timezone, locale),
       last_chat_context: lastChatContext(daysApart, locale),
       live_state: companion.live_state as { current_activity?: string; mood?: string; last_topic?: string } | null,

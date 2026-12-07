@@ -65,8 +65,11 @@ v4-pro/v4-flash 的思考（reasoning）token 与正文共享 `max_tokens` 额�
 - 判断统一走 `activeMembershipTier()`（`lib/admin-membership.ts`），服务端必须校验，不能只靠前端隐藏入口。
 - 夜间 Dream 任务对 Free 账号直接跳过（`lib/dream-nightly.ts` 会读 `profiles` 会员字段），改夜间逻辑时别绕过这层。
 
-### 7. 关系阶段推进有质量门槛和每日限速，两个参数是拍的初始值
-阶段不再"聊了就涨"。`computeStageAdvance`（lib/amara-persona.ts）要求当日 `emotion_state.arousal >= STAGE_AROUSAL_THRESHOLD`（0.5，说明有实质情感卷入）才 +1，且每自然日（上海时区）最多 `STAGE_DAILY_CAP`（2）分，依赖 companions 表的 stage_date / stage_day_count 两列（migrations/stage_pacing.sql）。**这两个参数是没有数据支撑拍的初始值**，上线后根据用户反馈调：嫌升得太慢就抬 DAILY_CAP，嫌"随便聊聊也涨"就抬 THRESHOLD。免费账号对话不限次数，可用基础记忆、今天、关于你和一位重要的人；瞬间、梦境、信件和多维记忆分析属于 Plus。extract 同样写入 arousal，并按会员等级限制重要人物和共同瞬间。
+### 7. 关系演进采用 Knapp 十阶段隐形引擎（已废除旧四层 `stageLabel` 与 `computeStageAdvance`）
+- 后台关系状态统一由 `lib/knapp-relationship.ts`（走近 5 阶段：`initiating → experimenting → intensifying → integrating → bonding` + 疏离 5 阶段：`differentiating → circumscribing → stagnating → avoiding → terminating`）与异步二元 Rubric 评判器 `lib/knapp-rubric.ts` 驱动，持久化在服务端专属列 `companions.relationship_state` 及审计表 `relationship_evaluations`（`migrations/knapp_relationship_v1.sql`）。
+- 晋升必须同时满足语义结晶与跨日时间发酵，绝不按消息频次或单一 `arousal` 机械加分；疏离态触发静默降频保护并抑制打扰性主动问候/信件，回归时平滑恢复至 `peak_stage` 而非清零。
+- `lib/persona-matching.ts` 绝不跨大类切换 `companions.persona`（守护 Rempel 可预测性），仅在 6 句后温和校准 `persona_rhythm`（回复长度、连发习惯、轻逗趣尺度）。
+- 聊天页支持「无痕倾诉（`ephemeral: true`）」，通过将 `chat_turns.allow_memory` 置为 `false` 保持当场对话连贯但完全不写入长期记忆、人物、瞬间与关系评估。
 
 ## 需要的环境变量（Vercel 后台已配置，本地放 `.env.local`）
 - 应用：`NEXT_PUBLIC_SITE_URL`、`NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_ANON_KEY`

@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { type PersonaType } from "@/lib/amara-persona";
+import { type PersonaRhythmProfile, type PersonaType } from "@/lib/amara-persona";
 import {
   buildLoverStaticPrompt,
   buildLoverStatePrompt,
@@ -7,6 +7,7 @@ import {
   type DreamPromptContext,
   type LetterPromptContext,
 } from "@/lib/amara-prompt";
+import type { KnappRelationshipState } from "@/lib/knapp-relationship";
 import { buildRecallQuery, isPureFillerMessage, semanticRecall } from "@/lib/memory-retrieval";
 import { isMemoryEnabled } from "@/lib/user-settings";
 import {
@@ -28,6 +29,9 @@ import {
 export const LIVE_STATE_TTL_MS = 6 * 60 * 60 * 1000;
 export const EMOTION_STATE_TTL_MS = 12 * 60 * 60 * 1000;
 export const MAX_PROMPT_MEMORY_ITEMS = 14;
+export const SESSION_CONTINUOUS_REST_MS = 2 * 60 * 60 * 1000;
+export const SESSION_ACTIVE_GAP_MS = 30 * 60 * 1000;
+export const SESSION_REST_COOLDOWN_MS = 90 * 60 * 1000;
 
 export interface CompanionRow {
   id: string;
@@ -38,12 +42,89 @@ export interface CompanionRow {
   user_nickname: string | null;
   persona: PersonaType;
   persona_locked_at?: string | null;
+  persona_rhythm?: PersonaRhythmProfile | null;
   relationship_stage: number;
+  relationship_state?: KnappRelationshipState | null;
   stage_date?: string | null;
   stage_day_count?: number | null;
   emotion_state?: Record<string, any> | null;
   live_state?: { current_activity?: string; mood?: string; last_topic?: string } | null;
   last_active_at?: string | null;
+}
+
+const DISTRESS_MESSAGE_PATTERN =
+  /崩溃|好累|撑不住|难受|委屈|想哭|哭了|焦虑|睡不着|失眠|烦死了|好难过|顶不住|压抑|孤单|孤独|自我怀疑|没用|受不了|心累|绝望|无助|\b(?:overwhelmed|exhausted|breaking\s+down|can't\s+take\s+it|so\s+tired|crying|anxious|depressed|lonely|burned\s+out|burnt\s+out|hurting|miserable|hopeless|panic)\b/i;
+
+const REST_CUE_MARKER_PATTERN =
+  /两个小时|两小时|喝口水|喝杯水|歇几分钟|看看窗外|休息一下|\b(?:two\s+hours|2\s+hours|grab\s+(?:some\s+)?water|rest\s+your\s+eyes|stretch\s+your\s+legs)\b/i;
+
+/**
+ * Context-aware memory social EQ (Balala / Rempel Dependability):
+ * Detects when the user is actively venting or emotionally overwhelmed so we hold
+ * their care constraints tight while suppressing unrelated background trivia and old events.
+ */
+export function isDistressedTurn(
+  message: string,
+  freshEmotionState?: Record<string, any> | null,
+): boolean {
+  if (DISTRESS_MESSAGE_PATTERN.test(message || "")) return true;
+  if (freshEmotionState && typeof freshEmotionState === "object") {
+    const valence = typeof freshEmotionState.valence === "number" ? freshEmotionState.valence : null;
+    const arousal = typeof freshEmotionState.arousal === "number" ? freshEmotionState.arousal : null;
+    if (valence !== null && arousal !== null && valence <= -0.5 && arousal >= 0.5) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Computes whether a gentle 2-hour continuous-conversation bookmark rest cue is due
+ * (aligned with 2026 companion compliance rules without breaking immersion).
+ * Scans backward through contiguous messages (gaps <= 30 min) and checks a 90-minute cooldown.
+ */
+export function shouldEmitSessionRestCue(
+  history: ConversationMessage[],
+  now: Date = new Date(),
+): boolean {
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs) || history.length < 6) return false;
+
+  const timed = history
+    .map((m) => ({
+      role: m.role,
+      content: m.content || "",
+      ms: m.created_at ? Date.parse(m.created_at) : NaN,
+    }))
+    .filter((m) => Number.isFinite(m.ms) && m.ms <= nowMs)
+    .sort((a, b) => a.ms - b.ms);
+
+  if (timed.length < 6) return false;
+
+  const latest = timed[timed.length - 1];
+  if (nowMs - latest.ms > SESSION_ACTIVE_GAP_MS) return false;
+
+  let streakStartMs = latest.ms;
+  let userTurnsInStreak = latest.role === "user" ? 1 : 0;
+
+  for (let i = timed.length - 2; i >= 0; i -= 1) {
+    const gap = streakStartMs - timed[i].ms;
+    if (gap > SESSION_ACTIVE_GAP_MS) break;
+    streakStartMs = timed[i].ms;
+    if (timed[i].role === "user") userTurnsInStreak += 1;
+  }
+
+  if (userTurnsInStreak < 4) return false;
+  if (nowMs - streakStartMs < SESSION_CONTINUOUS_REST_MS) return false;
+
+  // Cooldown: do not repeat if Amara already offered a gentle rest cue within the last 90 minutes.
+  const recentlyReminded = timed.some(
+    (m) =>
+      m.role === "assistant" &&
+      nowMs - m.ms < SESSION_REST_COOLDOWN_MS &&
+      REST_CUE_MARKER_PATTERN.test(m.content),
+  );
+  return !recentlyReminded;
 }
 
 interface ProfileRow {
@@ -416,6 +497,8 @@ export function buildCompanionMessages({
   clientHistory,
   locale,
   timezone,
+  ephemeralMode = false,
+  sessionRestCue = false,
   now = new Date(),
 }: {
   companion: CompanionRow;
@@ -442,6 +525,8 @@ export function buildCompanionMessages({
   clientHistory: unknown;
   locale: "en" | "zh";
   timezone: string;
+  ephemeralMode?: boolean;
+  sessionRestCue?: boolean;
   now?: Date;
 }): OpenAI.ChatCompletionMessageParam[] {
   const daysApart = daysSinceLastChat(companion.last_active_at, now, timezone);
@@ -470,6 +555,12 @@ export function buildCompanionMessages({
     !dreamContext &&
     !letterContext;
 
+  // Context-aware memory suppression: when the user is emotionally distressed/venting,
+  // keep care constraints, pinned core, and ongoing threads intact while quieting unrelated
+  // background trivia, old shared events, and dream/letter residues so Amara reads the room.
+  const distressMode = !dreamContext && !letterContext && isDistressedTurn(message, freshEmotionState);
+  const shedExtraContext = lightMidTurn || distressMode;
+
   const statePrompt = `${buildLoverStatePrompt({
     locale,
     persona: companion.persona || "gentle",
@@ -478,24 +569,29 @@ export function buildCompanionMessages({
     current_time: currentTime,
     last_chat_context: lastChat,
     relationship_stage: companion.relationship_stage || 5,
+    relationship_state: companion.relationship_state || null,
+    persona_rhythm: companion.persona_rhythm || null,
     emotion_state: freshEmotionState,
     timezone,
-    user_profile: lightMidTurn ? "" : profileText,
-    memory_summaries: lightMidTurn ? "" : memText,
+    user_profile: shedExtraContext ? "" : profileText,
+    memory_summaries: shedExtraContext ? "" : memText,
     user_gender: userGender,
     live_state: freshLiveState,
-    events_text: lightMidTurn ? "" : eventsText,
+    events_text: shedExtraContext ? "" : eventsText,
     veto_text: vetoText,
     user_authored_care: userAuthoredCare,
     pinned_memories: pinnedMemories,
     ongoing_text: ongoingText,
-    background_text: lightMidTurn ? "" : backgroundText,
+    background_text: shedExtraContext ? "" : backgroundText,
     people_text: lightMidTurn ? "" : peopleText,
     understanding_anchor: understandingAnchor,
-    dream_residue: lightMidTurn ? null : dreamResidue,
+    dream_residue: shedExtraContext ? null : dreamResidue,
     dream_context: dreamContext,
-    letter_residue: lightMidTurn ? null : letterResidue,
+    letter_residue: shedExtraContext ? null : letterResidue,
     letter_context: letterContext,
+    ephemeral_mode: ephemeralMode,
+    session_rest_cue: sessionRestCue,
+    distress_mode: distressMode,
   })}\n\n${outputLanguageBlock(locale)}`;
 
   const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "system", content: leadingSystemPrompt }];

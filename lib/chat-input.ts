@@ -25,6 +25,7 @@ export async function readChatInput(req: Request): Promise<Record<string, any> |
     if (input.client_turn_id !== undefined && (typeof input.client_turn_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.client_turn_id))) return null;
     if (input.dream_id !== undefined && input.dream_id !== null && (typeof input.dream_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.dream_id))) return null;
     if (input.letter_id !== undefined && input.letter_id !== null && (typeof input.letter_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.letter_id))) return null;
+    if (input.ephemeral !== undefined && typeof input.ephemeral !== "boolean") return null;
     // Server-owned persisted history is authoritative.
     delete input.history;
     return input;

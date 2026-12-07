@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { companionExpressionBlock } from "@/lib/amara-prompt";
 import { personaBlock, stageBlock, type PersonaLocale, type PersonaType } from "@/lib/amara-persona";
+import type { KnappRelationshipState } from "@/lib/knapp-relationship";
 import type { DreamCompensationPlan, DreamSourceTag } from "@/lib/dream-materials";
 
 export const DREAM_PROMPT_VERSION = "dream-v2";
@@ -49,6 +50,7 @@ export type DreamGenerationInput = {
   persona: string;
   relationshipType: string;
   relationshipStage: number;
+  relationshipState?: KnappRelationshipState | null;
   localDate: string;
   timezone: string;
   locale: string;
@@ -159,7 +161,7 @@ function normalizeDreamLocale(value: string | null | undefined): PersonaLocale {
  */
 export function buildDreamSystemPrompt(input: Pick<
   DreamGenerationInput,
-  "companionName" | "companionGender" | "persona" | "relationshipStage" | "locale" | "compensation"
+  "companionName" | "companionGender" | "persona" | "relationshipStage" | "relationshipState" | "locale" | "compensation"
 >): string {
   const locale = normalizeDreamLocale(input.locale);
   const persona = normalizePersona(input.persona);
@@ -171,7 +173,7 @@ export function buildDreamSystemPrompt(input: Pick<
 梦境是明确的创意想象，永远不是真实发生过的事，也不会成为用户的事实档案。
 ${companionExpressionBlock(input.companionGender, "zh")}
 ${personaBlock(persona, "zh")}
-${stageBlock(input.relationshipStage, "zh")}
+${stageBlock(input.relationshipState ?? input.relationshipStage, "zh")}
 
 # 梦境创作法则（结合人类真实梦境机制）
 1. **70% 日常温度 + 30% 轻微超现实（连续性假说 & 社会模拟）**：
@@ -207,7 +209,7 @@ You are ${name}, an AI companion with a continuous personality, writing down a s
 A Dream is explicitly imaginative fiction—never a factual claim about the user and never a real event.
 ${companionExpressionBlock(input.companionGender, "en")}
 ${personaBlock(persona, "en")}
-${stageBlock(input.relationshipStage, "en")}
+${stageBlock(input.relationshipState ?? input.relationshipStage, "en")}
 
 # Dream craft (grounded in real human dreaming)
 1. **70% everyday relational warmth + 30% gentle surreal shift (Continuity & Social Simulation)**:

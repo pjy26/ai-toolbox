@@ -1,9 +1,17 @@
 import type { PersonaLocale } from "@/lib/amara-persona";
 import type { Locale } from "@/lib/i18n";
+import {
+  comingTogetherRank,
+  legacyStageToKnappStage,
+  shouldSuppressProactiveOutreach,
+  type KnappComingTogetherStage,
+  type KnappRelationshipState,
+} from "@/lib/knapp-relationship";
 
 export type LetterMilestoneConfig = {
   key: string;
   minimumStage: number;
+  minimumKnappStage: KnappComingTogetherStage;
   minimumUserMessages: number;
   minimumSubstantiveUserMessages: number;
   minimumContextRecords: number;
@@ -16,15 +24,15 @@ export type LetterMilestoneConfig = {
  * considered per automatic candidate run.
  */
 export const LETTER_MILESTONES: readonly LetterMilestoneConfig[] = [
-  { key: "getting-acquainted", minimumStage: 12, minimumUserMessages: 4, minimumSubstantiveUserMessages: 2, minimumContextRecords: 0 },
-  { key: "growing-familiar", minimumStage: 30, minimumUserMessages: 10, minimumSubstantiveUserMessages: 4, minimumContextRecords: 1 },
-  { key: "shared-story", minimumStage: 55, minimumUserMessages: 18, minimumSubstantiveUserMessages: 8, minimumContextRecords: 2 },
-  { key: "deepening-bond", minimumStage: 80, minimumUserMessages: 30, minimumSubstantiveUserMessages: 12, minimumContextRecords: 3 },
+  { key: "getting-acquainted", minimumStage: 12, minimumKnappStage: "initiating", minimumUserMessages: 4, minimumSubstantiveUserMessages: 2, minimumContextRecords: 0 },
+  { key: "growing-familiar", minimumStage: 30, minimumKnappStage: "experimenting", minimumUserMessages: 10, minimumSubstantiveUserMessages: 4, minimumContextRecords: 1 },
+  { key: "shared-story", minimumStage: 55, minimumKnappStage: "intensifying", minimumUserMessages: 18, minimumSubstantiveUserMessages: 8, minimumContextRecords: 2 },
+  { key: "deepening-bond", minimumStage: 80, minimumKnappStage: "integrating", minimumUserMessages: 30, minimumSubstantiveUserMessages: 12, minimumContextRecords: 3 },
 ] as const;
 
 export const ANNIVERSARY_MILESTONES: readonly LetterMilestoneConfig[] = [
-  { key: "anniversary-days-30", minimumStage: 15, minimumUserMessages: 10, minimumSubstantiveUserMessages: 4, minimumContextRecords: 2, minimumDaysTogether: 30 },
-  { key: "anniversary-days-100", minimumStage: 35, minimumUserMessages: 24, minimumSubstantiveUserMessages: 10, minimumContextRecords: 4, minimumDaysTogether: 100 },
+  { key: "anniversary-days-30", minimumStage: 15, minimumKnappStage: "experimenting", minimumUserMessages: 10, minimumSubstantiveUserMessages: 4, minimumContextRecords: 2, minimumDaysTogether: 30 },
+  { key: "anniversary-days-100", minimumStage: 35, minimumKnappStage: "intensifying", minimumUserMessages: 24, minimumSubstantiveUserMessages: 10, minimumContextRecords: 4, minimumDaysTogether: 100 },
 ] as const;
 
 export const OPEN_WHEN_PRESETS: Record<Locale, readonly string[]> = {
@@ -88,11 +96,21 @@ export function evaluateLetterMaterial(
   relationshipStage: number,
   material: LetterMaterial,
   daysTogether?: number,
+  relationshipState?: KnappRelationshipState | null,
 ): LetterMaterialGate {
   if (milestone.minimumDaysTogether !== undefined && (daysTogether ?? 0) < milestone.minimumDaysTogether) {
     return { eligible: false, reason: "insufficient_days" };
   }
-  if (relationshipStage < milestone.minimumStage) return { eligible: false, reason: "insufficient_stage" };
+  if (relationshipState) {
+    if (shouldSuppressProactiveOutreach(relationshipState)) {
+      return { eligible: false, reason: "insufficient_stage" };
+    }
+    if (comingTogetherRank(relationshipState.peak_stage) < comingTogetherRank(milestone.minimumKnappStage)) {
+      return { eligible: false, reason: "insufficient_stage" };
+    }
+  } else if (relationshipStage < milestone.minimumStage) {
+    return { eligible: false, reason: "insufficient_stage" };
+  }
   if (material.userMessageCount < milestone.minimumUserMessages) return { eligible: false, reason: "insufficient_user_messages" };
   if (material.substantiveUserMessageCount < milestone.minimumSubstantiveUserMessages) {
     return { eligible: false, reason: "insufficient_substantive_material" };
@@ -109,15 +127,16 @@ export function selectNextLetterMilestone(
   material: LetterMaterial,
   existingMilestoneKeys: ReadonlySet<string>,
   daysTogether?: number,
+  relationshipState?: KnappRelationshipState | null,
 ): LetterMilestoneConfig | null {
   for (const milestone of LETTER_MILESTONES) {
     if (existingMilestoneKeys.has(milestone.key)) continue;
-    return evaluateLetterMaterial(milestone, relationshipStage, material, daysTogether).eligible ? milestone : null;
+    return evaluateLetterMaterial(milestone, relationshipStage, material, daysTogether, relationshipState).eligible ? milestone : null;
   }
   if (daysTogether !== undefined) {
     for (const milestone of ANNIVERSARY_MILESTONES) {
       if (existingMilestoneKeys.has(milestone.key)) continue;
-      if (evaluateLetterMaterial(milestone, relationshipStage, material, daysTogether).eligible) {
+      if (evaluateLetterMaterial(milestone, relationshipStage, material, daysTogether, relationshipState).eligible) {
         return milestone;
       }
     }
@@ -129,6 +148,7 @@ export type UrgentCareReason = "overnight_distress" | "quiet_absence";
 
 export function evaluateUrgentCareEligibility({
   relationshipStage,
+  relationshipState,
   emotionState,
   lastActiveAt,
   lastAnyLetterAt,
@@ -137,6 +157,7 @@ export function evaluateUrgentCareEligibility({
   now = new Date(),
 }: {
   relationshipStage: number;
+  relationshipState?: KnappRelationshipState | null;
   emotionState: Record<string, any> | null | undefined;
   lastActiveAt: string | null | undefined;
   lastAnyLetterAt: string | null | undefined;
@@ -146,6 +167,11 @@ export function evaluateUrgentCareEligibility({
 }): { eligible: true; reason: UrgentCareReason } | { eligible: false } {
   const nowMs = now.getTime();
   if (substantiveUserMessageCount < 4) return { eligible: false };
+
+  // Never send unsolicited letters when the user explicitly chose Terminating or Avoiding space.
+  if (relationshipState && (relationshipState.stage === "terminating" || relationshipState.stage === "avoiding")) {
+    return { eligible: false };
+  }
 
   // Strict anti-spam cooldowns: at least 14 days between urgent-care letters, 3 days since any letter.
   if (lastUrgentCareAt && Number.isFinite(Date.parse(lastUrgentCareAt))) {
@@ -173,7 +199,10 @@ export function evaluateUrgentCareEligibility({
   }
 
   // Trigger 2: Established relationship with 5–14 days of quiet absence (gentle check-in, zero guilt).
-  if (relationshipStage >= 15 && lastActiveAt && Number.isFinite(Date.parse(lastActiveAt))) {
+  const established = relationshipState
+    ? !shouldSuppressProactiveOutreach(relationshipState) && comingTogetherRank(relationshipState.peak_stage) >= comingTogetherRank("experimenting")
+    : relationshipStage >= 15 || comingTogetherRank(legacyStageToKnappStage(relationshipStage)) >= 1;
+  if (established && lastActiveAt && Number.isFinite(Date.parse(lastActiveAt))) {
     const daysSilent = (nowMs - Date.parse(lastActiveAt)) / 86_400_000;
     if (daysSilent >= 5 && daysSilent <= 14) {
       return { eligible: true, reason: "quiet_absence" };

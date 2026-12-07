@@ -13,6 +13,7 @@ export const USER_BURST_MAX_BUBBLES = 5;
 export interface UserBurstReferences {
   dream_id?: string;
   letter_id?: string;
+  ephemeral?: boolean;
 }
 
 export interface UserBurstDraft {
@@ -51,9 +52,11 @@ export function appendToUserBurst(
       references: {
         ...(input.references?.dream_id ? { dream_id: input.references.dream_id } : {}),
         ...(input.references?.letter_id ? { letter_id: input.references.letter_id } : {}),
+        ...(input.references?.ephemeral ? { ephemeral: true } : {}),
       },
     };
   }
+  const nextEphemeral = Boolean(draft.references.ephemeral || input.references?.ephemeral);
   return {
     ...draft,
     parts: [...draft.parts, clean],
@@ -61,6 +64,7 @@ export function appendToUserBurst(
     references: {
       dream_id: draft.references.dream_id || input.references?.dream_id,
       letter_id: draft.references.letter_id || input.references?.letter_id,
+      ...(nextEphemeral ? { ephemeral: true } : {}),
     },
   };
 }

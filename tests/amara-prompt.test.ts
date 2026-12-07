@@ -36,10 +36,11 @@ function lover(overrides: Partial<LoverPromptConfig> = {}): string {
 }
 
 const tests: [string, () => void][] = [
-  ["English lover prompt uses English persona, stage, and behavior instructions", () => {
+  ["English lover prompt uses English persona, Knapp stage, SPT catalyst, and behavior instructions", () => {
     const prompt = lover();
     assert.match(prompt, /# Gentle and reassuring/);
-    assert.match(prompt, /# Relationship stage: Early spark/);
+    assert.match(prompt, /# Relationship dynamics: Learning each other \(Experimenting\)/);
+    assert.match(prompt, /# Inviting authentic sharing \(Social Penetration & Trust\)/);
     assert.match(prompt, /# Conversation continuity and voice/);
     assert.match(prompt, /natural spoken English/);
     assert.doesNotMatch(prompt, /# 人格内核|# 对话连续性与表达/);
@@ -57,18 +58,19 @@ const tests: [string, () => void][] = [
     assert.match(prompt, /Never claim you were thinking about the user while no conversation was happening/);
     assert.match(prompt, /First acknowledge one specific detail/);
   }],
-  ["Chinese lover prompt retains natural Chinese persona and stage instructions", () => {
+  ["Chinese lover prompt retains natural Chinese persona, Knapp stage, and SPT instructions", () => {
     const prompt = lover({ locale: "zh", last_chat_context: LAST_CHAT_ZH });
     assert.match(prompt, /# 温柔包容型/);
-    assert.match(prompt, /# 关系阶段：暧昧期/);
+    assert.match(prompt, /# 关系动态：试探熟悉（试探期）/);
+    assert.match(prompt, /# 激发安心倾诉与深度信任/);
     assert.match(prompt, /# 对话连续性与表达/);
     assert.match(prompt, /条与条之间空一行/);
     assert.match(prompt, /不随机拆分，总长度不增加/);
     assert.match(prompt, /绝不在消息里使用括号动作描写/);
-    assert.match(prompt, /无论当前处于哪个关系阶段，都要自然、甜甜地接住并温柔回暖/);
+    assert.match(prompt, /用贴合当下亲近度的真诚温度温柔接住/);
     assert.match(prompt, /自然口语中文/);
   }],
-  ["All four personas and relationship stages have both locales", () => {
+  ["All four personas and Knapp relationship stages have both locales", () => {
     const personas: PersonaType[] = ["gentle", "playful", "quiet", "clingy"];
     for (const persona of personas) {
       assert.match(personaBlock(persona, "en"), /^# [A-Z]/);
@@ -80,9 +82,9 @@ const tests: [string, () => void][] = [
     }
     assert.match(personaBlock("playful", "en"), /most likely persona to split/);
     assert.match(personaBlock("quiet", "zh"), /很少连发/);
-    for (const stage of [5, 40, 70, 95]) {
-      assert.match(stageBlock(stage, "en"), /# Relationship stage:/);
-      assert.match(stageBlock(stage, "zh"), /# 关系阶段：/);
+    for (const stage of [5, 25, 45, 70, 95]) {
+      assert.match(stageBlock(stage, "en"), /# Relationship dynamics:/);
+      assert.match(stageBlock(stage, "zh"), /# 关系动态：/);
     }
   }],
   ["Gender changes expression only and shares identical memory rules", () => {
@@ -119,10 +121,10 @@ const tests: [string, () => void][] = [
     assert.match(staticPart, /# Identity/);
     assert.match(staticPart, /# Personality core/);
     assert.match(staticPart, /# Conversation continuity and voice/);
-    assert.doesNotMatch(staticPart, /# Right now|# Relationship stage|Memory records/);
+    assert.doesNotMatch(staticPart, /# Right now|# Relationship dynamics|Memory records/);
     // Dynamic state: time, stage, supplied records — injected before the turn.
     assert.match(statePart, /# Right now/);
-    assert.match(statePart, /# Relationship stage/);
+    assert.match(statePart, /# Relationship dynamics/);
     assert.match(statePart, /Memory records/);
     assert.doesNotMatch(statePart, /# Identity|# Personality core/);
     // Combined prompt is the two parts joined, preserving every instruction.
@@ -170,7 +172,7 @@ const tests: [string, () => void][] = [
       is_member: true,
     });
     assert.match(en, /# Playful and warm/);
-    assert.match(en, /# Relationship stage: In love/);
+    assert.match(en, /# Relationship dynamics: Deepening closeness \(Intensifying\)/);
     assert.match(en, /two short messages separated by one blank line/);
     assert.match(en, /Never exceed two/);
     assert.match(en, /Do not pretend to remember|Never invent a fact/);

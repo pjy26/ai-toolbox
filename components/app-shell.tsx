@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useEffect, useState } from "react";
-import { ArrowRight, Check, CloudMoon, HeartHandshake, Home, LockKeyhole, Mail, Menu, MessageCircle, Network, Settings, Sparkles, UsersRound, X } from "lucide-react";
+import { ArrowRight, BookOpen, Check, CloudMoon, Home, LockKeyhole, Mail, Menu, MessageCircle, Network, Settings, Sparkles, UsersRound, X } from "lucide-react";
 import { PageLoader } from "@/components/amara-ui";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { useMembership } from "@/components/membership-provider";
@@ -18,7 +18,7 @@ const navigation = [
   { href: "/app", key: "today", icon: Home },
   { href: "/memories", key: "about", icon: Sparkles },
   { href: "/people", key: "people", icon: UsersRound },
-  { href: "/moments", key: "moments", icon: HeartHandshake },
+  { href: "/moments", key: "moments", icon: BookOpen },
   { href: "/dreams", key: "dreams", icon: CloudMoon },
   { href: "/letters", key: "letters", icon: Mail },
   { href: "/insights", key: "insights", icon: Network },
@@ -35,8 +35,8 @@ const lockedRoutes: Record<string, Exclude<ConsoleFeature, "today" | "about" | "
 };
 
 const mobileLabels = {
-  en: { chat: "Chat", today: "Today", about: "Memories", people: "People", moments: "Moments", dreams: "Dreams", letters: "Letters", insights: "Portrait", settings: "Settings" },
-  zh: { chat: "对话", today: "今天", about: "记忆", people: "人物", moments: "瞬间", dreams: "梦境", letters: "信件", insights: "关于你", settings: "设置" },
+  en: { chat: "Chat", today: "Today", about: "Memories", people: "People", moments: "Chronicles", dreams: "Dreams", letters: "Letters", insights: "Portrait", settings: "Settings" },
+  zh: { chat: "对话", today: "今天", about: "记忆", people: "人物", moments: "手记", dreams: "梦境", letters: "信件", insights: "关于你", settings: "设置" },
 };
 
 function Wordmark() {

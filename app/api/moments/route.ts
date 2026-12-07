@@ -1,10 +1,66 @@
 import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
+import { createServerAdminClient } from "@/lib/supabase";
 import { getAuthUser, getMembershipStatus } from "@/lib/auth";
 import { canAccessConsoleFeature, MEMBERSHIP_REQUIRED_CODE } from "@/lib/access";
 import { getActiveCompanionId } from "@/lib/companions";
+import { resolveKnappRelationshipState } from "@/lib/knapp-relationship";
+import { normalizeTimeZone } from "@/lib/timezone";
+import { scanWaffoContent } from "@/lib/content-safety";
+import {
+  aggregateDailyMoodWeather,
+  softenInsightText,
+  type BondLexiconEntry,
+  type EmotionSnapshotRow,
+  type MoodWeatherCode,
+} from "@/lib/insights-v2";
+import {
+  buildEditorialPullQuote,
+  buildGentleRhythmBand,
+  buildHaloReflection,
+  buildTideClock,
+  formatIssueLabel,
+} from "@/lib/chronicles";
+import { amaraMomentText } from "@/lib/amara-moments";
 
 export const dynamic = "force-dynamic";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isMissingSchemaError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42P01" ||
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    error.code === "PGRST205" ||
+    /does not exist|schema cache/i.test(error.message || "")
+  );
+}
+
+async function resolveCompanionId(
+  supabase: any,
+  userId: string,
+  requestedId: string | null,
+): Promise<{ id: string | null; status?: number; error?: string }> {
+  if (requestedId) {
+    if (!UUID_RE.test(requestedId)) return { id: null, status: 400, error: "无效的角色 ID" };
+    const { data, error } = await supabase
+      .from("companions")
+      .select("id")
+      .eq("id", requestedId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) return { id: null, status: 500, error: "读取角色失败" };
+    if (!data) return { id: null, status: 404, error: "角色不存在" };
+    return { id: data.id };
+  }
+  try {
+    return { id: await getActiveCompanionId(supabase, userId) };
+  } catch {
+    return { id: null, status: 500, error: "读取角色失败" };
+  }
+}
 
 export async function GET(req: Request) {
   const user = await getAuthUser();
@@ -19,56 +75,314 @@ export async function GET(req: Request) {
   }
 
   const supabase = await createRouteHandlerClient();
-  const requestedId = new URL(req.url).searchParams.get("companion_id");
+  const url = new URL(req.url);
+  const locale: "zh" | "en" = url.searchParams.get("locale") === "en" ? "en" : "zh";
+  const requestedTz = url.searchParams.get("timezone");
+  const resolved = await resolveCompanionId(supabase, user.id, url.searchParams.get("companion_id"));
+  if (resolved.error) {
+    return NextResponse.json({ error: resolved.error }, { status: resolved.status || 500 });
+  }
+  const companionId = resolved.id;
 
-  let companionId: string | null = null;
-  if (requestedId) {
-    const { data, error } = await supabase
-      .from("companions")
+  if (!companionId) {
+    return NextResponse.json({ companion: null, moments: [], chronicles: null });
+  }
+
+  const now = new Date();
+  const thirtyDaysAgoIso = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const thirtyDaysAgoDate = thirtyDaysAgoIso.slice(0, 10);
+
+  const [companionRes, eventsRes, settingsRes, sessionsRes, emotionsRes, snapshotsRes] = await Promise.all([
+    (async () => {
+      const rich = await supabase
+        .from("companions")
+        .select("id, companion_name, user_nickname, relationship_type, relationship_stage, relationship_state, created_at")
+        .eq("id", companionId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (!rich.error || !isMissingSchemaError(rich.error)) return rich;
+      return supabase
+        .from("companions")
+        .select("id, companion_name, user_nickname, relationship_type, relationship_stage, created_at")
+        .eq("id", companionId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+    })(),
+    (async () => {
+      const rich = await supabase
+        .from("relationship_events")
+        .select("id, companion_id, description, event_type, occurred_at, importance, source_message_id, created_at")
+        .eq("companion_id", companionId)
+        .order("occurred_at", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(60);
+      if (!rich.error || !isMissingSchemaError(rich.error)) return rich;
+      return supabase
+        .from("relationship_events")
+        .select("id, companion_id, description, event_type, occurred_at, importance, created_at")
+        .eq("companion_id", companionId)
+        .order("occurred_at", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(60);
+    })(),
+    supabase.from("user_settings").select("timezone, locale").eq("user_id", user.id).maybeSingle(),
+    supabase
+      .from("chat_sessions")
       .select("id")
-      .eq("id", requestedId)
-      .eq("user_id", user.id)
-      .maybeSingle();
-    if (error) return NextResponse.json({ error: "读取角色失败" }, { status: 500 });
-    if (!data) return NextResponse.json({ error: "角色不存在" }, { status: 404 });
-    companionId = data.id;
-  } else {
-    try {
-      companionId = await getActiveCompanionId(supabase, user.id);
-    } catch {
-      return NextResponse.json({ error: "读取角色失败" }, { status: 500 });
+      .eq("companion_id", companionId)
+      .eq("user_id", user.id),
+    supabase
+      .from("emotion_snapshots")
+      .select("local_date, valence, arousal, weather_code, hour_of_day, is_late_night, created_at")
+      .eq("companion_id", companionId)
+      .gte("local_date", thirtyDaysAgoDate)
+      .order("created_at", { ascending: false })
+      .limit(160),
+    supabase
+      .from("memory_insights_snapshots")
+      .select("id, locale, observation_note, bond_lexicon, created_at")
+      .eq("companion_id", companionId)
+      .order("created_at", { ascending: false })
+      .limit(4),
+  ]);
+
+  if (companionRes.error || eventsRes.error) {
+    return NextResponse.json({ error: "读取关系手记失败" }, { status: 500 });
+  }
+
+  const companion = companionRes.data;
+  if (!companion) {
+    return NextResponse.json({ companion: null, moments: [], chronicles: null });
+  }
+
+  const savedTz = settingsRes.data?.timezone;
+  const timezone = normalizeTimeZone(
+    savedTz && savedTz !== "UTC" ? savedTz : requestedTz || savedTz || "UTC",
+  );
+
+  const sessionIds = (sessionsRes.data || []).map((s: { id: string }) => s.id);
+  const rawEvents = (eventsRes.data || []) as Array<{
+    id: string;
+    companion_id: string;
+    description?: string | null;
+    event_type?: string | null;
+    occurred_at?: string | null;
+    importance?: number | null;
+    source_message_id?: string | null;
+    created_at?: string | null;
+  }>;
+  const sourceIds = Array.from(
+    new Set(
+      rawEvents
+        .map((e) => (typeof e.source_message_id === "string" ? e.source_message_id : null))
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+
+  const [recentUserMsgsRes, sourceMsgsRes] = await Promise.all([
+    sessionIds.length > 0
+      ? supabase
+          .from("chat_messages")
+          .select("created_at")
+          .in("session_id", sessionIds)
+          .eq("role", "user")
+          .gte("created_at", thirtyDaysAgoIso)
+          .order("created_at", { ascending: false })
+          .limit(600)
+      : Promise.resolve({ data: [], error: null }),
+    sessionIds.length > 0 && sourceIds.length > 0
+      ? supabase
+          .from("chat_messages")
+          .select("id, content, created_at")
+          .in("session_id", sessionIds)
+          .in("id", sourceIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  const sourceMap = new Map<string, { content: string; created_at: string }>();
+  for (const row of (sourceMsgsRes.data || []) as Array<{ id: string; content: string; created_at: string }>) {
+    if (row.id && typeof row.content === "string") {
+      sourceMap.set(row.id, { content: row.content.slice(0, 360), created_at: row.created_at });
     }
   }
 
-  if (!companionId) {
-    return NextResponse.json({ companion: null, moments: [] });
-  }
+  const enrichedMoments = rawEvents.map((ev) => {
+    const src = typeof ev.source_message_id === "string" ? sourceMap.get(ev.source_message_id) : undefined;
+    return {
+      ...ev,
+      source_quote: src?.content ?? null,
+      source_at: src?.created_at ?? null,
+    };
+  });
 
-  const [companionResult, eventsResult] = await Promise.all([
-    supabase
-      .from("companions")
-      .select("id, companion_name, user_nickname, relationship_type")
-      .eq("id", companionId)
-      .eq("user_id", user.id)
-      .maybeSingle(),
-    supabase
-      .from("relationship_events")
-      .select("id, companion_id, description, event_type, occurred_at, importance, created_at")
-      .eq("companion_id", companionId)
-      .order("occurred_at", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(100),
-  ]);
+  const timestamps = ((recentUserMsgsRes.data || []) as Array<{ created_at: string }>).map((m) => m.created_at);
+  const emotionRows = emotionsRes.error ? [] : ((emotionsRes.data || []) as EmotionSnapshotRow[]);
+  const moodAgg = aggregateDailyMoodWeather(emotionRows, locale, 30, now);
+  const moodByDate = new Map<string, MoodWeatherCode>(moodAgg.days.map((d) => [d.date, d.weather]));
 
-  if (companionResult.error || eventsResult.error) {
-    return NextResponse.json({ error: "读取共同瞬间失败" }, { status: 500 });
-  }
+  const knappState = resolveKnappRelationshipState(companion as any, now.toISOString());
+  const tideClock = buildTideClock(timestamps, timezone, locale, now);
+  const rhythmBand = buildGentleRhythmBand(timestamps, moodByDate, timezone, locale, 30, now);
+
+  const snapshots = snapshotsRes.error ? [] : (snapshotsRes.data || []);
+  const matchingSnapshot = snapshots.find((s: any) => s.locale === locale) || snapshots[0] || null;
+  const observationNote = typeof matchingSnapshot?.observation_note === "string" ? matchingSnapshot.observation_note : null;
+
+  const lexicon: BondLexiconEntry[] = Array.isArray(matchingSnapshot?.bond_lexicon)
+    ? matchingSnapshot.bond_lexicon
+        .filter((e: any) => e && typeof e.term === "string" && typeof e.meaning === "string")
+        .slice(0, 8)
+    : [];
+
+  const halo = buildHaloReflection({
+    knappState,
+    recentQuietStreak: rhythmBand.recentQuietStreak,
+    momentCount: enrichedMoments.length,
+    observationExcerpt: observationNote,
+    locale,
+  });
+
+  const nickname = companion.user_nickname || (locale === "zh" ? "你" : "you");
+  const latestMomentRaw = enrichedMoments[0]?.description || "";
+  const latestMomentText = latestMomentRaw ? amaraMomentText(latestMomentRaw, nickname, locale) : null;
+  const editorialQuote = buildEditorialPullQuote({
+    observationNote,
+    haloReflection: halo.reflection,
+    latestMomentText,
+    locale,
+  });
 
   return NextResponse.json(
     {
-      companion: companionResult.data || null,
-      moments: eventsResult.data || [],
+      companion: {
+        id: companion.id,
+        companion_name: companion.companion_name,
+        user_nickname: companion.user_nickname,
+        relationship_type: companion.relationship_type,
+      },
+      moments: enrichedMoments,
+      chronicles: {
+        issueLabel: formatIssueLabel(now, timezone),
+        timezone,
+        halo,
+        tideClock,
+        rhythmBand,
+        editorialQuote,
+        lexicon,
+      },
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );
+}
+
+/**
+ * Lightweight Private Lexicon ("默契词典") add/remove endpoint for Plus Chronicles users.
+ */
+export async function PATCH(req: Request) {
+  const user = await getAuthUser();
+  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+
+  const membership = await getMembershipStatus(user.id);
+  if (!canAccessConsoleFeature(membership.tier, "moments")) {
+    return NextResponse.json(
+      { error: "Plus membership required", code: MEMBERSHIP_REQUIRED_CODE },
+      { status: 403 },
+    );
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
+
+  const locale: "zh" | "en" = body.locale === "en" ? "en" : "zh";
+  const requestedId = typeof body.companion_id === "string" ? body.companion_id : null;
+  const supabase = await createRouteHandlerClient();
+  const resolved = await resolveCompanionId(supabase, user.id, requestedId);
+  if (resolved.error || !resolved.id) {
+    return NextResponse.json({ error: resolved.error || "角色不存在" }, { status: resolved.status || 404 });
+  }
+  const companionId = resolved.id;
+
+  const admin = createServerAdminClient();
+  const existingRes = await admin
+    .from("memory_insights_snapshots")
+    .select("id, bond_lexicon")
+    .eq("companion_id", companionId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (existingRes.error && isMissingSchemaError(existingRes.error)) {
+    return NextResponse.json(
+      { error: locale === "zh" ? "默契词典尚未初始化，请先升级数据库。" : "Private lexicon storage is not initialized yet." },
+      { status: 503 },
+    );
+  }
+  if (existingRes.error) {
+    return NextResponse.json({ error: "无法读取默契词典" }, { status: 500 });
+  }
+
+  let nextLexicon: BondLexiconEntry[] = Array.isArray(existingRes.data?.bond_lexicon)
+    ? [...(existingRes.data.bond_lexicon as BondLexiconEntry[])]
+    : [];
+
+  if (body.add_lexicon_entry && typeof body.add_lexicon_entry === "object") {
+    const raw = body.add_lexicon_entry as { term?: unknown; meaning?: unknown };
+    const term = typeof raw.term === "string" ? softenInsightText(raw.term).slice(0, 40) : "";
+    const meaning = typeof raw.meaning === "string" ? softenInsightText(raw.meaning).slice(0, 140) : "";
+    if (term.length < 1 || meaning.length < 2) {
+      return NextResponse.json(
+        { error: locale === "zh" ? "请填写专属词条和释义" : "Please enter both a phrase and its meaning" },
+        { status: 400 },
+      );
+    }
+    const safe = await scanWaffoContent(`${term}\n${meaning}`, locale, "input");
+    if (!safe) {
+      return NextResponse.json(
+        { error: locale === "zh" ? "这条内容暂不适合收录，换一种温和的说法吧。" : "This phrase cannot be saved as written." },
+        { status: 422 },
+      );
+    }
+    nextLexicon = [
+      { term, meaning, fuzzy_when: locale === "zh" ? "你亲手收下的" : "Added by you" },
+      ...nextLexicon.filter((e) => e.term !== term),
+    ].slice(0, 8);
+  } else if (typeof body.remove_lexicon_term === "string") {
+    const target = body.remove_lexicon_term.trim();
+    nextLexicon = nextLexicon.filter((e) => e.term !== target);
+  } else {
+    return NextResponse.json({ error: "No lexicon action provided" }, { status: 400 });
+  }
+
+  if (existingRes.data?.id) {
+    const upd = await admin
+      .from("memory_insights_snapshots")
+      .update({ bond_lexicon: nextLexicon, updated_at: new Date().toISOString() })
+      .eq("id", existingRes.data.id);
+    if (upd.error) {
+      return NextResponse.json({ error: "保存默契词典失败" }, { status: 500 });
+    }
+  } else {
+    const fallbackNote =
+      locale === "zh"
+        ? "我们的关系手记正在慢慢生长，这里收着只有我们懂的暗号与共同默契。"
+        : "Our chronicles are quietly growing, holding the small private shorthands that belong just to us.";
+    const ins = await admin.from("memory_insights_snapshots").insert({
+      companion_id: companionId,
+      user_id: user.id,
+      locale,
+      period_label: new Date().toISOString().slice(0, 7),
+      observation_note: fallbackNote,
+      bond_lexicon: nextLexicon,
+      model: "chronicles-lexicon",
+    });
+    if (ins.error) {
+      return NextResponse.json({ error: "保存默契词典失败" }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({ ok: true, lexicon: nextLexicon });
 }

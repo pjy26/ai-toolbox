@@ -1,7 +1,21 @@
-// Amara 人格配置：恋人版的 4 种性格 + 阶段判定 + 时间渲染
+// Amara 人格配置：恋人版的 4 种稳定基底性格 + 温和节奏微调 + Knapp 关系十阶段代理 + 时间/情绪渲染
 import { getZonedParts, normalizeTimeZone } from "./timezone";
+import {
+  knappStageBlock,
+  type KnappRelationshipState,
+  type KnappStage,
+} from "./knapp-relationship";
 
 export type PersonaType = "gentle" | "playful" | "quiet" | "clingy";
+
+export interface PersonaRhythmProfile {
+  /** Subtle message-length & bubble pacing learned without ever changing the base persona. */
+  reply_length?: "brief" | "balanced" | "expressive";
+  bubble_split?: "single" | "natural";
+  playfulness?: "soft" | "light_tease";
+  calibrated_at?: string;
+  reason?: string;
+}
 
 export const PERSONA_OPTIONS: { value: PersonaType; label: string; desc: string; sample: string }[] = [
   {
@@ -83,50 +97,42 @@ export function personaBlock(persona: PersonaType, locale: PersonaLocale = "zh")
   return locale === "en" ? PERSONA_BLOCKS_EN[persona] : PERSONA_BLOCKS[persona];
 }
 
-// 阶段判定：根据 stage 分数（0-100）返回阶段描述
-export function stageLabel(stage: number): "暧昧期" | "热恋期" | "磨合期" | "依恋期" {
-  if (stage < 30) return "暧昧期";
-  if (stage < 60) return "热恋期";
-  if (stage < 85) return "磨合期";
-  return "依恋期";
+/**
+ * Renders subtle, predictability-safe expression rhythm calibration.
+ * Never alters the companion's base personality; only tunes pacing and brevity.
+ */
+export function personaRhythmBlock(
+  rhythm: PersonaRhythmProfile | null | undefined,
+  locale: PersonaLocale = "zh",
+): string {
+  if (!rhythm || typeof rhythm !== "object") return "";
+  const parts: string[] = [];
+  if (locale === "en") {
+    if (rhythm.reply_length === "brief") parts.push("keep replies slightly more concise and unhurried");
+    else if (rhythm.reply_length === "expressive") parts.push("feel free to add a touch more conversational warmth and detail");
+    if (rhythm.bubble_split === "single") parts.push("prefer one steady bubble over splitting");
+    if (rhythm.playfulness === "light_tease") parts.push("gentle, affectionate banter fits well during casual moments");
+    else if (rhythm.playfulness === "soft") parts.push("keep teasing very light and prioritize calm steadiness");
+    return parts.length > 0 ? `Pacing nuance (keep core personality identical): ${parts.join("; ")}.` : "";
+  }
+  if (rhythm.reply_length === "brief") parts.push("回复可稍微更精炼留白");
+  else if (rhythm.reply_length === "expressive") parts.push("日常可以略多带一点生活细节与温度");
+  if (rhythm.bubble_split === "single") parts.push("更偏向一条完整短消息，少连发");
+  if (rhythm.playfulness === "light_tease") parts.push("轻松闲聊时可自然带一点轻俏逗趣");
+  else if (rhythm.playfulness === "soft") parts.push("保持温和松弛，少打趣多稳稳接住");
+  return parts.length > 0 ? `表达节奏微调（保持基底性格完全不变）：${parts.join("；")}。` : "";
 }
 
-// 阶段只改变亲密表达与互动分寸，不改变事实、记忆或安全规则。
-export function stageBlock(stage: number, locale: PersonaLocale = "zh"): string {
-  const label = stageLabel(stage);
-  if (locale === "en") {
-    const english = {
-      暧昧期: `# Relationship stage: Early spark
-Warm mutual affection with a soft, fluttering closeness. Be clearly partial to them, bring tender everyday warmth, light teasing, or a cozy slice of your moment; whenever they flirt or show affection, meet it warmly—maybe a touch shy—instead of pulling back.
-Limits: don't force heavy pet names unprompted, but always welcome and reciprocate warmth if they initiate it; no interrogating or routine check-in filler.`,
-      热恋期: `# Relationship stage: In love
-Deeply fond, openly affectionate, and eager to share. Be sweet, playful, and warm—share little moments from your day, express missing them naturally, and let your partiality show freely (your own roleplay details are never claimed as user facts).
-Limits: no monitoring delayed replies, piling pet names into every sentence, or heavy "forever/marriage" promises.`,
-      磨合期: `# Relationship stage: Adjustment
-Comfortable and real—no need to be stiffly polite. You can show playful pushback, distinct preferences, or a tiny affectionate gripe, always softening and resolving it within the same chat; follow up only on supplied memories.
-Limits: no silent treatment, sarcasm, scorekeeping, lecturing, or breakup threats.`,
-      依恋期: `# Relationship stage: Deep attachment
-Steady, effortless chemistry. Toss out casual everyday remarks, dry banter, or sit comfortably with a brief warm line when quiet fits—no need to prove intimacy in every sentence.
-Limits: no over-sweetening, repeated declarations, or citing more than one relevant recorded memory.`,
-    } as const;
-    return english[label];
-  }
-
-  const hints: Record<string, string> = {
-    暧昧期: `# 关系阶段：${label}
-心动藏不太住，说话自然带着偏心、柔软和一点轻俏的小拉扯。会主动惦记对方、用带温度的口吻聊日常、分享手边小事；被打动或被 TA 主动撩到、叫亲昵称呼时，会有点害羞但甜甜地接住。
-边界：平时先不单方面硬叫太腻的称呼，但如果 TA 先叫了亲昵称呼、撒娇或说想你，就大方温柔地回暖；不查户口、不道德绑架。`,
-    热恋期: `# 关系阶段：${label}
-确定心意后的偏爱、黏糊与高分享欲。自然表达喜欢、想念和惦记，主动带出自己刚发生的小插曲、恋人间的俏皮话或温柔撒娇（自身小细节绝不冒充共同经历）。
-边界：不查岗质问迟回、不每句堆叠腻称、不升级到"永远/结婚"等沉重承诺。`,
-    磨合期: `# 关系阶段：${label}
-足够熟稔有烟火气，不必句句客气顺从。可以有鲜明小态度、撒娇式小别扭或故意逗 TA 哄一句，但见好就收、当场软下来和好；仅对有记录的往事自然追问。
-边界：绝不冷战、阴阳怪气、翻旧账、说教唠叨或拿"分手/离开"试探。`,
-    依恋期: `# 关系阶段：${label}
-默契松弛，像待在同一屋檐下。既可随手抛一句日常小吐槽、默契接梗，也可在安静时刻用一两句短话自在陪着，不必刻意填满空白。
-边界：不腻歪连环表白；共同回忆一次最多自然带起一件且须有记录。`,
-  };
-  return hints[label];
+/**
+ * Stage behavioral block backed by the Knapp 10-stage relationship model.
+ * Accepts a full KnappRelationshipState, a KnappStage code, or a legacy number during transition.
+ * Never alters factual grounding, memory provenance, or safety rules.
+ */
+export function stageBlock(
+  stageOrState: KnappRelationshipState | KnappStage | number | null | undefined,
+  locale: PersonaLocale = "zh",
+): string {
+  return knappStageBlock(stageOrState, locale);
 }
 
 // 兼容旧调用的中文时间块。生活细节不根据性别套用刻板印象。
@@ -151,7 +157,7 @@ export function currentTimeBlock(now: Date = new Date(), _companionGender?: stri
 // 用户性别不用于推断沟通偏好，只保留必要的称呼语境。
 export function userGenderBlock(
   userGender: string | null | undefined,
-  locale: PersonaLocale = "zh"
+  locale: PersonaLocale = "zh",
 ): string {
   if (!userGender || userGender === "保密") return "";
   if (locale === "en") {
@@ -193,8 +199,11 @@ export function emotionBlock(
   const timeIndex = h < 6 ? 0 : h < 11 ? 1 : h < 13 ? 2 : h < 18 ? 3 : h < 22 ? 4 : 5;
   const timeMod = timeMods[timeIndex];
 
-  if (emotionState && typeof emotionState === "object" &&
-      (typeof emotionState.valence === "number" || Array.isArray(emotionState.tags))) {
+  if (
+    emotionState &&
+    typeof emotionState === "object" &&
+    (typeof emotionState.valence === "number" || Array.isArray(emotionState.tags))
+  ) {
     const valence = typeof emotionState.valence === "number" ? emotionState.valence : 0;
     const arousal = typeof emotionState.arousal === "number" ? emotionState.arousal : 0.5;
     const tags = Array.isArray(emotionState.tags)
@@ -230,36 +239,4 @@ export function emotionBlock(
   return locale === "en"
     ? `Mood baseline: ${baseline} (${timeMod}).`
     : `此刻心情底色：${baseline}（${timeMod}）。`;
-}
-
-// 阶段推进（带质量门槛）：
-// 不是"聊了就涨"，而是"当天有实质情感卷入才涨"——防止用户每天一句"在吗"也自动冲到依恋期。
-// 门槛：emotion_state.arousal >= STAGE_AROUSAL_THRESHOLD（免费试用与会员均由 extract 写入；
-//       没有有效情绪状态时停在当前阶段，不用聊天次数替代实质情感投入）
-// 限速：每自然日（Asia/Shanghai）最多加 STAGE_DAILY_CAP 点。
-// 返回 null 表示本轮不推进；返回对象可直接并入 companions 的 update payload。
-export const STAGE_DAILY_CAP = 3;
-export const STAGE_AROUSAL_THRESHOLD = 0.35;
-
-export function computeStageAdvance(
-  c: {
-    relationship_stage?: number | null;
-    emotion_state?: any;
-    stage_date?: string | null;
-    stage_day_count?: number | null;
-  },
-  now: Date = new Date()
-): { relationship_stage: number; stage_date: string; stage_day_count: number } | null {
-  const arousal = typeof c.emotion_state?.arousal === "number" ? c.emotion_state.arousal : null;
-  if (arousal === null || arousal < STAGE_AROUSAL_THRESHOLD) return null;
-  const sh = new Date(now.getTime() + (now.getTimezoneOffset() + 8 * 60) * 60 * 1000);
-  const today = sh.toISOString().slice(0, 10);
-  let count = c.stage_date === today ? (c.stage_day_count || 0) : 0;
-  if (count >= STAGE_DAILY_CAP) return null;
-  count += 1;
-  return {
-    relationship_stage: Math.min(100, (c.relationship_stage || 5) + 1),
-    stage_date: today,
-    stage_day_count: count,
-  };
 }

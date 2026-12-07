@@ -667,3 +667,50 @@ test("continuous_thread migration clears legacy summaries once and remains retry
     await db.close();
   }
 });
+
+test("knapp_relationship_v1 protects server-owned relationship columns, audit table, and updated_at ordering", async () => {
+  const db = await createContinuousTestDb(true);
+  const one = async (q, params = []) => (await db.query(q, params)).rows[0];
+  try {
+    const { user, companion } = await seedRelationship(db, "knapp@example.test");
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='knapp_relationship_v1'")).n, 1);
+
+    // authenticated must not mutate server-owned relationship_state or persona_rhythm, nor read audit table.
+    assert.equal(
+      (await one("select has_column_privilege('authenticated','public.companions','relationship_state','UPDATE') as allowed")).allowed,
+      false,
+    );
+    assert.equal(
+      (await one("select has_column_privilege('authenticated','public.companions','persona_rhythm','UPDATE') as allowed")).allowed,
+      false,
+    );
+    assert.equal(
+      (await one("select has_table_privilege('authenticated','public.relationship_evaluations','SELECT') as allowed")).allowed,
+      false,
+    );
+
+    // Updating relationship_state / persona_rhythm as service_role must not bump companions.updated_at.
+    await db.exec("set role service_role");
+    await db.query("update companions set updated_at='2026-01-01T00:00:00Z' where id=$1", [companion]);
+    const before = (await one("select updated_at from companions where id=$1", [companion])).updated_at;
+    await db.query(
+      "update companions set relationship_state=$2::jsonb, persona_rhythm=$3::jsonb where id=$1",
+      [
+        companion,
+        JSON.stringify({ version: 1, stage: "experimenting", peak_stage: "experimenting", track: "coming_together" }),
+        JSON.stringify({ reply_length: "brief", bubble_split: "single", playfulness: "soft" }),
+      ],
+    );
+    const after = (await one("select updated_at from companions where id=$1", [companion])).updated_at;
+    assert.equal(new Date(after).toISOString(), new Date(before).toISOString());
+
+    await db.query(
+      `insert into relationship_evaluations(companion_id,user_id,local_date,previous_stage,next_stage,disclosure_level,drift_score,surge_detected)
+       values($1,$2,'2026-12-07','initiating','experimenting','M',0.0,true)`,
+      [companion, user],
+    );
+    assert.equal((await one("select count(*)::int n from relationship_evaluations where companion_id=$1", [companion])).n, 1);
+  } finally {
+    await db.close();
+  }
+});

@@ -20,6 +20,14 @@ import {
 import { classifyMoodWeather } from "./insights-v2";
 import { getLocalDateAndHour } from "./timezone";
 import { invalidateCompanionSuggestionCache } from "./suggestion-cache-invalidation";
+import { isPureFillerMessage } from "./memory-retrieval";
+import { daysSinceLastChat } from "./conversation-context";
+import {
+  advanceKnappRelationshipState,
+  knappStageToLegacyShadow,
+  resolveKnappRelationshipState,
+} from "./knapp-relationship";
+import { evaluateKnappRubricTurn, shouldRunKnappRubric } from "./knapp-rubric";
 
 export async function processMemoryTurn(turnId: string | null = null) {
   const db = createServerAdminClient();
@@ -38,6 +46,9 @@ export async function processMemoryTurn(turnId: string | null = null) {
     let result: Record<string, unknown> = { facts: [], people: [] };
     let appliedFacts: Array<ValidatedFact & { resolvedSummary: string; resolvedImportance: number }> = [];
     let appliedPeople: ValidatedPerson[] = [];
+    let turnUserContent = "";
+    let turnAssistantContent = "";
+    let turnRecentContext: Array<{ role: string; content: string }> = [];
 
     if (!turn.excluded && pref.data?.memory_enabled !== false) {
       const [rows, existingFactRows, profileRow, historyResult] = await Promise.all([
@@ -68,11 +79,14 @@ export async function processMemoryTurn(turnId: string | null = null) {
         (m: any) => m.role === "assistant" && m.id === turn.assistant_message_id,
       );
       if (!user || !assistant) throw Error("Invalid sources");
+      turnUserContent = String(user.content || "");
+      turnAssistantContent = String(assistant.content || "");
 
       const recentContext = ((historyResult.data || []) as Array<{ role: string; content: string }>)
         .slice(0, 4)
         .reverse()
         .map((m) => ({ role: m.role, content: String(m.content || "").slice(0, 300) }));
+      turnRecentContext = recentContext;
       const recentContextText = recentContext.map((m) => m.content).join("\n");
 
       const currentProfile =
@@ -273,6 +287,89 @@ export async function processMemoryTurn(turnId: string | null = null) {
         });
       } catch {
         // Non-fatal: works seamlessly if emotion_snapshots migration is not yet applied.
+      }
+    }
+
+    // Async Knapp 10-stage relationship evaluation & cross-session Crash drift update (non-fatal).
+    if (!turn.excluded && turn.allow_memory !== false && pref.data?.memory_enabled !== false && turnUserContent) {
+      try {
+        const sevenDaysAgoIso = new Date(Date.now() - 7 * 86_400_000).toISOString();
+        const [compRes, tzRes, correctionsRes] = await Promise.all([
+          db
+            .from("companions")
+            .select("id, relationship_stage, relationship_state, last_active_at")
+            .eq("id", turn.companion_id)
+            .maybeSingle(),
+          db
+            .from("user_settings")
+            .select("timezone")
+            .eq("user_id", turn.user_id)
+            .maybeSingle(),
+          db
+            .from("memory_versions")
+            .select("id", { count: "exact", head: true })
+            .eq("companion_id", turn.companion_id)
+            .gte("created_at", sevenDaysAgoIso),
+        ]);
+
+        if (!compRes.error && compRes.data) {
+          const tz = tzRes.data?.timezone || "UTC";
+          const turnDate = turn.created_at ? new Date(turn.created_at) : new Date();
+          const { localDate } = getLocalDateAndHour(turnDate, tz);
+          const currentState = resolveKnappRelationshipState(compRes.data, turnDate.toISOString());
+          const pureFiller = isPureFillerMessage(turnUserContent);
+          const daysSilent = daysSinceLastChat(compRes.data.last_active_at, turnDate, tz) ?? 0;
+
+          let rubric = null;
+          if (
+            shouldRunKnappRubric({
+              userMessage: turnUserContent,
+              isPureFiller: pureFiller,
+              evaluatedTurnsCount: currentState.evaluated_turns_count,
+            })
+          ) {
+            rubric = await evaluateKnappRubricTurn({
+              userMessage: turnUserContent,
+              assistantMessage: turnAssistantContent,
+              recentContext: turnRecentContext,
+              currentStage: currentState.stage,
+            }).catch(() => null);
+          }
+
+          const { next } = advanceKnappRelationshipState(currentState, {
+            turnId: turn.id,
+            localDate,
+            nowIso: turnDate.toISOString(),
+            userMessageLength: Array.from(turnUserContent.trim()).length,
+            isPureFiller: pureFiller,
+            recentCorrections7d: correctionsRes.count || 0,
+            daysSilent,
+            rubric,
+          });
+
+          await db
+            .from("companions")
+            .update({
+              relationship_state: next,
+              relationship_stage: knappStageToLegacyShadow(next),
+            })
+            .eq("id", turn.companion_id);
+
+          await db.from("relationship_evaluations").insert({
+            companion_id: turn.companion_id,
+            user_id: turn.user_id,
+            turn_id: turn.id,
+            local_date: localDate,
+            previous_stage: currentState.stage,
+            next_stage: next.stage,
+            disclosure_level: rubric?.disclosure_level ?? null,
+            rubric: rubric ?? null,
+            drift_score: next.signals.drift.crash_drift_score,
+            surge_detected: rubric?.session_surge === "pass",
+          });
+        }
+      } catch {
+        // Non-fatal: works seamlessly even before knapp_relationship_v1 migration is applied.
       }
     }
 

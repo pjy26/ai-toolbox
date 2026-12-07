@@ -138,7 +138,7 @@ test("Dream v2 prompt embeds persona, stage, 70/30 continuity, imagery over prea
     compensation: comp,
   });
   assert.match(zhPrompt, /安静细腻型/);
-  assert.match(zhPrompt, /热恋期/);
+  assert.match(zhPrompt, /情感深化（深化期）/);
   assert.match(zhPrompt, /70% 日常温度 \+ 30% 轻微超现实/);
   assert.match(zhPrompt, /意象替代说教/);
   assert.match(zhPrompt, /荣格情绪补偿/);
@@ -153,7 +153,7 @@ test("Dream v2 prompt embeds persona, stage, 70/30 continuity, imagery over prea
     compensation: comp,
   });
   assert.match(enPrompt, /Playful and warm/);
-  assert.match(enPrompt, /Early spark/);
+  assert.match(enPrompt, /Learning each other \(Experimenting\)/);
   assert.match(enPrompt, /70% everyday relational warmth \+ 30% gentle surreal shift/);
   assert.match(enPrompt, /Imagery over preaching/);
 
