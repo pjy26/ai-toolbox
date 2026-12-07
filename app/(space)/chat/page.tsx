@@ -152,6 +152,8 @@ function ChatInner() {
   const followBottomRef = useRef(true);
   const historyLoadingRef = useRef(false);
   const activeSendAbortRef = useRef<AbortController | null>(null);
+  const activeGreetingAbortRef = useRef<AbortController | null>(null);
+  const userSentInRunRef = useRef(false);
   const suggestionRequestRef = useRef(0);
   const suggestionLatchRef = useRef(false);
   companionRef.current = companion;
@@ -271,6 +273,9 @@ function ChatInner() {
     const isCurrent = () => initRunRef.current === runId;
     activeSendAbortRef.current?.abort();
     activeSendAbortRef.current = null;
+    activeGreetingAbortRef.current?.abort();
+    activeGreetingAbortRef.current = null;
+    userSentInRunRef.current = false;
     clearBurstTimer();
     draftBurstRef.current = null;
     sendingRef.current = false;
@@ -354,8 +359,10 @@ function ChatInner() {
       followBottomRef.current = true;
       setMessages(history);
 
-      if (threadData.greeting_due) {
+      if (threadData.greeting_due && !userSentInRunRef.current) {
         setAmaraTyping(true);
+        const greetController = new AbortController();
+        activeGreetingAbortRef.current = greetController;
         try {
           let storedLocale: string | null = null;
           try { storedLocale = window.localStorage.getItem("amara-locale"); } catch { /* use provider locale */ }
@@ -363,9 +370,13 @@ function ChatInner() {
           const greetRes = await fetch("/api/companion/greeting", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: greetController.signal,
             body: JSON.stringify({ companion_id: c.id, locale: requestLocale, timezone }),
           });
-          if (!isCurrent()) return;
+          if (!isCurrent() || userSentInRunRef.current) {
+            if (isCurrent() && !sendingRef.current) setAmaraTyping(false);
+            return;
+          }
           if (greetRes.ok) {
             const greetData = await greetRes.json() as {
               greeting: string | null;
@@ -373,7 +384,10 @@ function ChatInner() {
               message_id?: string;
               created_at?: string;
             };
-            if (!isCurrent()) return;
+            if (!isCurrent() || userSentInRunRef.current) {
+              if (isCurrent() && !sendingRef.current) setAmaraTyping(false);
+              return;
+            }
             if (greetData.session_id) {
               setSessionId(greetData.session_id);
               sessionIdRef.current = greetData.session_id;
@@ -393,8 +407,14 @@ function ChatInner() {
           }
         } catch (error) {
           if (isCurrent()) {
-            setAmaraTyping(false);
-            console.error("开场白加载失败:", error);
+            if (!sendingRef.current) setAmaraTyping(false);
+            if (!(error instanceof Error && error.name === "AbortError")) {
+              console.error("开场白加载失败:", error);
+            }
+          }
+        } finally {
+          if (activeGreetingAbortRef.current === greetController) {
+            activeGreetingAbortRef.current = null;
           }
         }
       }
@@ -415,6 +435,8 @@ function ChatInner() {
     return () => {
       initRunRef.current += 1;
       activeSendAbortRef.current?.abort();
+      activeGreetingAbortRef.current?.abort();
+      activeGreetingAbortRef.current = null;
       clearBurstTimer();
       draftBurstRef.current = null;
       if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
@@ -816,6 +838,15 @@ function ChatInner() {
     const companionId = companionRef.current?.id;
     const activeSessionId = sessionIdRef.current;
     if (!text || !companionId || !activeSessionId) return;
+
+    // Cancel any in-flight proactive greeting so a stale opening line can never
+    // arrive and append below the user's message or Amara's live reply.
+    userSentInRunRef.current = true;
+    if (activeGreetingAbortRef.current) {
+      activeGreetingAbortRef.current.abort();
+      activeGreetingAbortRef.current = null;
+      setAmaraTyping(false);
+    }
 
     latchSuggestions("send");
     followBottomRef.current = true;

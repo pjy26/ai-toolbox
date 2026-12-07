@@ -205,7 +205,29 @@ export async function POST(req: Request) {
         greeting = generated;
       }
     } catch (error) {
+      if (req.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+        return NextResponse.json({ greeting: null, session_id: sessionId });
+      }
       console.error("greeting 生成失败，使用兜底文案:", error);
+    }
+
+    if (req.signal.aborted) {
+      return NextResponse.json({ greeting: null, session_id: sessionId });
+    }
+
+    // Re-check whether the user already sent a message while this greeting was generating.
+    // Never insert a late proactive greeting after an active exchange has already started.
+    const latestStateResult = await admin.rpc("companion_proactive_state", {
+      p_user: user.id,
+      p_companion: companionId,
+    });
+    const latestState = latestStateResult.data as ProactiveState | null;
+    if (
+      latestState &&
+      (latestState.last_message?.created_at !== state.last_message?.created_at ||
+        latestState.has_messages !== state.has_messages)
+    ) {
+      return NextResponse.json({ greeting: null, session_id: sessionId });
     }
 
     greeting = normalizeChatReply(greeting, 2);
