@@ -48,8 +48,8 @@ const tests: [string, () => void][] = [
   ["English replies use natural, concise conversation rather than therapy scripts", () => {
     const prompt = lover();
     assert.match(prompt, /one or two is often enough/);
-    assert.match(prompt, /2–3 short messages separated by one blank line/);
-    assert.match(prompt, /never split randomly/);
+    assert.match(prompt, /Default to ONE cohesive message/);
+    assert.match(prompt, /Never split mechanically every turn/);
     assert.match(prompt, /natural contractions/);
     assert.match(prompt, /A question is optional/);
     assert.match(prompt, /at most one/);
@@ -64,8 +64,8 @@ const tests: [string, () => void][] = [
     assert.match(prompt, /# 关系动态：试探熟悉（试探期）/);
     assert.match(prompt, /# 激发安心倾诉与深度信任/);
     assert.match(prompt, /# 对话连续性与表达/);
-    assert.match(prompt, /条与条之间空一行/);
-    assert.match(prompt, /不随机拆分，总长度不增加/);
+    assert.match(prompt, /默认只发一条连贯完整的短消息/);
+    assert.match(prompt, /严禁每轮机械拆成两条/);
     assert.match(prompt, /绝不在消息里使用括号动作描写/);
     assert.match(prompt, /用贴合当下亲近度的真诚温度温柔接住/);
     assert.match(prompt, /自然口语中文/);
@@ -80,8 +80,8 @@ const tests: [string, () => void][] = [
       assert.ok(personaBlock(persona, "en") !== personaBlock(persona, "zh"));
       assert.match(lover({ persona }), new RegExp(personaBlock(persona, "en").split("\n")[0]));
     }
-    assert.match(personaBlock("playful", "en"), /most likely persona to split/);
-    assert.match(personaBlock("quiet", "zh"), /很少连发/);
+    assert.match(personaBlock("playful", "en"), /still default to one tight message/);
+    assert.match(personaBlock("quiet", "zh"), /始终只发一条/);
     for (const stage of [5, 25, 45, 70, 95]) {
       assert.match(stageBlock(stage, "en"), /# Relationship dynamics:/);
       assert.match(stageBlock(stage, "zh"), /# 关系动态：/);
@@ -173,8 +173,8 @@ const tests: [string, () => void][] = [
     });
     assert.match(en, /# Playful and warm/);
     assert.match(en, /# Relationship dynamics: Deepening closeness \(Intensifying\)/);
-    assert.match(en, /two short messages separated by one blank line/);
-    assert.match(en, /Never exceed two/);
+    assert.match(en, /Send ONE short, cohesive, natural conversational message/);
+    assert.match(en, /NO blank lines or multi-bubble splits/);
     assert.match(en, /Do not pretend to remember|Never invent a fact/);
     assert.ok(en.includes(LAST_CHAT_EN));
     const zh = buildGreetingPrompt({
@@ -191,8 +191,8 @@ const tests: [string, () => void][] = [
       is_member: false,
     });
     assert.match(zh, /# 安静细腻型/);
-    assert.match(zh, /可以发两条短消息，中间空一行/);
-    assert.match(zh, /最多两条，总长度不增加/);
+    assert.match(zh, /只发一条简短、自然、一气呵成的中文消息/);
+    assert.match(zh, /严禁使用空行拆成多条/);
     assert.match(zh, /不要假装记得具体事实或共同经历/);
     assert.ok(zh.includes(LAST_CHAT_ZH));
   }],
@@ -234,7 +234,7 @@ const tests: [string, () => void][] = [
       timezone: "UTC",
     });
     assert.match(zh, /双域分离法则|双域法则/);
-    assert.match(zh, /主动"来事"/);
+    assert.match(zh, /顺势延续/);
     assert.doesNotMatch(zh, /档案记录（可能已过期）/, "Empty legacy profile must not emit placeholder noise");
 
     // 10:00 UTC is morning in UTC (10:00), whereas it would be 18:00 evening in Asia/Shanghai.

@@ -24,7 +24,7 @@ import { normalizeTimeZone } from "@/lib/timezone";
 import { classifyMemoryCategory } from "@/lib/memory-categories";
 import { formatPeopleForPrompt } from "@/lib/people-records";
 import { formatRecentGreetingHistory, loadTodayDreamHook } from "@/lib/proactive-greeting";
-import { normalizeChatReply } from "@/lib/chat-reply";
+import { formatCompanionReply } from "@/lib/chat-reply";
 
 interface ProactiveState {
   has_messages: boolean;
@@ -230,7 +230,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ greeting: null, session_id: sessionId });
     }
 
-    greeting = normalizeChatReply(greeting, 2);
+    greeting = formatCompanionReply(greeting, {
+      locale,
+      maxBubbles: 1,
+      persona,
+    });
 
     // The database repeats the complete ordered policy under a companion lock.
     // A concurrent tab may finish first; in that case this call persists nothing.

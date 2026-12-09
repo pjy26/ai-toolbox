@@ -15,13 +15,19 @@ import {
   buildCompanionMessages,
   EMOTION_STATE_TTL_MS,
   getFreshState,
+  isDistressedTurn,
   LIVE_STATE_TTL_MS,
   loadCompanionContext,
   shouldEmitSessionRestCue,
   type CompanionRow,
 } from "@/lib/companion-context";
 import { COMPANION_MODEL_DEADLINE_MS, generateCompanionText } from "@/lib/companion-model";
-import { isNearDuplicateReply } from "@/lib/chat-reply";
+import {
+  formatCompanionReply,
+  isNearDuplicateReply,
+  resolveTurnMaxBubbles,
+} from "@/lib/chat-reply";
+import { isPureFillerMessage } from "@/lib/memory-retrieval";
 import { createCompanionStream } from "@/lib/companion-stream";
 import { recordProductEvent } from "@/lib/product-events";
 import { canAccessConsoleFeature } from "@/lib/access";
@@ -438,17 +444,30 @@ export async function runCompanionTurn({
           deadlineMs: remainingMs,
         });
       };
+      const previousAssistantMessage = [...rawDbHistory].reverse().find((item) => (
+        item.role === "assistant" && typeof item.content === "string" && item.content.trim()
+      ));
+      const maxBubbles = resolveTurnMaxBubbles({
+        persona: companion.persona,
+        bubbleSplit: companion.persona_rhythm?.bubble_split ?? null,
+        previousAssistantReply: previousAssistantMessage?.content ?? null,
+        distressMode: isDistressedTurn(message, freshEmotionState),
+        ephemeralMode,
+        isPureFiller: isPureFillerMessage(message),
+      });
       const readable = createCompanionStream({
         locale,
         requestId,
         generate: () => generate(false),
         regenerate: () => generate(true),
-        isRepeated: (text) => {
-          const previous = [...rawDbHistory].reverse().find((item) => (
-            item.role === "assistant" && typeof item.content === "string" && item.content.trim()
-          ));
-          return previous ? isNearDuplicateReply(text, previous.content) : false;
-        },
+        formatReply: (text) => formatCompanionReply(text, {
+          locale,
+          maxBubbles,
+          persona: companion.persona,
+        }),
+        isRepeated: (text) => (
+          previousAssistantMessage ? isNearDuplicateReply(text, previousAssistantMessage.content) : false
+        ),
         review: (text) => reviewContentSafety(text, locale, "output"),
         onError: async (reason) => {
           await releaseTurn();

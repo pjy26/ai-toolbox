@@ -7,6 +7,7 @@ interface CompanionStreamOptions {
   requestId: string;
   generate: () => Promise<CompanionGenerationResult>;
   regenerate?: () => Promise<CompanionGenerationResult>;
+  formatReply?: (text: string) => string;
   isRepeated?: (text: string) => boolean;
   review: (text: string) => Promise<ContentReview>;
   onPersist: (text: string) => Promise<void>;
@@ -19,6 +20,7 @@ export function createCompanionStream({
   requestId,
   generate,
   regenerate,
+  formatReply = (text) => normalizeChatReply(text),
   isRepeated,
   review,
   onPersist,
@@ -31,7 +33,7 @@ export function createCompanionStream({
       controller.enqueue(encoder.encode(": heartbeat\n\n"));
       try {
         const generation = await generate();
-        let assistantFull = normalizeChatReply(generation.text);
+        let assistantFull = formatReply(generation.text);
         if (!assistantFull) {
           await onError?.("EMPTY_MODEL_RESPONSE");
           send({
@@ -44,7 +46,7 @@ export function createCompanionStream({
 
         if (regenerate && isRepeated?.(assistantFull)) {
           const replacement = await regenerate();
-          assistantFull = normalizeChatReply(replacement.text);
+          assistantFull = formatReply(replacement.text);
           if (!assistantFull || isRepeated(assistantFull)) {
             await onError?.("REPEATED_MODEL_RESPONSE");
             send({
