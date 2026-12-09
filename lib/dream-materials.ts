@@ -203,7 +203,8 @@ export function selectDreamMemories({
   const enriched = candidates
     .filter((item) => typeof item.summary === "string" && item.summary.trim().length > 0)
     .map((item) => {
-      const days = ageInDays(item.updated_at || item.created_at, now);
+      // Prefer created_at so routine metadata/importance updates do not reset memory age to 0 days.
+      const days = ageInDays(item.created_at || item.updated_at, now);
       const vec = parseVector(item.embedding);
       const sim =
         dayResidueEmbedding && vec
@@ -213,13 +214,12 @@ export function selectDreamMemories({
       return { item, days, sim, usedRecently };
     });
 
-  // 1) Day-residue (0..3 days): recent emotional/life fragments.
-  const recentPool = enriched
+  // 1) Day-residue (0..3 days): prefer unused recent fragments; fall back to recently used only if empty.
+  const recentCandidates = enriched
     .filter((entry) => entry.days !== null && entry.days <= 3)
-    .sort((a, b) => {
-      if (a.usedRecently !== b.usedRecently) return a.usedRecently ? 1 : -1;
-      return (Number(b.item.importance) || 0) - (Number(a.item.importance) || 0);
-    });
+    .sort((a, b) => (Number(b.item.importance) || 0) - (Number(a.item.importance) || 0));
+  const recentUnused = recentCandidates.filter((entry) => !entry.usedRecently);
+  const recentPool = recentUnused.length > 0 ? recentUnused : recentCandidates;
   for (const entry of recentPool.slice(0, 2)) {
     pickedIds.add(entry.item.id);
     dayResidue.push({
@@ -230,8 +230,8 @@ export function selectDreamMemories({
     });
   }
 
-  // 2) Dream-Lag Echo (Nielsen 5–7 day window; tolerates 4.5–8.5 days).
-  const dreamLagPool = enriched
+  // 2) Dream-Lag Echo (Nielsen 5–7 day window; tolerates 4.5–8.5 days), preferring unused echoes.
+  const dreamLagCandidates = enriched
     .filter(
       (entry) =>
         !pickedIds.has(entry.item.id) &&
@@ -239,11 +239,9 @@ export function selectDreamMemories({
         entry.days >= 4.5 &&
         entry.days <= 8.5,
     )
-    .sort((a, b) => {
-      if (a.usedRecently !== b.usedRecently) return a.usedRecently ? 1 : -1;
-      // Closest to 6 days (peak dream-lag consolidation) first.
-      return Math.abs((a.days ?? 6) - 6) - Math.abs((b.days ?? 6) - 6);
-    });
+    .sort((a, b) => Math.abs((a.days ?? 6) - 6) - Math.abs((b.days ?? 6) - 6));
+  const dreamLagUnused = dreamLagCandidates.filter((entry) => !entry.usedRecently);
+  const dreamLagPool = dreamLagUnused.length > 0 ? dreamLagUnused : dreamLagCandidates;
   for (const entry of dreamLagPool.slice(0, 1)) {
     pickedIds.add(entry.item.id);
     dreamLag.push({

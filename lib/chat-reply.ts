@@ -20,6 +20,83 @@ export function isNearDuplicateReply(candidate: string, previous: string): boole
   return memoryTextSimilarity(left, right) >= 0.9;
 }
 
+const EN_STOP_WORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "have",
+  "i", "if", "in", "is", "it", "its", "me", "my", "of", "on", "or", "so", "that",
+  "the", "this", "to", "was", "we", "with", "you", "your", "i'm", "you're", "it's",
+]);
+
+function extractEnglishPhrases(text: string): Set<string> {
+  const tokens = text
+    .toLowerCase()
+    .replace(/[^a-z0-9'\s]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  const phrases = new Set<string>();
+  for (const n of [4, 3]) {
+    for (let i = 0; i <= tokens.length - n; i += 1) {
+      const slice = tokens.slice(i, i + n);
+      const contentCount = slice.filter((w) => !EN_STOP_WORDS.has(w) && w.length >= 2).length;
+      const joined = slice.join(" ");
+      if (contentCount >= 2 && joined.length >= 10) {
+        phrases.add(joined);
+      }
+    }
+  }
+  return phrases;
+}
+
+function extractChinesePhrases(text: string): Set<string> {
+  const segments = text.match(/[\u4e00-\u9fff]{4,}/g) || [];
+  const phrases = new Set<string>();
+  for (const seg of segments) {
+    for (const n of [5, 4]) {
+      for (let i = 0; i <= seg.length - n; i += 1) {
+        phrases.add(seg.slice(i, i + n));
+      }
+    }
+  }
+  return phrases;
+}
+
+/**
+ * Detects phrase-level repetition loops across recent assistant turns (e.g., repeating
+ * the same catchphrase or send-off across 3+ turns even when surrounding wording varies).
+ * Returns the repeated phrase if found in >= 2 recent assistant replies, else null.
+ */
+export function findRepeatedPhraseInRecentReplies(
+  candidate: string,
+  recentAssistantReplies: string[],
+  locale: "en" | "zh",
+): string | null {
+  const cleanCandidate = (candidate || "").trim();
+  const window = recentAssistantReplies
+    .map((r) => (r || "").trim())
+    .filter(Boolean)
+    .slice(-5);
+  if (!cleanCandidate || window.length < 2) return null;
+
+  const extract = locale === "zh" ? extractChinesePhrases : extractEnglishPhrases;
+  const candidatePhrases = extract(cleanCandidate);
+  if (candidatePhrases.size === 0) return null;
+
+  const historySets = window.map((reply) => extract(reply));
+  let bestPhrase: string | null = null;
+  let bestHits = 0;
+
+  for (const phrase of candidatePhrases) {
+    let hits = 0;
+    for (const set of historySets) {
+      if (set.has(phrase)) hits += 1;
+    }
+    if (hits >= 2 && (hits > bestHits || (hits === bestHits && phrase.length > (bestPhrase?.length || 0)))) {
+      bestHits = hits;
+      bestPhrase = phrase;
+    }
+  }
+  return bestPhrase;
+}
+
 /** Remove empty/repeated bubbles and cap a reply without increasing its length. */
 export function normalizeChatReply(text: string, maxBubbles = 3): string {
   const limit = Math.max(1, Math.min(3, Math.floor(maxBubbles)));

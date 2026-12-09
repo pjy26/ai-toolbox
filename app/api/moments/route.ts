@@ -22,6 +22,7 @@ import {
   formatIssueLabel,
 } from "@/lib/chronicles";
 import { amaraMomentText } from "@/lib/amara-moments";
+import { dedupeMemoryEntries } from "@/lib/memory-reliability";
 
 export const dynamic = "force-dynamic";
 
@@ -206,14 +207,17 @@ export async function GET(req: Request) {
     }
   }
 
-  const enrichedMoments = rawEvents.map((ev) => {
-    const src = typeof ev.source_message_id === "string" ? sourceMap.get(ev.source_message_id) : undefined;
-    return {
-      ...ev,
-      source_quote: src?.content ?? null,
-      source_at: src?.created_at ?? null,
-    };
-  });
+  const enrichedMoments = dedupeMemoryEntries(
+    rawEvents.map((ev) => {
+      const src = typeof ev.source_message_id === "string" ? sourceMap.get(ev.source_message_id) : undefined;
+      return {
+        ...ev,
+        source_quote: src?.content ?? null,
+        source_at: src?.created_at ?? null,
+      };
+    }),
+    (ev) => ev.description || "",
+  );
 
   const timestamps = ((recentUserMsgsRes.data || []) as Array<{ created_at: string }>).map((m) => m.created_at);
   const emotionRows = emotionsRes.error ? [] : ((emotionsRes.data || []) as EmotionSnapshotRow[]);
@@ -222,7 +226,15 @@ export async function GET(req: Request) {
 
   const knappState = resolveKnappRelationshipState(companion as any, now.toISOString());
   const tideClock = buildTideClock(timestamps, timezone, locale, now);
-  const rhythmBand = buildGentleRhythmBand(timestamps, moodByDate, timezone, locale, 30, now);
+  const rhythmBand = buildGentleRhythmBand(
+    timestamps,
+    moodByDate,
+    timezone,
+    locale,
+    30,
+    now,
+    companion.created_at || null,
+  );
 
   const snapshots = snapshotsRes.error ? [] : (snapshotsRes.data || []);
   const matchingSnapshot = snapshots.find((s: any) => s.locale === locale) || snapshots[0] || null;

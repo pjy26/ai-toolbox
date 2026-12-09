@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { BookOpen, Check, ChevronRight, Loader2, WalletCards } from "lucide-react";
 import { useMembership } from "@/components/membership-provider";
-import { apiRequest, ErrorState, PageLoader } from "@/components/amara-ui";
+import { apiRequest, ErrorState, formatDate, PageLoader } from "@/components/amara-ui";
 import { useLocale } from "@/components/locale-provider";
 import { CompanionSwitcher } from "@/components/companion-switcher";
 import { consoleCopy } from "@/lib/console-copy";
@@ -16,7 +16,7 @@ const fallbackTimezones = ["UTC", "America/New_York", "America/Los_Angeles", "Eu
 
 export default function SettingsPage() {
   const { session } = useSessionContext();
-  const { tier, loading: membershipLoading } = useMembership();
+  const { tier, expiresAt, loading: membershipLoading } = useMembership();
   const { setLocale, locale } = useLocale();
   const isFree = tier === "free";
   const copy = consoleCopy[locale].settings;
@@ -136,6 +136,33 @@ export default function SettingsPage() {
 
           <section className="py-8">
             <h2 className="font-serif text-2xl">{copy.membership}</h2>
+            {!membershipLoading && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ded7cc] bg-[#fffdf8] px-4 py-3.5 text-sm">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="font-semibold text-[#282621]">
+                    {tier === "premium"
+                      ? "Amara Premium"
+                      : tier === "plus"
+                        ? "Amara Plus"
+                        : locale === "zh"
+                          ? "免费版"
+                          : "Free"}
+                  </span>
+                  {tier !== "free" && expiresAt && (
+                    <span className="text-xs text-[#6e685f]">
+                      {locale === "zh"
+                        ? `有效期至 ${formatDate(expiresAt, false, locale)}`
+                        : `Active until ${formatDate(expiresAt, false, locale)}`}
+                    </span>
+                  )}
+                </div>
+                {tier === "free" && (
+                  <Link href="/pricing" className="text-xs font-semibold text-[#923f30] underline underline-offset-4">
+                    {locale === "zh" ? "升级 Plus" : "Upgrade to Plus"}
+                  </Link>
+                )}
+              </div>
+            )}
             <div className="mt-4 divide-y divide-[#ded7cc] border-y border-[#ded7cc]">
               <Link href="/memories" className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><BookOpen className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{copy.viewMemories}</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>
               <button type="button" onClick={() => void exportData()} disabled={exporting} className="flex min-h-16 w-full items-center justify-between gap-4 py-4 text-left text-sm font-medium hover:text-[#923f30] disabled:cursor-wait disabled:opacity-60"><span>{exporting ? copy.exporting : copy.exportData}</span>{exporting ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0" />}</button>

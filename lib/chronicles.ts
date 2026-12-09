@@ -143,6 +143,7 @@ export function buildGentleRhythmBand(
   locale: Locale,
   windowDays = 30,
   now: Date = new Date(),
+  companionCreatedAt: string | null = null,
 ): GentleRhythmPayload {
   const zone = normalizeTimeZone(timezone);
   const countsByDate = new Map<string, number>();
@@ -155,12 +156,28 @@ export function buildGentleRhythmBand(
     countsByDate.set(d, (countsByDate.get(d) || 0) + 1);
   }
 
+  let effectiveWindowDays = windowDays;
+  if (companionCreatedAt) {
+    const createdMs = Date.parse(companionCreatedAt);
+    if (Number.isFinite(createdMs) && createdMs <= now.getTime()) {
+      const createdDate = getLocalDate(new Date(createdMs), zone);
+      const todayDate = getLocalDate(now, zone);
+      const accountDays =
+        Math.round(
+          (Date.parse(`${todayDate}T00:00:00Z`) - Date.parse(`${createdDate}T00:00:00Z`)) / 86_400_000,
+        ) + 1;
+      if (accountDays >= 1) {
+        effectiveWindowDays = Math.min(windowDays, accountDays);
+      }
+    }
+  }
+
   const dates: string[] = [];
-  for (let offset = windowDays - 1; offset >= 0; offset -= 1) {
+  for (let offset = effectiveWindowDays - 1; offset >= 0; offset -= 1) {
     const dt = new Date(now.getTime() - offset * 86_400_000);
     dates.push(getLocalDate(dt, zone));
   }
-  const uniqueDates = Array.from(new Set(dates)).slice(-windowDays);
+  const uniqueDates = Array.from(new Set(dates)).slice(-effectiveWindowDays);
 
   const rawCounts = uniqueDates.map((d) => countsByDate.get(d) || 0);
   const maxDaily = Math.max(4, ...rawCounts);
@@ -209,8 +226,8 @@ export function buildGentleRhythmBand(
   } else if (quietDaysCount > 0) {
     summary =
       locale === "zh"
-        ? `这一个月里有说有笑，也留出了 ${quietDaysCount} 天安静呼吸的留白，节奏刚刚好。`
-        : `Warm conversations alongside ${quietDaysCount} quiet breathing-room days this month—an easy, unhurried pace.`;
+        ? `近 ${days.length} 天里有说有笑，也留出了 ${quietDaysCount} 天安静呼吸的留白，节奏刚刚好。`
+        : `Warm conversations alongside ${quietDaysCount} quiet breathing-room days over the past ${days.length} days—an easy, unhurried pace.`;
   } else {
     summary =
       locale === "zh"

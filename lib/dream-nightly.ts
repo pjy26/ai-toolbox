@@ -210,12 +210,27 @@ async function generateForCandidate(
     }
 
     const memoriesPromise = settings.memory_enabled
-      ? admin
-          .from("memory_summaries")
-          .select("id, summary, memory_key, importance, updated_at, created_at, embedding")
-          .eq("companion_id", companion.id)
-          .order("updated_at", { ascending: false })
-          .limit(60)
+      ? Promise.all([
+          admin
+            .from("memory_summaries")
+            .select("id, summary, memory_key, importance, updated_at, created_at, embedding")
+            .eq("companion_id", companion.id)
+            .order("created_at", { ascending: false })
+            .limit(45),
+          admin
+            .from("memory_summaries")
+            .select("id, summary, memory_key, importance, updated_at, created_at, embedding")
+            .eq("companion_id", companion.id)
+            .order("created_at", { ascending: true })
+            .limit(35),
+        ]).then(([recentRes, olderRes]) => {
+          if (recentRes.error) return recentRes;
+          const byId = new Map<string, DreamCandidateMemory>();
+          for (const row of [...(recentRes.data || []), ...(olderRes.error ? [] : olderRes.data || [])] as DreamCandidateMemory[]) {
+            if (row?.id && !byId.has(row.id)) byId.set(row.id, row);
+          }
+          return { data: Array.from(byId.values()), error: null };
+        })
       : Promise.resolve({ data: [], error: null });
     const eventsPromise = admin
       .from("relationship_events")
@@ -223,13 +238,26 @@ async function generateForCandidate(
       .eq("companion_id", companion.id)
       .order("occurred_at", { ascending: false })
       .limit(8);
-    const pastDreamsPromise = admin
-      .from("dream_entries")
-      .select("title, emotional_theme, local_date, source_memory_ids")
-      .eq("companion_id", companion.id)
-      .eq("status", "published")
-      .order("local_date", { ascending: false })
-      .limit(3);
+    const pastDreamsPromise = (async () => {
+      const rich = await admin
+        .from("dream_entries")
+        .select("title, content, emotional_theme, key_symbols, local_date, source_memory_ids")
+        .eq("companion_id", companion.id)
+        .eq("status", "published")
+        .order("local_date", { ascending: false })
+        .limit(4);
+      if (!rich.error) return rich;
+      if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
+        return admin
+          .from("dream_entries")
+          .select("title, content, emotional_theme, local_date, source_memory_ids")
+          .eq("companion_id", companion.id)
+          .eq("status", "published")
+          .order("local_date", { ascending: false })
+          .limit(4);
+      }
+      return rich;
+    })();
 
     const [memoriesResult, eventsResult, pastDreamsResult] = await Promise.all([
       memoriesPromise,
@@ -260,7 +288,9 @@ async function generateForCandidate(
       ? pastDreamsResult.data
       : []) as Array<{
         title: string | null;
+        content?: string | null;
         emotional_theme: string | null;
+        key_symbols?: string[] | null;
         local_date: string;
         source_memory_ids?: string[] | null;
       }>;
@@ -269,6 +299,8 @@ async function generateForCandidate(
       title: d.title || null,
       emotional_theme: d.emotional_theme || null,
       local_date: d.local_date,
+      content_excerpt: typeof d.content === "string" ? d.content.trim().slice(0, 400) : null,
+      key_symbols: Array.isArray(d.key_symbols) ? d.key_symbols.slice(0, 3) : null,
     }));
     const recentlyUsedMemoryIds = new Set<string>(
       pastDreamsRows.flatMap((d) => (Array.isArray(d.source_memory_ids) ? d.source_memory_ids : [])),

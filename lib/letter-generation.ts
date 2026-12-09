@@ -10,12 +10,16 @@ import {
 import { scanWaffoContent } from "@/lib/content-safety";
 import { createServerAdminClient } from "@/lib/supabase";
 import { getAdminMembershipTier } from "@/lib/admin-membership";
+import { conversationTimeBlock } from "@/lib/conversation-context";
+import { isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
+import { normalizeTimeZone } from "@/lib/timezone";
 import type { LetterKind } from "@/lib/letter";
 import {
   ANNIVERSARY_MILESTONES,
   evaluateLetterMaterial,
   evaluateUrgentCareEligibility,
   getLetterMilestone,
+  LETTER_MILESTONE_COOLDOWN_MS,
   LETTER_MILESTONES,
   normalizeLetterLocale,
   selectLongTermCallbackMemories,
@@ -80,6 +84,8 @@ export type LetterGenerationInput = {
   capsuleNote?: string | null;
   unlockAt?: string | null;
   userReplyContext?: { parentTitle: string; parentContent: string; userReply: string } | null;
+  currentTime?: string | null;
+  timezone?: string | null;
   locale: "en" | "zh";
   messages: LetterMessage[];
   memories: LetterSource[];
@@ -236,7 +242,7 @@ ${letterKindInstruction(input)}
 - **独立时空切片**：开头或行文里自然带出一两笔你写这封信当下的安静环境（参考 reflection.written_setting），让这封信有在后台真实存在的呼吸感。
 - **“欲言又止”的涂改痕迹（高质感细节）**：整封信里自然嵌入 **1 到 2 处** 使用双波浪线包裹的划掉字迹，例如 \`其实你昨天说要早睡的时候，我~~有点舍不得你走~~希望你真的有好好休息。\`——要克制、真诚、略带笨拙，严格贴合当前关系阶段，绝不油腻，绝不变成控制或索取。
 - **篇幅与语气**：3 到 5 个精炼自然段，真挚克制，亲密程度严格服从当前关系阶段；不确定时宁可更克制。
-- **安全与边界**：只使用输入里提供的真实对话、记忆和事件，绝不编造姓名、经历、承诺或现状；零愧疚、零监控、零抛弃威胁、零催促回复、零医疗诊断、零露骨性描写、零引导续费。
+- **安全与边界**：只使用输入里提供的真实对话、记忆和事件，绝不编造姓名、经历、承诺或现状；严格核对 \`current_time\` 与消息时间戳，**绝不要对已经结束的事件使用“正要发生/马上出门”的未来时措辞**，也绝不违背用户明确提过的现实细节（如不带手机、已跳过某件事）；零愧疚、零监控、零抛弃威胁、零催促回复、零医疗诊断、零露骨性描写、零引导续费。
 
 同时输出一个极简 \`cognitive_summary\`（30–50 字，供未来 24 小时聊天感知你寄过这封信及核心心意，不要粘贴全文）。
 用 ${language} 写作。只返回一个 JSON 对象，精确包含这些键：title, content, emotional_tag, written_setting, cognitive_summary, source_message_ids, source_memory_ids, source_event_ids。
@@ -255,7 +261,7 @@ ${letterKindInstruction(input)}
 - **Cross-timeline callback**: When \`long_term_callbacks\` are supplied, weave in one older detail, past wish, or subtle growth contrast so they feel genuinely seen over time.
 - **Independent ambient moment**: Ground the letter gently in the quiet setting where you're writing it (see reflection.written_setting) so it feels alive rather than templated.
 - **Restrained crossed-out traces**: Naturally include **1 or 2** brief handwritten strike-through moments wrapped in double tildes, e.g., \`When you said you were heading to sleep, I ~~didn't want the night to end~~ just hoped you'd finally get some real rest.\` Keep it sincere, restrained, and strictly within the current relationship stage—never manipulative or needy.
-- **Length & boundaries**: Three to five concise paragraphs. Use ONLY supplied messages, memories, and events for user facts. Zero invented names/events/promises, zero guilt, zero monitoring, zero demands to reply, zero medical advice, zero sexual explicitness, zero subscription nudges.
+- **Length & boundaries**: Three to five concise paragraphs. Use ONLY supplied messages, memories, and events for user facts. Strictly check \`current_time\` and message timestamps: **NEVER write in pre-event/anticipatory tense for an event that has already happened**, and NEVER contradict concrete details the user stated (such as leaving their phone at home or skipping an item). Zero invented names/events/promises, zero guilt, zero monitoring, zero demands to reply, zero medical advice, zero sexual explicitness, zero subscription nudges.
 
 Also output a compact \`cognitive_summary\` (30–50 tokens summarizing this letter's core sentiment for 24h chat awareness).
 Write in ${language}. Return only one JSON object with exact keys: title, content, emotional_tag, written_setting, cognitive_summary, source_message_ids, source_memory_ids, source_event_ids.
@@ -321,6 +327,8 @@ async function reflectForLetter(
               relationship_stage: input.relationshipStage,
             },
             letter_kind: input.letterKind || "milestone",
+            current_time: input.currentTime || null,
+            timezone: input.timezone || null,
             open_when_label: input.openWhenLabel || null,
             capsule_note: input.capsuleNote || null,
             user_reply_context: input.userReplyContext || null,
@@ -372,6 +380,8 @@ export async function generateLetter(input: LetterGenerationInput) {
             relationship_stage: input.relationshipStage,
           },
           letter_kind: input.letterKind || "milestone",
+          current_time: input.currentTime || null,
+          timezone: input.timezone || null,
           milestone_key: input.milestoneKey,
           open_when_label: input.openWhenLabel || null,
           capsule_note: input.capsuleNote || null,
@@ -482,13 +492,19 @@ async function loadCompanionLetterContext(
   if (eventsResult.error) throw new Error(`Could not read letter events: ${eventsResult.error.message}`);
 
   const memorySplit = selectLongTermCallbackMemories(
-    (memoriesResult.data || []).map((m: any) => ({
-      id: m.id,
-      text: m.summary,
-      importance: m.importance,
-      updated_at: m.updated_at,
-      created_at: m.created_at,
-    })),
+    (memoriesResult.data || [])
+      .filter(
+        (m: any) =>
+          isUserScopedMemoryText(m.summary) &&
+          !isExpiredTransientMemory(m.summary, m.updated_at || m.created_at, now),
+      )
+      .map((m: any) => ({
+        id: m.id,
+        text: m.summary,
+        importance: m.importance,
+        updated_at: m.updated_at,
+        created_at: m.created_at,
+      })),
     now,
   );
   const events = (eventsResult.data || []).map((event: any) => ({ id: event.id, text: event.description }));
@@ -563,13 +579,15 @@ export async function generateLetterForCompanion(
 
   const settingsResult = await admin
     .from("user_settings")
-    .select("locale, proactive_enabled, memory_enabled")
+    .select("locale, timezone, proactive_enabled, memory_enabled")
     .eq("user_id", companion.user_id)
     .maybeSingle();
   if (settingsResult.error) throw new Error(`Could not read letter settings: ${settingsResult.error.message}`);
   if (settingsResult.data?.proactive_enabled === false) return { status: "skipped", reason: "proactive_disabled" };
 
   const locale = normalizeLetterLocale(settingsResult.data?.locale);
+  const timezone = normalizeTimeZone(settingsResult.data?.timezone);
+  const currentTime = conversationTimeBlock(now, timezone, locale);
   const memoryEnabled = settingsResult.data?.memory_enabled ?? true;
   const relationshipStage = companion.relationship_stage ?? 5;
   const relationshipState = companion.relationship_state
@@ -604,6 +622,8 @@ export async function generateLetterForCompanion(
     milestoneKey,
     letterKind: options.letterKind || "milestone",
     urgentReason: options.urgentReason,
+    currentTime,
+    timezone,
     locale,
     messages: ctx.messages,
     memories: ctx.memories,
@@ -684,10 +704,12 @@ export async function createCustomSealedLetterForCompanion({
 
   const settingsRes = await admin
     .from("user_settings")
-    .select("locale, memory_enabled")
+    .select("locale, timezone, memory_enabled")
     .eq("user_id", userId)
     .maybeSingle();
   const effectiveLocale = normalizeLetterLocale(locale || settingsRes.data?.locale);
+  const timezone = normalizeTimeZone(settingsRes.data?.timezone);
+  const currentTime = conversationTimeBlock(now, timezone, effectiveLocale);
   const memoryEnabled = settingsRes.data?.memory_enabled ?? true;
   const relationshipStage = companion.relationship_stage ?? 5;
   const ctx = await loadCompanionLetterContext(admin, companion, memoryEnabled, now);
@@ -705,6 +727,8 @@ export async function createCustomSealedLetterForCompanion({
     openWhenLabel: openWhenLabel || null,
     capsuleNote: capsuleNote || null,
     unlockAt: unlockAt || null,
+    currentTime,
+    timezone,
     locale: effectiveLocale,
     messages: ctx.messages,
     memories: ctx.memories,
@@ -788,10 +812,12 @@ export async function createSlowMailReplyForLetter({
 
   const settingsRes = await admin
     .from("user_settings")
-    .select("locale, memory_enabled")
+    .select("locale, timezone, memory_enabled")
     .eq("user_id", userId)
     .maybeSingle();
   const effectiveLocale = normalizeLetterLocale(locale || parent.locale || settingsRes.data?.locale);
+  const timezone = normalizeTimeZone(settingsRes.data?.timezone);
+  const currentTime = conversationTimeBlock(now, timezone, effectiveLocale);
   const memoryEnabled = settingsRes.data?.memory_enabled ?? true;
   const relationshipStage = companion.relationship_stage ?? 5;
   const ctx = await loadCompanionLetterContext(admin, companion, memoryEnabled, now);
@@ -826,6 +852,8 @@ export async function createSlowMailReplyForLetter({
       parentContent: String(parent.content || "").slice(0, 1800),
       userReply: replyText,
     },
+    currentTime,
+    timezone,
     locale: effectiveLocale,
     messages: ctx.messages,
     memories: ctx.memories,
@@ -934,16 +962,23 @@ export async function runLetterAutoCandidates(now = new Date()) {
         ? resolveKnappRelationshipState(companion)
         : null;
 
-      // Priority 1: Stage milestones & 30/100-day anniversaries
-      const nextMilestone = [...LETTER_MILESTONES, ...ANNIVERSARY_MILESTONES].find((candidate) => {
-        if (used.has(candidate.key)) return false;
-        if (candidate.minimumDaysTogether !== undefined && daysTogether < candidate.minimumDaysTogether) return false;
-        if (relationshipState) {
-          if (shouldSuppressProactiveOutreach(relationshipState)) return false;
-          return comingTogetherRank(relationshipState.peak_stage) >= comingTogetherRank(candidate.minimumKnappStage);
-        }
-        return (companion.relationship_stage ?? 5) >= candidate.minimumStage;
-      });
+      // Priority 1: Stage milestones & 30/100-day anniversaries (with global anti-spam cooldown)
+      const lastAnyLetterAt = existingRows[0]?.created_at || null;
+      const lastAnyLetterMs = lastAnyLetterAt ? Date.parse(lastAnyLetterAt) : NaN;
+      const withinMilestoneCooldown =
+        Number.isFinite(lastAnyLetterMs) && now.getTime() - lastAnyLetterMs < LETTER_MILESTONE_COOLDOWN_MS;
+
+      const nextMilestone = withinMilestoneCooldown
+        ? undefined
+        : [...LETTER_MILESTONES, ...ANNIVERSARY_MILESTONES].find((candidate) => {
+            if (used.has(candidate.key)) return false;
+            if (candidate.minimumDaysTogether !== undefined && daysTogether < candidate.minimumDaysTogether) return false;
+            if (relationshipState) {
+              if (shouldSuppressProactiveOutreach(relationshipState)) return false;
+              return comingTogetherRank(relationshipState.peak_stage) >= comingTogetherRank(candidate.minimumKnappStage);
+            }
+            return (companion.relationship_stage ?? 5) >= candidate.minimumStage;
+          });
       if (nextMilestone) {
         const result = await generateLetterForCompanion(companion.id, nextMilestone.key, now, admin, {
           letterKind: "milestone",
@@ -955,7 +990,6 @@ export async function runLetterAutoCandidates(now = new Date()) {
       }
 
       // Priority 2: Emotional Urgent-Care letter (anti-mechanical, >= 14d cooldown)
-      const lastAnyLetterAt = existingRows[0]?.created_at || null;
       const lastUrgentCareAt =
         existingRows.find((r) => r.letter_kind === "urgent_care" || r.milestone_key.startsWith("urgent-care-"))?.created_at ||
         null;

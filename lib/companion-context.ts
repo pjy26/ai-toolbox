@@ -21,6 +21,7 @@ import { formatPeopleForPrompt } from "@/lib/people-records";
 import {
   conversationTimeBlock,
   daysSinceLastChat,
+  formatMemoryDateTag,
   lastChatContext,
   outputLanguageBlock,
   withConversationTimeGaps,
@@ -176,16 +177,13 @@ export function splitVetoMemories(memText: string, locale: "en" | "zh"): { vetoT
   return { vetoText: vetoLines.join("\n"), restText: restLines.join("\n") };
 }
 
-function shortDateTag(timestamp: string | null | undefined, locale: "en" | "zh"): string {
-  if (!timestamp) return "";
-  const ms = Date.parse(timestamp);
-  if (!Number.isFinite(ms)) return "";
-  const d = new Date(ms);
-  const formatted = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
-    month: "short",
-    day: "numeric",
-  }).format(d);
-  return `[${formatted}] `;
+function shortDateTag(
+  timestamp: string | null | undefined,
+  locale: "en" | "zh",
+  timezone = "UTC",
+  now: Date = new Date(),
+): string {
+  return formatMemoryDateTag(timestamp, locale, timezone, now);
 }
 
 function profileToStructuredParts(
@@ -270,6 +268,8 @@ export async function loadCompanionContext(
   message: string,
   locale: "en" | "zh",
   recentHistory: ConversationMessage[] = [],
+  timezone = "UTC",
+  now: Date = new Date(),
 ) {
   let profileText = "";
   let peopleText = "";
@@ -324,7 +324,6 @@ export async function loadCompanionContext(
       console.error("记忆核心层读取失败:", summaryRowsResult.error.message);
     }
 
-    const now = new Date();
     const activeRows = dedupeMemoryEntries(
       ((summaryRowsResult.data || []) as StoredSummaryRow[]),
       (row) => row.summary,
@@ -365,7 +364,7 @@ export async function loadCompanionContext(
         }
       } else if (cat === "ongoing" && ongoingLines.length < 3) {
         if (tryClaim(clean)) {
-          ongoingLines.push(`- ${shortDateTag(row.updated_at || row.created_at, locale)}${clean}`);
+          ongoingLines.push(`- ${shortDateTag(row.updated_at || row.created_at, locale, timezone, now)}${clean}`);
         }
       } else if (cat === "background" && backgroundCandidates.length < 4) {
         backgroundCandidates.push(clean);
@@ -384,16 +383,16 @@ export async function loadCompanionContext(
     }
 
     // Tier 2 (Topic-Relevant Preferences & Habits): Semantic recall + recent edits within attention budget
-    const rawPrefPool: string[] = [];
+    const rawPrefPool: Array<{ text: string; timestamp?: string | null }> = [];
     const recentEdits = activeRows
       .filter((row) => row.provenance === "user_edit" || row.provenance === "message")
       .slice(0, 4)
-      .map((row) => row.summary.trim());
+      .map((row) => ({ text: row.summary.trim(), timestamp: row.updated_at || row.created_at }));
     rawPrefPool.push(...recentEdits);
 
     if (recall && recall.memories.length > 0) {
       for (const hit of recall.memories) {
-        rawPrefPool.push(hit.summary.trim());
+        rawPrefPool.push({ text: hit.summary.trim(), timestamp: hit.updated_at });
       }
     } else {
       const fallbackTop = activeRows
@@ -401,7 +400,7 @@ export async function loadCompanionContext(
         .sort((a, b) => (Number(b.importance) || 0) - (Number(a.importance) || 0))
         .slice(0, 5);
       for (const row of fallbackTop) {
-        rawPrefPool.push(row.summary.trim());
+        rawPrefPool.push({ text: row.summary.trim(), timestamp: row.updated_at || row.created_at });
       }
     }
 
@@ -411,9 +410,9 @@ export async function loadCompanionContext(
     const selectedPrefLines: string[] = [];
     for (const candidate of rawPrefPool) {
       if (selectedPrefLines.length >= prefCap) break;
-      if (backgroundCandidates.includes(candidate)) continue;
-      if (tryClaim(candidate)) {
-        selectedPrefLines.push(`- ${candidate}`);
+      if (backgroundCandidates.includes(candidate.text)) continue;
+      if (tryClaim(candidate.text)) {
+        selectedPrefLines.push(`- ${shortDateTag(candidate.timestamp, locale, timezone, now)}${candidate.text}`);
       }
     }
 

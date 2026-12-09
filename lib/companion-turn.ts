@@ -23,6 +23,7 @@ import {
 } from "@/lib/companion-context";
 import { COMPANION_MODEL_DEADLINE_MS, generateCompanionText } from "@/lib/companion-model";
 import {
+  findRepeatedPhraseInRecentReplies,
   formatCompanionReply,
   isNearDuplicateReply,
   resolveTurnMaxBubbles,
@@ -81,7 +82,21 @@ export async function runCompanionTurn({
       timezone: requestedTimezone,
     } = input;
     const locale = normalizeConversationLocale(requestedLocale);
-    const timezone = typeof requestedTimezone === "string" ? requestedTimezone : "UTC";
+    const clientTimezone =
+      typeof requestedTimezone === "string" && isValidTimeZone(requestedTimezone)
+        ? requestedTimezone
+        : null;
+    let timezone = clientTimezone || "UTC";
+    if (!clientTimezone || clientTimezone === "UTC") {
+      const tzRes = await supabase
+        .from("user_settings")
+        .select("timezone")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (typeof tzRes.data?.timezone === "string" && isValidTimeZone(tzRes.data.timezone)) {
+        timezone = tzRes.data.timezone;
+      }
+    }
     if (typeof message !== "string" || !message.trim()) {
       return NextResponse.json({ error: "消息不能为空" }, { status: 400 });
     }
@@ -335,6 +350,7 @@ export async function runCompanionTurn({
         message,
         locale,
         rawDbHistory.slice(-4),
+        timezone,
       );
       const activeCompaction = memoryEnabled ? compactionState : null;
       const dbHistory = filterUnsummarizedHistory(
@@ -425,14 +441,28 @@ export async function runCompanionTurn({
       });
       const requestId = crypto.randomUUID();
       const generationStartedAt = Date.now();
+      const recentAssistantReplies = rawDbHistory
+        .filter((item: { role: string; content?: string }) => (
+          item.role === "assistant" && typeof item.content === "string" && item.content.trim()
+        ))
+        .slice(-5)
+        .map((item: { content: string }) => item.content);
+      const previousAssistantMessage = recentAssistantReplies.at(-1)
+        ? { content: recentAssistantReplies.at(-1)! }
+        : undefined;
+      let repeatedPhraseHit: string | null = null;
       const generate = (repeat: boolean) => {
         const remainingMs = COMPANION_MODEL_DEADLINE_MS - (Date.now() - generationStartedAt);
         if (remainingMs <= 0) {
           throw Object.assign(new Error("Companion model deadline exceeded"), { code: "MODEL_DEADLINE_EXCEEDED" });
         }
-        const retryInstruction = locale === "zh"
-          ? "上一次生成的回复与 Amara 上一条消息过于相似。请直接回应当前用户，换用新的表达与内容，不要复述上一条消息。"
-          : "The previous generation repeated Amara’s last message. Respond directly to the current user with fresh wording and substance; do not paraphrase that earlier message.";
+        const retryInstruction = repeatedPhraseHit
+          ? (locale === "zh"
+              ? `你最近几轮已经反复使用了「${repeatedPhraseHit}」。请换一种完全不同的自然表达直接回应当前用户，不要再使用「${repeatedPhraseHit}」或重复之前的催促/套话。`
+              : `You have repeated the phrase "${repeatedPhraseHit}" across recent turns. Respond directly to the current user with fresh, natural wording—do NOT reuse "${repeatedPhraseHit}" or repeat the same send-off/nudge again.`)
+          : (locale === "zh"
+              ? "上一次生成的回复与 Amara 上一条消息过于相似。请直接回应当前用户，换用新的表达与内容，不要复述上一条消息。"
+              : "The previous generation repeated Amara’s last message. Respond directly to the current user with fresh wording and substance; do not paraphrase that earlier message.");
         return generateCompanionText({
           messages: repeat
             ? [...messages, { role: "system" as const, content: retryInstruction }]
@@ -444,9 +474,6 @@ export async function runCompanionTurn({
           deadlineMs: remainingMs,
         });
       };
-      const previousAssistantMessage = [...rawDbHistory].reverse().find((item) => (
-        item.role === "assistant" && typeof item.content === "string" && item.content.trim()
-      ));
       const maxBubbles = resolveTurnMaxBubbles({
         persona: companion.persona,
         bubbleSplit: companion.persona_rhythm?.bubble_split ?? null,
@@ -465,9 +492,18 @@ export async function runCompanionTurn({
           maxBubbles,
           persona: companion.persona,
         }),
-        isRepeated: (text) => (
-          previousAssistantMessage ? isNearDuplicateReply(text, previousAssistantMessage.content) : false
-        ),
+        isRepeated: (text) => {
+          if (previousAssistantMessage && isNearDuplicateReply(text, previousAssistantMessage.content)) {
+            repeatedPhraseHit = null;
+            return true;
+          }
+          const phrase = findRepeatedPhraseInRecentReplies(text, recentAssistantReplies, locale);
+          if (phrase) {
+            repeatedPhraseHit = phrase;
+            return true;
+          }
+          return false;
+        },
         review: (text) => reviewContentSafety(text, locale, "output"),
         onError: async (reason) => {
           await releaseTurn();

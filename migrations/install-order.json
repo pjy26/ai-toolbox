@@ -24,5 +24,6 @@
   "migrations/multidimensional_memory_v1.sql",
   "migrations/session_compaction.sql",
   "migrations/continuous_thread.sql",
-  "migrations/knapp_relationship_v1.sql"
+  "migrations/knapp_relationship_v1.sql",
+  "migrations/memory_reliability_v3.sql"
 ]

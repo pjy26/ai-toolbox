@@ -11,6 +11,7 @@ import { isMemoryEnabled } from "@/lib/user-settings";
 import {
   conversationTimeBlock,
   daysSinceLastChat,
+  formatMemoryDateTag,
   lastChatContext,
   normalizeConversationLocale,
   outputLanguageBlock,
@@ -20,7 +21,7 @@ import {
 import { scanWaffoContent } from "@/lib/content-safety";
 import { isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
 import { canAccessConsoleFeature } from "@/lib/access";
-import { normalizeTimeZone } from "@/lib/timezone";
+import { isValidTimeZone, normalizeTimeZone } from "@/lib/timezone";
 import { classifyMemoryCategory } from "@/lib/memory-categories";
 import { formatPeopleForPrompt } from "@/lib/people-records";
 import { formatRecentGreetingHistory, loadTodayDreamHook } from "@/lib/proactive-greeting";
@@ -42,12 +43,25 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({})) as Record<string, unknown>;
   const companionId = typeof body.companion_id === "string" ? body.companion_id : "";
   if (!companionId) return NextResponse.json({ error: "缺少 companion_id" }, { status: 400 });
-  const timezone = normalizeTimeZone(body.timezone);
+  const requestedTimezone = typeof body.timezone === "string" && isValidTimeZone(body.timezone) ? body.timezone : null;
   const locale = normalizeConversationLocale(body.locale);
   const now = new Date();
 
   const supabase = await createRouteHandlerClient();
   const admin = createServerAdminClient();
+  const tzSettingsRes =
+    !requestedTimezone || requestedTimezone === "UTC"
+      ? await supabase.from("user_settings").select("timezone").eq("user_id", user.id).maybeSingle()
+      : { data: null };
+  const savedTimezone =
+    typeof tzSettingsRes.data?.timezone === "string" && isValidTimeZone(tzSettingsRes.data.timezone)
+      ? tzSettingsRes.data.timezone
+      : null;
+  const timezone = normalizeTimeZone(
+    requestedTimezone && requestedTimezone !== "UTC"
+      ? requestedTimezone
+      : savedTimezone || requestedTimezone || "UTC",
+  );
   const richCompanion = await supabase
     .from("companions")
     .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, live_state, last_active_at")
@@ -167,7 +181,7 @@ export async function POST(req: Request) {
         return true;
       })
       .slice(0, 6)
-      .map((s: any) => `- ${s.summary}`)
+      .map((s: any) => `- ${formatMemoryDateTag(s.updated_at || s.created_at, locale, timezone, now)}${s.summary}`)
       .join("\n");
 
     const daysApart = daysSinceLastChat(state.last_message?.created_at || companion.last_active_at, now, timezone);

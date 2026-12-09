@@ -2,6 +2,7 @@
 // 冲突时宁可少记，也不拼接、调和或编造第三条“新事实”。
 
 export const TRANSIENT_MEMORY_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+export const SHORT_TRANSIENT_MEMORY_TTL_MS = 36 * 60 * 60 * 1000;
 export const NEAR_DUPLICATE_THRESHOLD = 0.86;
 
 export type MemoryTextRelation = "exact" | "near" | "conflict" | "distinct";
@@ -92,8 +93,16 @@ function numericSignature(value: string): string[] {
   return normalizeMemoryText(value).match(/\d+(?:\.\d+)?/g) || [];
 }
 
+const ZH_NEGATIVE_OR_ENDED_PATTERN =
+  /不再|不喜欢|不|没有|没|无|讨厌|拒绝|戒掉|停止|结束|已完成|完成了/;
+const EN_NEGATIVE_OR_ENDED_PATTERN =
+  /\b(?:not|never|no\s+longer|don't|doesn't|didn't|won't|can't|cannot|hasn't|haven't|hadn't|dislike|hate|avoid|stopped|quit|ended|finished|done|completed|skipped|already)\b/i;
+
 function hasNegativeOrEndedPolarity(value: string): boolean {
-  return /不再|不喜欢|不|没有|没|无|讨厌|拒绝|戒掉|停止|结束|已完成|完成了/.test(normalizeMemoryText(value));
+  return (
+    ZH_NEGATIVE_OR_ENDED_PATTERN.test(normalizeMemoryText(value)) ||
+    EN_NEGATIVE_OR_ENDED_PATTERN.test(value)
+  );
 }
 
 function sameLengthSingleSubstitution(a: string, b: string): boolean {
@@ -161,21 +170,30 @@ export function dedupeMemoryEntries<T>(
   return kept;
 }
 
+const SHORT_TRANSIENT_MEMORY_PATTERN =
+  /今天|今晚|明天|明早|明晚|昨天|昨晚|\b(?:today|tonight|tomorrow|yesterday|this\s+(?:morning|afternoon|evening))\b/i;
+
 const TRANSIENT_MEMORY_PATTERN =
-  /最近|这几天|这周|本周|今天|昨天|明天|目前|现在|正在|在忙|在赶|准备|打算|加班|考试|失眠|睡眠差|生病|感冒|发烧|咳嗽|生理期|月经|例假|\b(?:recently|these days|this week|today|yesterday|tomorrow|currently|right now|busy|preparing|planning|overtime|exams?|insomnia|sleep deprived|sleeping poorly|sick|ill|fever|cough|menstru\w*|on (?:my|their) period)\b/i;
+  /最近|这几天|这周|本周|今天|今晚|昨天|昨晚|明天|目前|现在|正在|在忙|在赶|准备|打算|加班|考试|失眠|睡眠差|生病|感冒|发烧|咳嗽|生理期|月经|例假|\b(?:recently|these days|this week|today|tonight|yesterday|tomorrow|currently|right now|busy|preparing|planning|overtime|exams?|insomnia|sleep deprived|sleeping poorly|sick|ill|fever|cough|menstru\w*|on (?:my|their) period)\b/i;
 
 /** 过期临时记忆只在召回时隐藏，不做硬删除；无效/未来时间不会被误判为过期。 */
 export function isExpiredTransientMemory(
   text: string,
   timestamp: string | null | undefined,
   now = new Date(),
-  ttlMs = TRANSIENT_MEMORY_TTL_MS,
+  ttlMs?: number,
 ): boolean {
   if (!TRANSIENT_MEMORY_PATTERN.test(text) || !timestamp) return false;
   const updatedAt = Date.parse(timestamp);
   const nowMs = now.getTime();
   if (!Number.isFinite(updatedAt) || !Number.isFinite(nowMs) || updatedAt > nowMs) return false;
-  return nowMs - updatedAt > ttlMs;
+  const effectiveTtl =
+    ttlMs !== undefined
+      ? ttlMs
+      : SHORT_TRANSIENT_MEMORY_PATTERN.test(text)
+        ? SHORT_TRANSIENT_MEMORY_TTL_MS
+        : TRANSIENT_MEMORY_TTL_MS;
+  return nowMs - updatedAt > effectiveTtl;
 }
 
 /** 数组合并也遵守文本去重/冲突规则；非字符串值仅做稳定的 JSON 完全去重。 */

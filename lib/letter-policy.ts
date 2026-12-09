@@ -23,6 +23,8 @@ export type LetterMilestoneConfig = {
  * later without changing table or API contracts. Only one new milestone is
  * considered per automatic candidate run.
  */
+export const LETTER_MILESTONE_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
+
 export const LETTER_MILESTONES: readonly LetterMilestoneConfig[] = [
   { key: "getting-acquainted", minimumStage: 12, minimumKnappStage: "initiating", minimumUserMessages: 4, minimumSubstantiveUserMessages: 2, minimumContextRecords: 0 },
   { key: "growing-familiar", minimumStage: 30, minimumKnappStage: "experimenting", minimumUserMessages: 10, minimumSubstantiveUserMessages: 4, minimumContextRecords: 1 },
@@ -230,11 +232,11 @@ export function selectLongTermCallbackMemories(
   now = new Date(),
 ): {
   longTermCallbacks: Array<{ id: string; text: string; ageDays: number }>;
-  recentMemories: Array<{ id: string; text: string }>;
+  recentMemories: Array<{ id: string; text: string; ageDays: number }>;
 } {
   const nowMs = now.getTime();
   const older: Array<{ id: string; text: string; ageDays: number; importance: number }> = [];
-  const recent: Array<{ id: string; text: string; importance: number }> = [];
+  const recent: Array<{ id: string; text: string; ageDays: number; importance: number }> = [];
 
   for (const item of candidates) {
     const clean = item.text.trim();
@@ -245,7 +247,7 @@ export function selectLongTermCallbackMemories(
     if (ageDays >= 7) {
       older.push({ id: item.id, text: clean, ageDays, importance });
     } else {
-      recent.push({ id: item.id, text: clean, importance });
+      recent.push({ id: item.id, text: clean, ageDays, importance });
     }
   }
 
@@ -261,7 +263,7 @@ export function selectLongTermCallbackMemories(
 
   return {
     longTermCallbacks: older.slice(0, 4).map(({ id, text, ageDays }) => ({ id, text, ageDays })),
-    recentMemories: recent.slice(0, 4).map(({ id, text }) => ({ id, text })),
+    recentMemories: recent.slice(0, 4).map(({ id, text, ageDays }) => ({ id, text, ageDays })),
   };
 }
 

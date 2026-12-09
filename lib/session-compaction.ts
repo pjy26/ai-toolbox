@@ -131,14 +131,14 @@ export function buildSessionCompactionPrompt(locale: "en" | "zh"): string {
     return `Compress the earlier part of this ongoing conversation with Amara into one concise paragraph (50–100 words, plain text, no headings or bullet lists).
 Capture ONLY:
 1) Emotional progression and main topics discussed so far in this session;
-2) Active scene props, actions, or small promises mentioned in this session (e.g., "Amara brewed chamomile tea", "agreed to keep tonight quiet") so future replies never contradict them;
+2) Concrete user-shared facts, plans, or small agreements mentioned in this session (e.g., "agreed to keep tonight quiet", "skipped the pastry") so future replies stay consistent—never invent physical activities for Amara;
 3) Any open thread not yet resolved.
 Strictly summarize supplied lines; never invent facts or add commentary.`;
   }
   return `请将本场正在进行的对话前段压缩为一段精炼连贯的纯文本《前情提要》（80–160 字，不要标题、不要分点列表）。
 只保留三件事：
 1）本场对话的情绪变化脉络与聊过的主线；
-2）本场对话里提过的场景动作、物品或小约定（如"刚泡了热麦茶""说好今晚安静待着"），供后续保持前后一致不穿帮；
+2）本场对话里用户提到的具体事实、计划或小约定（如“说好今晚安静待着”“跳过了糕点”），供后续保持前后一致——绝不替 Amara 编造现实物理动作；
 3）还没收尾的话头。
 严格忠于提供的对话原文，绝不编造未出现的事实，不加评价。`;
 }

@@ -222,7 +222,10 @@ const CARE_TEXT_PATTERN =
   /过敏|失眠|睡不好|睡不着|熬夜|胃痛|胃疼|胃不舒服|肠胃|生理期|月经|例假|姨妈|生病|感冒|发烧|头疼|头痛|偏头痛|受伤|手术|别提|不要提|不喜欢被|讨厌被|不想聊|雷区|边界|安慰我|哄我|倾听|别说教|不要讲道理|别给建议|先听我说|社恐|耗神|压力大时|难过时|崩溃时|\ballerg|\binsomnia|\bsleep(?:ing)?\s+poorly|\bstomach|\bperiod\b|\bmenstru|\bmigraine|\bboundary|\bboundaries|\bdon't\s+(?:like\s+being|want\s+to\s+talk|mention|give\s+advice|lecture)|\bplease\s+(?:just\s+listen|don't\s+suggest)|\bwhen\s+I(?:'m|\s+am)\s+(?:sad|upset|stressed|overwhelmed|tired)|\bdrains?\s+my\s+energy/i;
 
 const ONGOING_TEXT_PATTERN =
-  /最近|这几天|这周|本周|这个月|下周|下个月|正在|在忙|在赶|准备|打算|计划|备考|考试|答辩|面试|搬家|出差|加班|项目|恢复期|\b(?:recently|these\s+days|this\s+week|this\s+month|next\s+week|next\s+month|currently|working\s+on|preparing\s+for|planning\s+to|studying\s+for|interview|exam|moving|recovering)\b/i;
+  /最近|这几天|这周|本周|这个月|下周|下个月|今晚|明天|正在|在忙|在赶|准备|打算|计划|备考|考试|答辩|面试|搬家|出差|加班|项目|恢复期|\b(?:recently|these\s+days|this\s+week|this\s+month|next\s+week|next\s+month|tonight|tomorrow|this\s+evening|currently|working\s+on|preparing\s+for|planning\s+to|plans?|studying\s+for|interview|exam|presentation|moving|recovering)\b/i;
+
+const SLEEP_ROUTINE_PATTERN =
+  /睡眠|早睡|晚睡|作息|午睡|入睡|就寝|\b(?:sleep\s+plan|bedtime|sleep\s+schedule|sleep\s+routine|wake\s+up)\b/i;
 
 const INTEREST_TEXT_PATTERN =
   /爱好|兴趣|喜欢看|爱看|喜欢听|爱听|喜欢玩|爱玩|喜欢画|摄影|音乐|电影|剧|书|小说|动漫|游戏|旅行|旅游|爬山|跑步|健身|弹琴|吉他|钢琴|画画|养猫|养狗|宠物|\b(?:hobby|hobbies|music|band|song|movie|film|series|show|book|reading|novel|anime|game|gaming|travel|photography|hiking|running|gym|guitar|piano|painting|drawing|cat|dog|pet)\b/i;
@@ -264,6 +267,7 @@ export function classifyMemoryCategory(memory: ClassifiableMemory): MemoryCatego
     if (matchesAnyPrefix(key, BACKGROUND_KEY_PREFIXES)) return "background";
     if (key.startsWith("preference.") || key.startsWith("preferences.")) {
       if (CARE_TEXT_PATTERN.test(text)) return "care";
+      if (SLEEP_ROUTINE_PATTERN.test(text)) return "lifestyle";
       if (INTEREST_TEXT_PATTERN.test(text)) return "interests";
       return "lifestyle";
     }
@@ -276,6 +280,7 @@ export function classifyMemoryCategory(memory: ClassifiableMemory): MemoryCatego
   }
   if (section === "preferences") {
     if (CARE_TEXT_PATTERN.test(text)) return "care";
+    if (SLEEP_ROUTINE_PATTERN.test(text)) return "lifestyle";
     if (INTEREST_TEXT_PATTERN.test(text)) return "interests";
     return "lifestyle";
   }
@@ -283,6 +288,7 @@ export function classifyMemoryCategory(memory: ClassifiableMemory): MemoryCatego
   // Natural-language fallback for legacy summaries or unprefixed keys
   if (CARE_TEXT_PATTERN.test(text)) return "care";
   if (ONGOING_TEXT_PATTERN.test(text)) return "ongoing";
+  if (SLEEP_ROUTINE_PATTERN.test(text)) return "lifestyle";
   if (INTEREST_TEXT_PATTERN.test(text)) return "interests";
   if (LIFESTYLE_TEXT_PATTERN.test(text)) return "lifestyle";
   if (BACKGROUND_TEXT_PATTERN.test(text)) return "background";

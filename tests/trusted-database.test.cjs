@@ -714,3 +714,78 @@ test("knapp_relationship_v1 protects server-owned relationship columns, audit ta
     await db.close();
   }
 });
+
+test("memory_reliability_v3 retires supersede_keys without excluding turns and freezes published dreams and letters", async () => {
+  const db = await createContinuousTestDb(true);
+  const rows = async (q, params = []) => (await db.query(q, params)).rows;
+  const one = async (q, params = []) => (await rows(q, params))[0];
+  try {
+    const { user, companion } = await seedRelationship(db, "v3@example.test");
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='memory_reliability_v3'")).n, 1);
+
+    // 1) Seed an initial fact, then supersede it on a later turn without excluding the earlier turn.
+    const t1 = randomUUID(), l1 = randomUUID();
+    const b1 = (await one("select begin_companion_turn($1,$2,$3,null,'The talk is tomorrow.','en',$4) as r", [t1, user, companion, l1])).r;
+    await db.query("select finish_companion_turn($1,$2,'good luck')", [t1, l1]);
+    const job1 = await one("select * from claim_memory_turn($1)", [t1]);
+    await db.query("select apply_turn_memory($1,$2,$3)", [
+      t1,
+      job1.job_lease,
+      JSON.stringify({
+        facts: [{ key: "ongoing.talk_pending", quote: "The talk is tomorrow.", summary: "Talk is scheduled for tomorrow", importance: 4 }],
+        people: [],
+      }),
+    ]);
+
+    const t2 = randomUUID(), l2 = randomUUID();
+    await one("select begin_companion_turn($1,$2,$3,$4,'The talk went great!','en',$5) as r", [t2, user, companion, b1.session_id, l2]);
+    await db.query("select finish_companion_turn($1,$2,'glad to hear it')", [t2, l2]);
+    const job2 = await one("select * from claim_memory_turn($1)", [t2]);
+    await db.query("select apply_turn_memory($1,$2,$3)", [
+      t2,
+      job2.job_lease,
+      JSON.stringify({
+        facts: [{ key: "ongoing.talk_outcome", quote: "The talk went great!", summary: "Talk went great", importance: 3 }],
+        supersede_keys: ["ongoing.talk_pending"],
+        people: [],
+      }),
+    ]);
+
+    assert.equal((await rows("select id from memory_summaries where companion_id=$1 and memory_key='ongoing.talk_pending'", [companion])).length, 0);
+    assert.equal((await rows("select id from memory_summaries where companion_id=$1 and memory_key='ongoing.talk_outcome'", [companion])).length, 1);
+    assert.equal((await one("select status from memory_versions where companion_id=$1 and memory_key='ongoing.talk_pending'", [companion])).status, "superseded");
+    assert.equal((await one("select excluded from chat_turns where id=$1", [t1])).excluded, false, "Superseding completed fact must not exclude historical chat turn");
+
+    // 2) Published dream_entries freeze title/content/local_date while permitting engaged_at & soft delete.
+    const dreamId = (await one(
+      "insert into dream_entries(companion_id,local_date,timezone,title,content,status,generated_at) values($1,'2026-12-08','UTC','Frozen Dream','Original dream prose that must stay immutable.','published',now()) returning id",
+      [companion],
+    )).id;
+    await assert.rejects(
+      db.query("update dream_entries set title='Mutated Title' where id=$1", [dreamId]),
+      /immutable/i,
+    );
+    await assert.rejects(
+      db.query("update dream_entries set content='Rewritten prose' where id=$1", [dreamId]),
+      /immutable/i,
+    );
+    await db.query("update dream_entries set engaged_at=now() where id=$1", [dreamId]);
+    await db.query("update dream_entries set status='deleted' where id=$1", [dreamId]);
+    assert.equal((await one("select status from dream_entries where id=$1", [dreamId])).status, "deleted");
+
+    // 3) Published letters freeze title/content while permitting read_at, user_reply, and soft delete.
+    const letterId = (await one(
+      "insert into letters(companion_id,user_id,title,content,locale,relationship_stage,milestone_key,status,generated_at) values($1,$2,'Frozen Letter','Original letter body that must stay unchanged for the reader.','en',25,'getting-acquainted','published',now()) returning id",
+      [companion, user],
+    )).id;
+    await assert.rejects(
+      db.query("update letters set title='Changed Letter Title' where id=$1", [letterId]),
+      /immutable/i,
+    );
+    await db.query("update letters set read_at=now(), user_reply='Thank you' where id=$1", [letterId]);
+    await db.query("update letters set status='deleted' where id=$1", [letterId]);
+    assert.equal((await one("select status from letters where id=$1", [letterId])).status, "deleted");
+  } finally {
+    await db.close();
+  }
+});
