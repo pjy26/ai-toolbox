@@ -21,6 +21,7 @@ type TodayMeta = {
   liveState: Record<string, unknown> | null;
   hasEarlierDreams: boolean;
   unreadLettersCount: number;
+  todayMemoriesTotal?: number;
 };
 
 type HomeResponse = {
@@ -177,12 +178,17 @@ function DashboardContent({ data }: { data: HomeResponse }) {
 
         <section className="border-b border-[#ded7cc] py-8 sm:py-9">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="text-xs font-medium text-[#817a70]">{copy.remembered}</h2>
+            <h2 className="text-xs font-medium text-[#817a70]">
+              {copy.remembered}
+              {(today?.todayMemoriesTotal ?? recentMemories.length) > 0
+                ? ` · ${today?.todayMemoriesTotal ?? recentMemories.length}`
+                : ""}
+            </h2>
             <Link href="/memories" className="min-h-10 py-2 text-xs font-medium text-[#923f30] hover:underline">{copy.review}</Link>
           </div>
           {recentMemories.length > 0 ? (
             <ul className="mt-2 divide-y divide-[#e4ddd3]">
-              {recentMemories.slice(0, 4).map((memory) => {
+              {recentMemories.slice(0, 10).map((memory) => {
                 const catId = memory.category || classifyMemoryCategory(memory);
                 const catLabel = getMemoryCategoryMeta(catId)[locale].shortTitle;
                 return (

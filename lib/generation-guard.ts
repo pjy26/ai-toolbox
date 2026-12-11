@@ -7,20 +7,30 @@ function limit(name: string, fallback: number) {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+export type GenerationGuardScope = "interactive" | "background";
+
 /** Durable fairness controls, not a lifetime free-message quota. */
 export async function withGenerationGuard(
   userId: string,
   run: () => Promise<Response>,
   client: GuardClient = createServerAdminClient(),
+  scope: GenerationGuardScope = "interactive",
 ): Promise<Response> {
   const token = crypto.randomUUID();
+  // Reserve headroom for live interactive chat above background workers (memory,
+  // compaction, persona calibration) so background tasks yield before live chat 429s.
+  const userLimit =
+    scope === "background"
+      ? limit("GENERATION_BACKGROUND_USER_PER_MINUTE", 24)
+      : limit("GENERATION_USER_PER_MINUTE", 36);
+  const concurrency = scope === "background" ? 3 : 5;
   let result;
   try {
     result = await client.rpc("acquire_generation_slot", {
       p_user_id: userId, p_token: token,
-      p_user_limit: limit("GENERATION_USER_PER_MINUTE", 12),
+      p_user_limit: userLimit,
       p_global_limit: limit("GENERATION_GLOBAL_PER_MINUTE", 240),
-      p_concurrency: 2,
+      p_concurrency: concurrency,
     });
   } catch {
     result = { error: true, data: null };

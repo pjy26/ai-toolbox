@@ -294,6 +294,7 @@ export async function maybeCompactSessionHistory({
       return new Response(null, { status: 204 });
     },
     admin,
+    "background",
   );
   if (!guarded.ok || !nextSummary) return "skipped";
 

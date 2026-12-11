@@ -22,7 +22,8 @@ import { getLocalDateAndHour } from "./timezone";
 import { invalidateCompanionSuggestionCache } from "./suggestion-cache-invalidation";
 import { isPureFillerMessage } from "./memory-retrieval";
 import { daysSinceLastChat } from "./conversation-context";
-import { classifyMemoryPair, findMemoryTextMatch } from "./memory-reliability";
+import { classifyMemoryPair, findMemoryTextMatch, memoryTextSimilarity } from "./memory-reliability";
+import { classifyMemoryCategory } from "./memory-categories";
 import { cosineSimilarity, parseVector } from "./dream-materials";
 import {
   advanceKnappRelationshipState,
@@ -59,15 +60,36 @@ export function resolveDeduplicatedFactKey(
     return candidate.key;
   }
 
+  const candidateCategory = classifyMemoryCategory({
+    summary: candidate.summary,
+    memory_key: candidate.key,
+  });
   let bestKey: string | null = null;
   let bestScore = -1;
 
   for (const existing of existingFacts) {
     if (!existing.key || claimedKeys.has(existing.key)) continue;
+    const existingCategory = classifyMemoryCategory({
+      summary: existing.summary,
+      memory_key: existing.key,
+    });
+    const sameCategory = candidateCategory === existingCategory;
     const relation = classifyMemoryPair(candidate.summary, existing.summary);
     if (relation === "exact") return existing.key;
-    if (relation === "near" || relation === "conflict") {
-      if (bestScore < 1) {
+    if (relation === "near") {
+      const sim = memoryTextSimilarity(candidate.summary, existing.summary);
+      if ((sameCategory || sim >= 0.85) && bestScore < 1) {
+        bestScore = 1;
+        bestKey = existing.key;
+      }
+      continue;
+    }
+    if (relation === "conflict") {
+      // Never remap a conflict across distinct memory categories (e.g. an ongoing
+      // meal plan overwriting a care/mood constraint), and require substantial
+      // topic overlap beyond shared dates or generic phrasing.
+      const sim = memoryTextSimilarity(candidate.summary, existing.summary);
+      if (sameCategory && sim >= 0.65 && bestScore < 1) {
         bestScore = 1;
         bestKey = existing.key;
       }
@@ -76,7 +98,8 @@ export function resolveDeduplicatedFactKey(
     if (candidate.embedding) {
       const existingVec = parseVector(existing.embedding);
       const sim = existingVec ? cosineSimilarity(candidate.embedding, existingVec) : null;
-      if (sim !== null && sim >= FACT_SEMANTIC_DEDUP_THRESHOLD && sim > bestScore) {
+      const threshold = sameCategory ? FACT_SEMANTIC_DEDUP_THRESHOLD : 0.9;
+      if (sim !== null && sim >= threshold && sim > bestScore) {
         bestScore = sim;
         bestKey = existing.key;
       }
@@ -115,11 +138,25 @@ function formatExtractionCurrentDate(date: Date, timezone: string): string {
   return `${localDate} (${weekday})`;
 }
 
-export async function processMemoryTurn(turnId: string | null = null) {
+export async function processMemoryTurn(
+  turnId: string | null = null,
+  companionId: string | null = null,
+) {
   const db = createServerAdminClient();
-  const { data, error } = await db.rpc("claim_memory_turn", { p_id: turnId });
-  if (error) throw Error("Could not claim memory task");
-  const turn = data?.[0];
+  let claim = companionId
+    ? await db.rpc("claim_companion_memory_turn", { p_companion: companionId })
+    : await db.rpc("claim_memory_turn", { p_id: turnId });
+  if (
+    companionId &&
+    claim.error &&
+    (claim.error.code === "42883" ||
+      claim.error.code === "PGRST202" ||
+      /does not exist|schema cache/i.test(claim.error.message || ""))
+  ) {
+    claim = await db.rpc("claim_memory_turn", { p_id: turnId });
+  }
+  if (claim.error) throw Error("Could not claim memory task");
+  const turn = claim.data?.[0];
   if (!turn) return "idle";
   try {
     const pref = await db
@@ -313,6 +350,7 @@ export async function processMemoryTurn(turnId: string | null = null) {
           return new Response(null, { status: 204 });
         },
         db,
+        "background",
       );
       if (guarded.status === 429) {
         const deferred = await db
@@ -551,4 +589,30 @@ export async function processMemoryTurn(turnId: string | null = null) {
     });
     return "failed";
   }
+}
+
+/**
+ * Drains a companion's pending memory turns in strict FIFO order so an earlier
+ * deferred or missed turn can never head-of-line deadlock newer turns.
+ */
+export async function drainCompanionMemoryTurns(
+  companionId: string,
+  fallbackTurnId: string | null = null,
+  options?: { maxTurns?: number; timeBudgetMs?: number },
+): Promise<{ processed: number; lastStatus: string }> {
+  const maxTurns = Math.max(1, options?.maxTurns ?? 3);
+  const timeBudgetMs = Math.max(1_000, options?.timeBudgetMs ?? 18_000);
+  const startedAt = Date.now();
+  let processed = 0;
+  let lastStatus = "idle";
+
+  for (let i = 0; i < maxTurns; i += 1) {
+    if (i > 0 && Date.now() - startedAt >= timeBudgetMs) break;
+    const status = await processMemoryTurn(i === 0 ? fallbackTurnId : null, companionId);
+    lastStatus = status;
+    if (status === "idle" || status === "deferred") break;
+    processed += 1;
+  }
+
+  return { processed, lastStatus };
 }

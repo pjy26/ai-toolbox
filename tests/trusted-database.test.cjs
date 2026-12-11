@@ -785,6 +785,35 @@ test("memory_reliability_v3 retires supersede_keys without excluding turns and f
     await db.query("update letters set read_at=now(), user_reply='Thank you' where id=$1", [letterId]);
     await db.query("update letters set status='deleted' where id=$1", [letterId]);
     assert.equal((await one("select status from letters where id=$1", [letterId])).status, "deleted");
+
+    // 4) memory_reliability_v4: companion-scoped FIFO claim drains older pending turns without head-of-line deadlock.
+    assert.equal((await one("select count(*)::int n from amara_schema_versions where version='memory_reliability_v4'")).n, 1);
+    await db.exec("set role authenticated");
+    await assert.rejects(
+      db.query("select * from claim_companion_memory_turn($1)", [companion]),
+      /permission denied/,
+    );
+    await db.exec("reset role;set role service_role");
+
+    const t3 = randomUUID(), l3 = randomUUID();
+    const t4 = randomUUID(), l4 = randomUUID();
+    await one("select begin_companion_turn($1,$2,$3,$4,'Older pending turn','en',$5) as r", [t3, user, companion, b1.session_id, l3]);
+    await db.query("select finish_companion_turn($1,$2,'reply 3')", [t3, l3]);
+    await one("select begin_companion_turn($1,$2,$3,$4,'Newer pending turn','en',$5) as r", [t4, user, companion, b1.session_id, l4]);
+    await db.query("select finish_companion_turn($1,$2,'reply 4')", [t4, l4]);
+
+    // Legacy single-turn claim on t4 would stall behind t3, whereas companion-scoped claim drains t3 first, then t4.
+    assert.equal((await rows("select * from claim_memory_turn($1)", [t4])).length, 0);
+    const claimedFirst = await one("select * from claim_companion_memory_turn($1)", [companion]);
+    assert.equal(claimedFirst.id, t3);
+    // While t3 is running, companion-scoped claim must preserve FIFO ordering and return nothing.
+    assert.equal((await rows("select * from claim_companion_memory_turn($1)", [companion])).length, 0);
+    await db.query("select apply_turn_memory($1,$2,$3)", [t3, claimedFirst.job_lease, JSON.stringify({ facts: [], people: [] })]);
+
+    const claimedSecond = await one("select * from claim_companion_memory_turn($1)", [companion]);
+    assert.equal(claimedSecond.id, t4);
+    await db.query("select apply_turn_memory($1,$2,$3)", [t4, claimedSecond.job_lease, JSON.stringify({ facts: [], people: [] })]);
+    assert.equal((await rows("select * from claim_companion_memory_turn($1)", [companion])).length, 0);
   } finally {
     await db.close();
   }

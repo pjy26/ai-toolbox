@@ -362,7 +362,7 @@ export async function loadCompanionContext(
             observedCareLines.push(`${locale === "en" ? "- Care note:" : "- 【相处与照顾】"}${clean}`);
           }
         }
-      } else if (cat === "ongoing" && ongoingLines.length < 3) {
+      } else if (cat === "ongoing" && ongoingLines.length < 5) {
         if (tryClaim(clean)) {
           ongoingLines.push(`- ${shortDateTag(row.updated_at || row.created_at, locale, timezone, now)}${clean}`);
         }
@@ -376,7 +376,7 @@ export async function loadCompanionContext(
       ? rawProfile.ongoing_matters.filter((item: unknown): item is string => typeof item === "string" && Boolean(item.trim()))
       : [];
     for (const item of legacyOngoingRaw) {
-      if (ongoingLines.length >= 3) break;
+      if (ongoingLines.length >= 5) break;
       if (tryClaim(item)) {
         ongoingLines.push(`- ${item.trim()}`);
       }

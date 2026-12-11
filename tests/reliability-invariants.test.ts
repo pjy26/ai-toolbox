@@ -19,9 +19,10 @@ import {
   conversationTimeBlock,
   formatMemoryDateTag,
 } from "../lib/conversation-context";
-import { buildLoverStaticPrompt } from "../lib/amara-prompt";
+import { buildLoverStatePrompt, buildLoverStaticPrompt } from "../lib/amara-prompt";
 import { selectDreamMemories } from "../lib/dream-materials";
-import { buildGentleRhythmBand } from "../lib/chronicles";
+import { buildGentleRhythmBand, buildTideClock } from "../lib/chronicles";
+import { withGenerationGuard } from "../lib/generation-guard";
 
 test("isGroundedEvidence accepts declarative clauses joined by coordinating conjunctions while blocking negation and hypotheticals", () => {
   const en = "My shoulders felt stiff so I stretched for ten minutes and I skipped dessert today.";
@@ -312,4 +313,145 @@ test("Chronicles Gentle Rhythm Band clamps to companion creation date and never 
   assert.equal(rhythm.quietDaysCount, 1);
   assert.doesNotMatch(rhythm.summary, /this month/i);
   assert.match(rhythm.summary, /past 4 days/i);
+});
+
+test("Date-stripped memory matching prevents unrelated cross-category overwrites while allowing genuine numeric updates", () => {
+  // Unrelated Chinese memories sharing only a date prefix must NOT be classified as conflict
+  assert.equal(
+    classifyMemoryPair(
+      "计划2026年12月12日周六去吃火锅",
+      "2026年12月11日感到有点累，心情有点丧",
+    ),
+    "distinct",
+  );
+  // Genuine same-topic numeric update IS still classified as conflict
+  assert.equal(
+    classifyMemoryPair(
+      "上班单程通勤需要2小时",
+      "上班单程通勤需要1.5小时",
+    ),
+    "conflict",
+  );
+
+  // resolveDeduplicatedFactKey refuses to overwrite care.mood_low with ongoing.hotpot_plan
+  const existing = [
+    {
+      key: "care.mood_low",
+      summary: "2026年12月11日感到有点累，心情有点丧",
+      embedding: null,
+    },
+    {
+      key: "lifestyle.commute",
+      summary: "上班单程通勤需要1.5小时",
+      embedding: null,
+    },
+  ];
+  assert.equal(
+    resolveDeduplicatedFactKey(
+      {
+        key: "ongoing.hotpot_plan",
+        summary: "计划2026年12月12日周六去吃火锅",
+        embedding: null,
+      },
+      existing,
+    ),
+    "ongoing.hotpot_plan",
+  );
+  assert.equal(
+    resolveDeduplicatedFactKey(
+      {
+        key: "lifestyle.commute_updated",
+        summary: "上班单程通勤需要2小时",
+        embedding: null,
+      },
+      existing,
+    ),
+    "lifestyle.commute",
+  );
+});
+
+test("isGroundedEvidence supports Chinese contrastive corrections and retrospective memories do not expire at 36h", () => {
+  const correction = "对了，昨天说的学做川菜失败两次，其实第二次不是辣椒放多了，是火太大了，糊了。你记一下，别记错了。";
+  assert.equal(isGroundedEvidence("其实第二次不是辣椒放多了，是火太大了，糊了", correction), true);
+  assert.equal(isGroundedEvidence("是火太大了，糊了", correction), true);
+  // Negated claim ("I never said...") must remain blocked
+  assert.equal(isGroundedEvidence("我住在波士顿", "我没说过我住在波士顿。"), false);
+
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  // Retrospective report from 48h ago must NOT expire at 36h
+  assert.equal(
+    isExpiredTransientMemory("Completed a quiet walk this morning without a phone.", "2026-12-08T10:00:00.000Z", now),
+    false,
+  );
+  assert.equal(
+    isExpiredTransientMemory("昨天学做川菜失败了两次", "2026-12-08T10:00:00.000Z", now),
+    false,
+  );
+  // Forward-looking same-day item still expires after 36h
+  assert.equal(
+    isExpiredTransientMemory("今天要和同事去吃午饭", "2026-12-08T10:00:00.000Z", now),
+    true,
+  );
+});
+
+test("Distress cue encourages gentle check-in on ongoing burdens, Day-1 Chronicles avoids habitual claims, and interactive guard reserves headroom", async () => {
+  const zhState = buildLoverStatePrompt({
+    locale: "zh",
+    persona: "gentle",
+    companion_gender: "女",
+    nickname: "小晚",
+    companion_name: "Amara",
+    current_time: "2026-12-11 Friday",
+    last_chat_context: "刚刚聊过",
+    emotion_state: null,
+    user_profile: "",
+    memory_summaries: "",
+    ongoing_text: "- 最近通勤时间拉长到两小时",
+    distress_mode: true,
+  });
+  assert.match(zhState, /近期在忙的事/);
+  assert.match(zhState, /开放式关心/);
+
+  // Day-1 and Day-2 accounts must not claim multi-day habitual patterns
+  const day1Now = new Date("2026-12-11T04:00:00.000Z");
+  const day1Timestamps = [
+    "2026-12-11T01:00:00.000Z",
+    "2026-12-11T01:05:00.000Z",
+    "2026-12-11T01:10:00.000Z",
+    "2026-12-11T01:15:00.000Z",
+  ];
+  const tideDay1 = buildTideClock(day1Timestamps, "Asia/Shanghai", "zh", day1Now);
+  assert.match(tideDay1.caption, /最初几页/);
+
+  const rhythmDay2 = buildGentleRhythmBand(
+    day1Timestamps,
+    new Map(),
+    "Asia/Shanghai",
+    "zh",
+    30,
+    day1Now,
+    "2026-12-10T01:00:00.000Z",
+  );
+  assert.equal(rhythmDay2.days.length, 2);
+  assert.match(rhythmDay2.summary, /最初几天/);
+
+  // Interactive generation guard must request strictly higher limits than background workers
+  const calls: Array<{ p_user_limit: number; p_concurrency: number }> = [];
+  const fakeClient = {
+    async rpc(name: string, args: Record<string, unknown>) {
+      if (name === "acquire_generation_slot") {
+        calls.push({
+          p_user_limit: Number(args.p_user_limit),
+          p_concurrency: Number(args.p_concurrency),
+        });
+        return { data: { allowed: true }, error: null };
+      }
+      return { data: null, error: null };
+    },
+  };
+  await withGenerationGuard("u1", async () => new Response(null, { status: 204 }), fakeClient, "interactive");
+  await withGenerationGuard("u1", async () => new Response(null, { status: 204 }), fakeClient, "background");
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].p_user_limit > calls[1].p_user_limit);
+  assert.ok(calls[0].p_concurrency > calls[1].p_concurrency);
 });

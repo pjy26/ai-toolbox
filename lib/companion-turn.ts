@@ -2,7 +2,7 @@ import { after, NextResponse } from "next/server";
 import { getMembershipStatus } from "@/lib/auth";
 import { withGenerationGuard } from "@/lib/generation-guard";
 import { createServerAdminClient } from "@/lib/supabase";
-import { processMemoryTurn } from "@/lib/memory-worker";
+import { drainCompanionMemoryTurns } from "@/lib/memory-worker";
 import { matchCompanionPersona } from "@/lib/persona-matching";
 import { resolveKnappRelationshipState } from "@/lib/knapp-relationship";
 import { normalizeConversationLocale } from "@/lib/conversation-context";
@@ -531,7 +531,7 @@ export async function runCompanionTurn({
       after(async () => {
         if (!ephemeralMode) {
           try {
-            await processMemoryTurn(turnId);
+            await drainCompanionMemoryTurns(companion_id, turnId);
           } catch {
             console.warn("[memory] task remains queued");
           }
@@ -582,8 +582,11 @@ export async function runCompanionTurn({
       if (companion.relationship_type === "lover" && !companion.persona_locked_at && !ephemeralMode) {
         after(async () => {
           try {
-            await withGenerationGuard(userId, () =>
-              matchCompanionPersona(supabase, userId, companion.id, undefined, admin),
+            await withGenerationGuard(
+              userId,
+              () => matchCompanionPersona(supabase, userId, companion.id, undefined, admin),
+              admin,
+              "background",
             );
           } catch {
             console.warn("[persona] background rhythm calibration unavailable");

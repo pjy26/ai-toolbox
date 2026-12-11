@@ -33,9 +33,17 @@ export function normalizeMemoryText(value: string): string {
     .trim();
 }
 
-// 只去掉明显的语气/程度修饰，不去掉会改变事实含义的词。
+// 去掉显式日期/星期标签，避免同一周内毫不相干的两条短记忆因为共享 "2026年12月1X日" 撞出高相似度。
+const DATE_ANCHOR_NOISE_PATTERN =
+  /\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{2}-\d{2}|(?:星期|周)[一二三四五六日天]|\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,?\s*\d{4})?\b/gi;
+
+function stripDateAnchors(value: string): string {
+  return value.replace(DATE_ANCHOR_NOISE_PATTERN, " ").trim();
+}
+
+// 只去掉明显的语气/程度修饰和日期前缀，不去掉会改变事实含义的词。
 function comparisonText(value: string): string {
-  return normalizeMemoryText(value).replace(/非常|特别|比较|真的|有点|有些|很|挺/g, "");
+  return normalizeMemoryText(stripDateAnchors(value)).replace(/非常|特别|比较|真的|有点|有些|很|挺/g, "");
 }
 
 function levenshteinDistance(a: string, b: string): number {
@@ -90,7 +98,7 @@ export function memoryTextSimilarity(a: string, b: string): number {
 }
 
 function numericSignature(value: string): string[] {
-  return normalizeMemoryText(value).match(/\d+(?:\.\d+)?/g) || [];
+  return normalizeMemoryText(stripDateAnchors(value)).match(/\d+(?:\.\d+)?/g) || [];
 }
 
 const ZH_NEGATIVE_OR_ENDED_PATTERN =
@@ -170,8 +178,10 @@ export function dedupeMemoryEntries<T>(
   return kept;
 }
 
+// Only forward-looking / same-day scheduled items expire on the 36h short TTL;
+// retrospective mentions ("yesterday", "this morning") keep the standard 14-day window.
 const SHORT_TRANSIENT_MEMORY_PATTERN =
-  /今天|今晚|明天|明早|明晚|昨天|昨晚|\b(?:today|tonight|tomorrow|yesterday|this\s+(?:morning|afternoon|evening))\b/i;
+  /今天是|今天要|今晚|明早|明晚|明天要|\b(?:is\s+today|is\s+tomorrow|tonight|today's\s+plan|this\s+evening)\b/i;
 
 const TRANSIENT_MEMORY_PATTERN =
   /最近|这几天|这周|本周|今天|今晚|昨天|昨晚|明天|目前|现在|正在|在忙|在赶|准备|打算|加班|考试|失眠|睡眠差|生病|感冒|发烧|咳嗽|生理期|月经|例假|\b(?:recently|these days|this week|today|tonight|yesterday|tomorrow|currently|right now|busy|preparing|planning|overtime|exams?|insomnia|sleep deprived|sleeping poorly|sick|ill|fever|cough|menstru\w*|on (?:my|their) period)\b/i;

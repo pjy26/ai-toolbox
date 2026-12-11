@@ -69,15 +69,17 @@ export function buildTideClock(
   const zone = normalizeTimeZone(timezone);
   const cutoffMs = now.getTime() - 30 * 86_400_000;
   const hours = Array.from({ length: 24 }, () => 0);
+  const activeDates = new Set<string>();
   let total = 0;
 
   for (const raw of messageTimestamps) {
     if (!raw) continue;
     const ms = Date.parse(raw);
     if (!Number.isFinite(ms) || ms < cutoffMs || ms > now.getTime() + 60_000) continue;
-    const { hour } = getLocalDateAndHour(new Date(ms), zone);
+    const { localDate, hour } = getLocalDateAndHour(new Date(ms), zone);
     if (hour >= 0 && hour < 24) {
       hours[hour] += 1;
+      activeDates.add(localDate);
       total += 1;
     }
   }
@@ -86,7 +88,7 @@ export function buildTideClock(
   const weights = hours.map((c) => (c === 0 ? 0 : Number((0.22 + 0.78 * (c / maxCount)).toFixed(3))));
 
   let caption: string;
-  if (total < 3) {
+  if (total < 3 || activeDates.size < 3) {
     caption =
       locale === "zh"
         ? "刚写下最初几页，等我们多聊几天，表盘会慢慢显出只属于我们的相遇时辰。"
@@ -218,6 +220,11 @@ export function buildGentleRhythmBand(
       locale === "zh"
         ? "这是一条不设打卡、也不催促的陪伴节律带——想说话时来，忙碌时安心留白就好。"
         : "A quiet rhythm band with no streaks and no pressure—drop in when you feel like talking, rest whenever life gets full.";
+  } else if (days.length < 3) {
+    summary =
+      locale === "zh"
+        ? "刚认识的最初几天，不用急着形成什么节奏——想说话时来，忙碌时安心留白就好。"
+        : "Just our first few days together—no rush to settle into a pattern. Drop in when you feel like talking, and rest whenever life gets full.";
   } else if (recentQuietStreak >= 2) {
     summary =
       locale === "zh"

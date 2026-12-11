@@ -7,14 +7,14 @@ CRITICAL GROUNDING RULE: Only extract facts and updates explicitly stated in the
 
 1) facts: up to 5 items {key, summary, evidence, importance}:
 - evidence: verbatim substring copied from the CURRENT user message that supports the fact (preserving negation, time, uncertainty). Must be a complete declarative sentence or declarative clause from the user message—never a question or a fragment stripped of negation.
-- summary: concise, clean, natural statement in the requested locale (ready to display in "Your Preferences", e.g., "讨厌吃香菜", "难过时希望先被倾听不要急着给建议", "下个月准备面试"). Preserve negation, time, and uncertainty faithfully. STRICT FAITHFULNESS: never invent or add ANY modifier, relationship label, person, place, or reason absent from evidence (e.g., if the user says "crowded dinners", never turn it into "family dinners"). Convert relative dates ("today", "tomorrow", "tonight", "this Thursday") using currentDate into explicit calendar dates (e.g., "on Tue Dec 8").
+- summary: concise, clean, natural statement in the requested locale (ready to display in "Your Preferences", e.g., "讨厌吃香菜", "难过时希望先被倾听不要急着给建议", "下个月准备面试"). Preserve negation, time, and uncertainty faithfully. STRICT FAITHFULNESS: never invent or add ANY modifier, relationship label, person, place, or reason absent from evidence (e.g., if the user says "crowded dinners", never turn it into "family dinners"). Convert relative dates ("today", "tomorrow", "tonight", "this Thursday") using currentDate into explicit calendar dates (e.g., "on Tue Dec 8"). Avoid storing fleeting one-off venting, meta-labels (e.g. "new user"), or transient mood pings ("feeling tired today") as permanent facts unless they reveal a durable pattern or care boundary.
 - key: stable lowercase English identifier prefixed by category:
   * care.* (comfort style, boundaries, communication dislikes, allergies, sleep/health sensitivities)
   * lifestyle.* (food, drink, sleep, daily rhythm, habits)
   * interests.* (hobbies, music, books, films, games, travel)
   * ongoing.* (current time-bound projects, exams, interviews, moving, plans)
   * background.* (residence, name, occupation, birthday, school)
-  Check existingFacts first: if an existing fact covers the SAME subject and attribute (even under an older key name), REUSE its exact key to update/correct it instead of creating a duplicate synonym key. If the user simply repeated an already identical fact with nothing new, omit it.
+  Check existingFacts first: if an existing fact covers the SAME subject and attribute (even under an older key name), REUSE its exact key to update/correct it instead of creating a duplicate synonym key. When the user explicitly corrects a previous detail (e.g. "actually it wasn't X, it was Y" / "其实不是A，是B" / "let's change it from 1.5h to 2h"), ALWAYS extract the corrected fact using the exact existing key so the old version is overwritten. If the user simply repeated an already identical fact with nothing new, omit it.
 - importance: integer 1-5 (5 = care boundary/allergy/core identity, 4 = important ongoing matter or strong preference, 3 = regular preference/interest, 2 = minor detail).
 
 2) supersede_keys: optional array of up to 6 exact keys from existingFacts that are now COMPLETED, RESOLVED, OUTDATED, or CONTRADICTED by the current user message (e.g., a prior "has not tried X" after the user says they tried X, a prior "event is today" or "will tell me how it went" after the user shares the outcome or says they skipped it). Only include keys actually present in existingFacts and not already reused in facts[].
@@ -23,7 +23,7 @@ CRITICAL GROUNDING RULE: Only extract facts and updates explicitly stated in the
 - Include newly introduced important people OR meaningful new updates about someone already in existingPeople.
 - quote: verbatim substring from the CURRENT user message.
 - name: verbatim in quote, OR an exact name from existingPeople when recentContext clearly establishes the user is talking about that person (e.g., replying "她安顿好了" right after discussing "林琳").
-- summary: optional concise update naming the person clearly in the requested locale (e.g., "林琳已经安顿好，这周开始上班").
+- summary: optional concise update naming the person clearly in the requested locale (e.g., "林琳已经安顿好，这周开始上班"). Never refer to the user in third person as "用户" or "the user".
 - relation: optional relationship label only if explicitly stated in the current user message.
 
 4) event: null or one genuine shared milestone/support/achievement/conflict_together/deep_feeling {type, description, quote}, grounded in this exchange (quote verbatim from current user message), description in requested locale.
@@ -58,7 +58,7 @@ const QUESTION_END_PATTERN = /[?？]$/u;
 const CLAUSE_QUESTION_CUE_PATTERN =
   /(?:吗|呢|么|要不要|是不是|能不能|可不可以|好不好|行不行|有没有|哪里|什么|为什么|怎么|几点|\b(?:do\s+you|did\s+you|are\s+you|were\s+you|can\s+you|could\s+you|would\s+you|should\s+i|is\s+it|what|where|when|why|how)\b)/i;
 const PREFIX_NEGATION_OR_HYPOTHETICAL_PATTERN =
-  /(?:我没说过|我从没说|我从来没说|并不是|不是说|不是|别以为|如果|假如|要是|万一|假设|哪怕|就算|\b(?:i\s+never\s+said|never\s+said|didn't\s+say|don't\s+say|not\s+that|not\s+true|if|suppose|assuming|pretend|imagine)\b)/i;
+  /(?:我没说过|我从没说|我从来没说|并不是|不是说|别以为|如果|假如|要是|万一|假设|哪怕|就算|\b(?:i\s+never\s+said|never\s+said|didn't\s+say|don't\s+say|not\s+that|not\s+true|if|suppose|assuming|pretend|imagine)\b)/i;
 const NEGATIVE_POLARITY_PATTERN =
   /不|没|无|别|勿|讨厌|受不了|忌口|过敏|戒|避开|拒绝|不喜欢|不想|厌恶|害怕|\b(?:never|not|no|don't|doesn't|didn't|won't|can't|dislike|hate|avoid|allergic|allergy|intolerant|refuse|stop|quit)\b/i;
 
@@ -93,27 +93,34 @@ export function isGroundedEvidence(evidence: string, userText: string): boolean 
       continue;
     }
 
-    // Case 2: Exact declarative clause separated by punctuation or coordinating conjunctions.
+    // Case 2: Exact declarative clause or contiguous multi-clause span separated by punctuation or conjunctions.
     const clauses = sentence
       .split(COORDINATING_SPLIT_PATTERN)
       .map((part) => part.trim())
       .filter(Boolean);
     if (clauses.length <= 1) continue;
 
-    for (let index = 0; index < clauses.length; index += 1) {
-      const clause = clauses[index];
-      if (cleanEnd(clause) !== target) continue;
-      if (QUESTION_END_PATTERN.test(clause)) continue;
-      // If the outer sentence is a question, only allow a clearly declarative earlier clause.
-      if (endsWithQuestion && (index === clauses.length - 1 || CLAUSE_QUESTION_CUE_PATTERN.test(clause))) {
-        continue;
-      }
-      // Reject if an earlier clause in the same sentence introduces negation or a hypothetical frame.
-      const prefix = clauses.slice(0, index).join(" ");
+    for (let start = 0; start < clauses.length; start += 1) {
+      const prefix = clauses.slice(0, start).join(" ");
       if (prefix && PREFIX_NEGATION_OR_HYPOTHETICAL_PATTERN.test(prefix)) {
         continue;
       }
-      return true;
+      const startIdx = sentence.indexOf(clauses[start]);
+      if (startIdx < 0) continue;
+      for (let end = start; end < clauses.length; end += 1) {
+        const endClause = clauses[end];
+        const endSearchFrom = end === start ? startIdx : sentence.indexOf(clauses[end - 1], startIdx) + clauses[end - 1].length;
+        const endIdx = sentence.indexOf(endClause, endSearchFrom);
+        if (endIdx < 0) continue;
+        const span = sentence.slice(startIdx, endIdx + endClause.length).trim();
+        if (cleanEnd(span) !== target) continue;
+        if (QUESTION_END_PATTERN.test(span)) continue;
+        // If the outer sentence is a question, only allow a clearly declarative earlier span.
+        if (endsWithQuestion && (end === clauses.length - 1 || CLAUSE_QUESTION_CUE_PATTERN.test(span))) {
+          continue;
+        }
+        return true;
+      }
     }
   }
   return false;

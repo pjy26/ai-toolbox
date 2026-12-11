@@ -1309,7 +1309,9 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
     const typeName = typeMap[quota.membershipType || ""] || quota.membershipType || copy.active;
     if (quota.expiresAt) {
       const d = new Date(quota.expiresAt);
-      const date = locale === "zh" ? `${d.getMonth() + 1}/${d.getDate()}` : new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(d);
+      const date = locale === "zh"
+        ? `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+        : new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(d);
       return `${typeName} · ${fillCopy(copy.until, { date })}`;
     }
     return typeName;

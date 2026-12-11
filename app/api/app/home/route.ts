@@ -131,7 +131,7 @@ export async function GET(req: Request) {
     companion,
     membership,
     latestDream: today.todayDream,
-    recentMemories: today.todayMemories.slice(0, 5),
+    recentMemories: today.todayMemories.slice(0, 10),
     recentEvents: today.todayMoments.slice(0, 5),
     today: {
       date: today.todayDate,
@@ -143,6 +143,7 @@ export async function GET(req: Request) {
       liveState: today.todayLiveState,
       hasEarlierDreams: today.hasEarlierDreams,
       unreadLettersCount,
+      todayMemoriesTotal: today.todayMemories.length,
     },
   }, { headers: { "Cache-Control": "private, no-store" } });
 }
