@@ -1,7 +1,7 @@
 name: Recover pending memory jobs
+# Recurring execution is managed by Vercel Schedules (vercel.json).
+# Keep workflow_dispatch here for manual on-demand triggering.
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 permissions: {}
 concurrency:

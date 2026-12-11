@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "nightly-companion-jobs": {
+      "schedule": "17 * * * *",
+      "path": "/api/jobs/nightly",
+      "requestMethod": "POST"
+    },
+    "recover-pending-memory": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/jobs/memory",
+      "requestMethod": "POST"
+    }
+  }
+}
