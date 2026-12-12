@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { chooseActiveCompanionId, normalizeCompanionGender } from "@/lib/companions";
 import { recordProductEvent } from "@/lib/product-events";
+import { isValidTimeZone } from "@/lib/timezone";
+import { normalizeConversationLocale } from "@/lib/conversation-context";
 
 // 获取当前用户的所有陪伴角色 + 每个角色的 profile / 记忆数
 export async function GET(req: Request) {
@@ -111,8 +113,38 @@ export async function POST(req: Request) {
   }
 
   await supabase.from("user_profiles").insert({ companion_id: data.id, profile: {} });
+  // R10: Initialize user_settings with browser timezone & UI locale on first creation so
+  // new accounts never start stuck on UTC / 'en' before their first chat turn finishes.
+  const initialTimezone =
+    typeof body.timezone === "string" && isValidTimeZone(body.timezone) && body.timezone !== "UTC"
+      ? body.timezone
+      : null;
+  const initialLocale =
+    body.locale === "zh" || body.locale === "en"
+      ? normalizeConversationLocale(body.locale)
+      : null;
+  const { data: existingSettings } = await supabase
+    .from("user_settings")
+    .select("timezone, locale")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  const settingsPayload: Record<string, unknown> = {
+    user_id: user.id,
+    active_companion_id: data.id,
+  };
+  if (!existingSettings) {
+    if (initialTimezone) settingsPayload.timezone = initialTimezone;
+    if (initialLocale) settingsPayload.locale = initialLocale;
+  } else {
+    if ((!existingSettings.timezone || existingSettings.timezone === "UTC") && initialTimezone) {
+      settingsPayload.timezone = initialTimezone;
+    }
+    if ((!existingSettings.timezone || existingSettings.timezone === "UTC") && existingSettings.locale === "en" && initialLocale === "zh") {
+      settingsPayload.locale = initialLocale;
+    }
+  }
   const { error: activateError } = await supabase.from("user_settings").upsert(
-    { user_id: user.id, active_companion_id: data.id },
+    settingsPayload,
     { onConflict: "user_id" },
   );
   if (activateError) return NextResponse.json({ error: "Profile created but could not be activated. Please run the latest migration." }, { status: 503 });

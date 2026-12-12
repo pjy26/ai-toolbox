@@ -5,10 +5,11 @@ import { getAuthUser, getMembershipStatus } from "@/lib/auth";
 import { canAccessConsoleFeature, MEMBERSHIP_REQUIRED_CODE } from "@/lib/access";
 import { getActiveCompanionId } from "@/lib/companions";
 import { resolveKnappRelationshipState } from "@/lib/knapp-relationship";
-import { normalizeTimeZone } from "@/lib/timezone";
+import { resolveEffectiveTimeZone } from "@/lib/timezone";
 import { scanWaffoContent } from "@/lib/content-safety";
 import {
   aggregateDailyMoodWeather,
+  classifyMoodWeather,
   softenInsightText,
   type BondLexiconEntry,
   type EmotionSnapshotRow,
@@ -17,8 +18,10 @@ import {
 import {
   buildEditorialPullQuote,
   buildGentleRhythmBand,
+  buildGentleRhythmBandFromDailyCounts,
   buildHaloReflection,
   buildTideClock,
+  buildTideClockFromHourlyCounts,
   formatIssueLabel,
 } from "@/lib/chronicles";
 import { amaraMomentText } from "@/lib/amara-moments";
@@ -156,10 +159,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ companion: null, moments: [], chronicles: null });
   }
 
-  const savedTz = settingsRes.data?.timezone;
-  const timezone = normalizeTimeZone(
-    savedTz && savedTz !== "UTC" ? savedTz : requestedTz || savedTz || "UTC",
-  );
+  const timezone = resolveEffectiveTimeZone(settingsRes.data?.timezone, requestedTz);
 
   const sessionIds = (sessionsRes.data || []).map((s: { id: string }) => s.id);
   const rawEvents = (eventsRes.data || []) as Array<{
@@ -180,17 +180,18 @@ export async function GET(req: Request) {
     ),
   );
 
-  const [recentUserMsgsRes, sourceMsgsRes] = await Promise.all([
-    sessionIds.length > 0
-      ? supabase
-          .from("chat_messages")
-          .select("created_at")
-          .in("session_id", sessionIds)
-          .eq("role", "user")
-          .gte("created_at", thirtyDaysAgoIso)
-          .order("created_at", { ascending: false })
-          .limit(600)
-      : Promise.resolve({ data: [], error: null }),
+  // R11: Prefer SQL-aggregated Chronicles stats (no 600 / 160 row cap); fall back gracefully pre-v5.
+  const admin = createServerAdminClient();
+  const [sqlStatsRes, sourceMsgsRes] = await Promise.all([
+    admin
+      .rpc("companion_chronicles_stats", {
+        p_user: user.id,
+        p_companion: companionId,
+        p_timezone: timezone,
+        p_since: thirtyDaysAgoIso,
+        p_since_date: thirtyDaysAgoDate,
+      })
+      .then((res: any) => res, () => ({ data: null, error: { message: "rpc unavailable" } })),
     sessionIds.length > 0 && sourceIds.length > 0
       ? supabase
           .from("chat_messages")
@@ -219,22 +220,71 @@ export async function GET(req: Request) {
     (ev) => ev.description || "",
   );
 
-  const timestamps = ((recentUserMsgsRes.data || []) as Array<{ created_at: string }>).map((m) => m.created_at);
-  const emotionRows = emotionsRes.error ? [] : ((emotionsRes.data || []) as EmotionSnapshotRow[]);
-  const moodAgg = aggregateDailyMoodWeather(emotionRows, locale, 30, now);
-  const moodByDate = new Map<string, MoodWeatherCode>(moodAgg.days.map((d) => [d.date, d.weather]));
-
   const knappState = resolveKnappRelationshipState(companion as any, now.toISOString());
-  const tideClock = buildTideClock(timestamps, timezone, locale, now);
-  const rhythmBand = buildGentleRhythmBand(
-    timestamps,
-    moodByDate,
-    timezone,
-    locale,
-    30,
-    now,
-    companion.created_at || null,
-  );
+  let tideClock;
+  let rhythmBand;
+  if (!sqlStatsRes.error && sqlStatsRes.data && Array.isArray(sqlStatsRes.data.daily_counts)) {
+    const dailyCounts = new Map<string, number>();
+    for (const row of sqlStatsRes.data.daily_counts as Array<{ date: string; count: number }>) {
+      if (typeof row?.date === "string" && Number(row.count) > 0) {
+        dailyCounts.set(row.date, Number(row.count));
+      }
+    }
+    const moodByDate = new Map<string, MoodWeatherCode>();
+    for (const row of (sqlStatsRes.data.daily_emotions || []) as Array<{
+      local_date: string;
+      valence: number;
+      arousal: number;
+      is_late_night: boolean;
+    }>) {
+      if (typeof row?.local_date === "string" && Number.isFinite(row.valence) && Number.isFinite(row.arousal)) {
+        moodByDate.set(
+          row.local_date,
+          classifyMoodWeather(row.valence, row.arousal, Boolean(row.is_late_night)),
+        );
+      }
+    }
+    tideClock = buildTideClockFromHourlyCounts(
+      (sqlStatsRes.data.hourly_counts || []) as Array<{ hour: number; count: number }>,
+      dailyCounts.size,
+      locale,
+    );
+    rhythmBand = buildGentleRhythmBandFromDailyCounts(
+      dailyCounts,
+      moodByDate,
+      timezone,
+      locale,
+      30,
+      now,
+      companion.created_at || null,
+    );
+  } else {
+    const recentUserMsgsRes =
+      sessionIds.length > 0
+        ? await supabase
+            .from("chat_messages")
+            .select("created_at")
+            .in("session_id", sessionIds)
+            .eq("role", "user")
+            .gte("created_at", thirtyDaysAgoIso)
+            .order("created_at", { ascending: false })
+            .limit(600)
+        : { data: [], error: null };
+    const timestamps = ((recentUserMsgsRes.data || []) as Array<{ created_at: string }>).map((m) => m.created_at);
+    const emotionRows = emotionsRes.error ? [] : ((emotionsRes.data || []) as EmotionSnapshotRow[]);
+    const moodAgg = aggregateDailyMoodWeather(emotionRows, locale, 30, now);
+    const moodByDate = new Map<string, MoodWeatherCode>(moodAgg.days.map((d) => [d.date, d.weather]));
+    tideClock = buildTideClock(timestamps, timezone, locale, now);
+    rhythmBand = buildGentleRhythmBand(
+      timestamps,
+      moodByDate,
+      timezone,
+      locale,
+      30,
+      now,
+      companion.created_at || null,
+    );
+  }
 
   const snapshots = snapshotsRes.error ? [] : (snapshotsRes.data || []);
   const matchingSnapshot = snapshots.find((s: any) => s.locale === locale) || snapshots[0] || null;

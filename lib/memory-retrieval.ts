@@ -56,6 +56,10 @@ export interface MemoryHit {
   summary: string;
   importance: number;
   updated_at: string;
+  effective_at?: string | null;
+  is_pinned?: boolean | null;
+  event_date?: string | null;
+  valid_until?: string | null;
   score: number;
 }
 
@@ -121,11 +125,31 @@ export async function semanticRecall(
   };
 
   // Promise.reject 或 Supabase 同步异常都只影响检索，不应冒泡中断聊天。
-  const [memResult, eventResult] = await Promise.allSettled([
-    Promise.resolve().then(() => supabase.rpc("match_memory_summaries", {
+  const queryMemories = async () => {
+    try {
+      const v2 = await supabase.rpc("match_memory_summaries_v2", {
+        ...common,
+        p_limit: RETRIEVAL_PARAMS.memoryTopK * 3,
+      });
+      if (!v2?.error && Array.isArray(v2?.data)) return v2;
+      if (
+        v2?.error &&
+        v2.error.code !== "42883" &&
+        v2.error.code !== "PGRST202" &&
+        !/does not exist|schema cache|unexpected rpc/i.test(String(v2.error.message || ""))
+      ) {
+        return v2;
+      }
+    } catch {
+      // Fallback to legacy RPC on pre-v5 DBs or unit test mocks.
+    }
+    return supabase.rpc("match_memory_summaries", {
       ...common,
       p_limit: RETRIEVAL_PARAMS.memoryTopK * 3,
-    })),
+    });
+  };
+  const [memResult, eventResult] = await Promise.allSettled([
+    queryMemories(),
     Promise.resolve().then(() => supabase.rpc("match_relationship_events", {
       ...common,
       p_limit: RETRIEVAL_PARAMS.eventTopK * 3,
@@ -148,7 +172,14 @@ export async function semanticRecall(
   const memories = dedupeMemoryEntries(
     rankedMemories,
     (memory) => memory.summary,
-    (memory) => !isUserScopedMemoryText(memory.summary) || isExpiredTransientMemory(memory.summary, memory.updated_at, now),
+    // R11: Exempt pinned memories from transient expiry consistently with companion-context.
+    (memory) =>
+      !isUserScopedMemoryText(memory.summary) ||
+      (!memory.is_pinned &&
+        isExpiredTransientMemory(memory.summary, memory.effective_at || memory.updated_at, now, undefined, {
+          eventDate: memory.event_date,
+          validUntil: memory.valid_until,
+        })),
   ).slice(0, RETRIEVAL_PARAMS.memoryTopK);
   const events = dedupeMemoryEntries(rankedEvents, (event) => event.description)
     .slice(0, RETRIEVAL_PARAMS.eventTopK);

@@ -21,7 +21,7 @@ import {
 import { scanWaffoContent } from "@/lib/content-safety";
 import { isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
 import { canAccessConsoleFeature } from "@/lib/access";
-import { isValidTimeZone, normalizeTimeZone } from "@/lib/timezone";
+import { isValidTimeZone, resolveEffectiveTimeZone } from "@/lib/timezone";
 import { classifyMemoryCategory } from "@/lib/memory-categories";
 import { formatPeopleForPrompt } from "@/lib/people-records";
 import { formatRecentGreetingHistory, loadTodayDreamHook } from "@/lib/proactive-greeting";
@@ -49,19 +49,12 @@ export async function POST(req: Request) {
 
   const supabase = await createRouteHandlerClient();
   const admin = createServerAdminClient();
-  const tzSettingsRes =
-    !requestedTimezone || requestedTimezone === "UTC"
-      ? await supabase.from("user_settings").select("timezone").eq("user_id", user.id).maybeSingle()
-      : { data: null };
-  const savedTimezone =
-    typeof tzSettingsRes.data?.timezone === "string" && isValidTimeZone(tzSettingsRes.data.timezone)
-      ? tzSettingsRes.data.timezone
-      : null;
-  const timezone = normalizeTimeZone(
-    requestedTimezone && requestedTimezone !== "UTC"
-      ? requestedTimezone
-      : savedTimezone || requestedTimezone || "UTC",
-  );
+  const tzSettingsRes = await supabase
+    .from("user_settings")
+    .select("timezone")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  const timezone = resolveEffectiveTimeZone(tzSettingsRes.data?.timezone, requestedTimezone);
   const richCompanion = await supabase
     .from("companions")
     .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, live_state, last_active_at")
@@ -130,12 +123,24 @@ export async function POST(req: Request) {
       ? supabase.from("user_profiles").select("profile").eq("companion_id", companionId).maybeSingle()
       : Promise.resolve({ data: null });
     const summariesPromise = memoryEnabled
-      ? supabase.from("memory_summaries")
-          .select("summary, memory_key, importance, updated_at, created_at")
-          .eq("companion_id", companionId)
-          .order("importance", { ascending: false })
-          .order("updated_at", { ascending: false })
-          .limit(16)
+      ? (async () => {
+          const rich = await supabase.from("memory_summaries")
+            .select("summary, memory_key, importance, is_pinned, effective_at, event_date, valid_until, updated_at, created_at")
+            .eq("companion_id", companionId)
+            .order("importance", { ascending: false })
+            .order("effective_at", { ascending: false })
+            .limit(16);
+          if (!rich.error) return rich;
+          if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
+            return supabase.from("memory_summaries")
+              .select("summary, memory_key, importance, updated_at, created_at")
+              .eq("companion_id", companionId)
+              .order("importance", { ascending: false })
+              .order("updated_at", { ascending: false })
+              .limit(16);
+          }
+          return rich;
+        })()
       : Promise.resolve({ data: [] });
     const [historyResult, profileResult, summariesResult] = await Promise.all([
       historyPromise,
@@ -165,7 +170,13 @@ export async function POST(req: Request) {
       profileText = parts.join(locale === "en" ? ". " : "。");
     }
     const usable = (summariesResult.data || []).filter(
-      (s: any) => isUserScopedMemoryText(s.summary) && !isExpiredTransientMemory(s.summary, s.updated_at || s.created_at, now),
+      (s: any) =>
+        isUserScopedMemoryText(s.summary) &&
+        (Boolean(s.is_pinned) ||
+          !isExpiredTransientMemory(s.summary, s.effective_at || s.created_at || s.updated_at, now, undefined, {
+            eventDate: s.event_date,
+            validUntil: s.valid_until,
+          })),
     );
     const prioritized = [
       ...usable.filter((s: any) => classifyMemoryCategory({ summary: s.summary, memory_key: s.memory_key }) === "care").slice(0, 3),
@@ -181,7 +192,7 @@ export async function POST(req: Request) {
         return true;
       })
       .slice(0, 6)
-      .map((s: any) => `- ${formatMemoryDateTag(s.updated_at || s.created_at, locale, timezone, now)}${s.summary}`)
+      .map((s: any) => `- ${formatMemoryDateTag(s.effective_at || s.created_at || s.updated_at, locale, timezone, now)}${s.summary}`)
       .join("\n");
 
     const daysApart = daysSinceLastChat(state.last_message?.created_at || companion.last_active_at, now, timezone);

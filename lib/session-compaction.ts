@@ -264,15 +264,22 @@ export async function maybeCompactSessionHistory({
       `created_at.gt.${priorThroughAt},and(created_at.eq.${priorThroughAt},id.gt.${priorThroughId})`,
     );
   }
+  // R5: When rebuilding from scratch (fresh or after a deletion invalidation),
+  // anchor from the MOST RECENT 60 eligible messages rather than Day-1 history.
+  const isInitialRebuild = !(priorThroughAt && priorThroughId);
   const { data: msgRows, error: msgErr } = await query
-    .order("created_at", { ascending: true })
-    .order("id", { ascending: true })
+    .order("created_at", { ascending: !isInitialRebuild })
+    .order("id", { ascending: !isInitialRebuild })
     .limit(60);
   if (msgErr || !Array.isArray(msgRows)) return "skipped";
 
-  const eligible = (msgRows as CompactionCandidateMessage[]).filter(
-    (m) => (m.role === "user" || m.role === "assistant") && Boolean(m.content?.trim()),
-  );
+  const eligible = (msgRows as CompactionCandidateMessage[])
+    .filter((m) => (m.role === "user" || m.role === "assistant") && Boolean(m.content?.trim()))
+    .sort((a, b) => {
+      const timeDelta = Date.parse(a.created_at) - Date.parse(b.created_at);
+      if (Number.isFinite(timeDelta) && timeDelta !== 0) return timeDelta;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
   const plan = planSessionCompaction(eligible);
   if (!plan) return "not_needed";
 

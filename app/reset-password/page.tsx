@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClientComponentClient } from "@supabase/auth-helpers-nextjs";
-import { Lock, Heart, ArrowRight } from "lucide-react";
+import { Lock, ArrowRight } from "lucide-react";
+import { AmaraLogo } from "@/components/amara-brand";
+import { AmaraMotionLogo, type AmaraMotionLogoHandle } from "@/components/amara-motion-logo";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +20,8 @@ export default function ResetPasswordPage() {
   const [done, setDone] = useState(false);
   const router = useRouter();
   const [supabase] = useState(() => createClientComponentClient());
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const motionRef = useRef<AmaraMotionLogoHandle>(null);
 
   useEffect(() => {
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -50,11 +53,18 @@ export default function ResetPasswordPage() {
 
   useEffect(() => {
     if (!done) return;
+    motionRef.current?.setState("welcome");
+    const idleTimer = setTimeout(() => {
+      motionRef.current?.setState("idle");
+    }, 550);
     const redirectTimer = setTimeout(() => {
       router.replace("/app");
       router.refresh();
     }, 2000);
-    return () => clearTimeout(redirectTimer);
+    return () => {
+      clearTimeout(idleTimer);
+      clearTimeout(redirectTimer);
+    };
   }, [done, router]);
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -80,11 +90,21 @@ export default function ResetPasswordPage() {
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-[#f8f5ef] px-5 py-24 text-[#282621]">
-      <button type="button" onClick={() => router.push("/")} className="absolute left-5 top-6 font-serif text-[27px] tracking-[-0.04em] sm:left-8" aria-label="Amara home">Amara</button>
+      <button type="button" onClick={() => router.push("/")} className="absolute left-5 top-6 inline-flex min-h-11 items-center sm:left-8" aria-label="Amara home">
+        <AmaraLogo height={24} decorative />
+      </button>
       <LocaleToggle className="absolute right-5 top-4 !min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d] sm:right-8" />
       <div className="w-full max-w-md border border-[#d8cfc2] bg-[#fffdf8] p-6 shadow-[10px_10px_0_#e9e1d6] sm:p-8">
         <div className="mb-8 text-center">
-          <Heart className="mx-auto mb-4 h-10 w-10 text-[#a34f3d]" strokeWidth={1.5} />
+          <div className="mb-6 flex justify-center">
+            <AmaraMotionLogo
+              ref={motionRef}
+              theme="day"
+              autoplay
+              replayLabel={locale === "zh" ? "重播 Amara 动效" : "Replay Amara animation"}
+              className="w-[216px] sm:w-[244px]"
+            />
+          </div>
           <h1 className="font-serif text-3xl font-semibold tracking-[-0.02em]">{t.reset.title}</h1>
           <p className="mt-3 text-sm leading-6 text-[#6e685f]">{done ? t.reset.doneSubtitle : t.reset.subtitle}</p>
         </div>
@@ -112,6 +132,8 @@ export default function ResetPasswordPage() {
                 aria-label={t.reset.newPassword}
                 placeholder={t.reset.newPassword}
                 value={password}
+                onFocus={() => motionRef.current?.setState("password")}
+                onBlur={() => motionRef.current?.setState("idle")}
                 onChange={(event) => setPassword(event.target.value)}
                 required
                 minLength={6}
@@ -126,6 +148,8 @@ export default function ResetPasswordPage() {
                 aria-label={t.reset.confirmPassword}
                 placeholder={t.reset.confirmPassword}
                 value={confirm}
+                onFocus={() => motionRef.current?.setState("password")}
+                onBlur={() => motionRef.current?.setState("idle")}
                 onChange={(event) => setConfirm(event.target.value)}
                 required
                 minLength={6}

@@ -29,7 +29,8 @@ import {
 
 export const LETTER_PROMPT_VERSION = "letter-v2";
 const MESSAGE_LIMIT = 120;
-const AUTO_SCAN_LIMIT = 50;
+const AUTO_SCAN_LIMIT = 200;
+const LETTER_TIME_BUDGET_MS = 45_000;
 
 type AdminClient = ReturnType<typeof createServerAdminClient>;
 
@@ -906,7 +907,12 @@ export async function createSlowMailReplyForLetter({
  *   2. 30-day / 100-day anniversary letter
  *   3. Emotional urgent-care letter (overnight distress or 5–14d quiet absence, >=14d cooldown)
  */
-export async function runLetterAutoCandidates(now = new Date()) {
+export async function runLetterAutoCandidates(
+  now = new Date(),
+  options?: { timeBudgetMs?: number },
+) {
+  const startedAt = Date.now();
+  const timeBudgetMs = Math.max(5_000, options?.timeBudgetMs ?? LETTER_TIME_BUDGET_MS);
   const summary = {
     enabled: process.env.LETTER_AUTO_GENERATE !== "false",
     scanned: 0,
@@ -917,25 +923,48 @@ export async function runLetterAutoCandidates(now = new Date()) {
   if (!summary.enabled) return summary;
 
   const admin = createServerAdminClient();
-  const richScan = await admin
-    .from("companions")
-    .select("id, user_id, relationship_stage, relationship_state, emotion_state, last_active_at, created_at")
-    .order("last_active_at", { ascending: false })
-    .limit(AUTO_SCAN_LIMIT);
-  const { data: companions, error } =
-    richScan.error && (richScan.error.code === "42703" || richScan.error.code === "PGRST204")
-      ? await admin
-          .from("companions")
-          .select("id, user_id, relationship_stage, emotion_state, last_active_at, created_at")
-          .order("last_active_at", { ascending: false })
-          .limit(AUTO_SCAN_LIMIT)
-      : richScan;
-  if (error) throw new Error(`Could not scan letter candidates: ${error.message}`);
-  summary.scanned = (companions || []).length;
+  // R12: Query ONLY paid + proactive-enabled companions directly in SQL (paginated)
+  // so free accounts never crowd out paid users or 5-14d quiet-absence urgent-care candidates.
+  const allCompanions: CompanionRow[] = [];
+  let offset = 0;
+  let usedPaidRpc = typeof (admin as any)?.rpc === "function";
+  while (usedPaidRpc && Date.now() - startedAt < timeBudgetMs / 2) {
+    const page = await admin
+      .rpc("list_letter_auto_candidates", { p_limit: AUTO_SCAN_LIMIT, p_offset: offset })
+      .then((res: any) => res, () => ({ data: null, error: { code: "42883", message: "missing" } }));
+    if (page.error) {
+      if (offset === 0) usedPaidRpc = false;
+      break;
+    }
+    const pageRows = (page.data || []) as CompanionRow[];
+    allCompanions.push(...pageRows);
+    if (pageRows.length < AUTO_SCAN_LIMIT) break;
+    offset += AUTO_SCAN_LIMIT;
+  }
 
-  for (const companion of (companions || []) as CompanionRow[]) {
+  if (!usedPaidRpc) {
+    const richScan = await admin
+      .from("companions")
+      .select("id, user_id, relationship_stage, relationship_state, emotion_state, last_active_at, created_at")
+      .order("last_active_at", { ascending: false })
+      .limit(AUTO_SCAN_LIMIT);
+    const { data: companions, error } =
+      richScan.error && (richScan.error.code === "42703" || richScan.error.code === "PGRST204")
+        ? await admin
+            .from("companions")
+            .select("id, user_id, relationship_stage, emotion_state, last_active_at, created_at")
+            .order("last_active_at", { ascending: false })
+            .limit(AUTO_SCAN_LIMIT)
+        : richScan;
+    if (error) throw new Error(`Could not scan letter candidates: ${error.message}`);
+    allCompanions.push(...((companions || []) as CompanionRow[]));
+  }
+  summary.scanned = allCompanions.length;
+
+  for (const companion of allCompanions) {
+    if (Date.now() - startedAt >= timeBudgetMs) break;
     try {
-      if (await getAdminMembershipTier(admin, companion.user_id, now) === "free") {
+      if (!usedPaidRpc && (await getAdminMembershipTier(admin, companion.user_id, now)) === "free") {
         summary.skipped += 1;
         continue;
       }

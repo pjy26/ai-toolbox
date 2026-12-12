@@ -227,12 +227,33 @@ test("Context-aware memory suppression holds care rules during distress while qu
   const statePrompt = String(messages.at(-2)?.content || "");
   assert.match(statePrompt, /情绪托底提示/);
   assert.match(statePrompt, /无痕倾诉模式/);
-  assert.match(statePrompt, /两小时中场休止符/);
+  // R9: Emotional holding must suppress the 2-hour rest cue so the same turn never emits conflicting directives.
+  assert.doesNotMatch(statePrompt, /两小时中场休止符/);
   assert.match(statePrompt, /表达节奏微调/);
   assert.match(statePrompt, /难过时先听我说/);
   assert.match(statePrompt, /橘猫叫团子/);
   assert.doesNotMatch(statePrompt, /喜欢独立民谣/, "Distressed turn must quiet unrelated preferences");
   assert.doesNotMatch(statePrompt, /想去京都看秋叶/, "Distressed turn must quiet unrelated old events");
+
+  // Non-distressed turn after 2 hours still emits the gentle rest cue cleanly.
+  const calmMessages = buildCompanionMessages({
+    companion,
+    userGender: "",
+    profileText: "",
+    memText: "",
+    eventsText: "",
+    vetoText: "",
+    freshEmotionState: null,
+    freshLiveState: null,
+    message: "刚泡了杯热茶，感觉今天天气不错",
+    dbHistory: [{ role: "user", content: "早呀" }, { role: "assistant", content: "早安" }],
+    clientHistory: [],
+    locale: "zh",
+    timezone: "Asia/Shanghai",
+    sessionRestCue: true,
+    now: new Date("2026-12-07T03:00:00.000Z"),
+  });
+  assert.match(String(calmMessages.at(-2)?.content || ""), /两小时中场休止符/);
 });
 
 test("2-hour continuous chat rest cue triggers cleanly and honors gap & 90-min cooldown", () => {

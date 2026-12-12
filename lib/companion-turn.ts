@@ -18,6 +18,7 @@ import {
   isDistressedTurn,
   LIVE_STATE_TTL_MS,
   loadCompanionContext,
+  resolveTurnPolicy,
   shouldEmitSessionRestCue,
   type CompanionRow,
 } from "@/lib/companion-context";
@@ -33,7 +34,7 @@ import { createCompanionStream } from "@/lib/companion-stream";
 import { recordProductEvent } from "@/lib/product-events";
 import { canAccessConsoleFeature } from "@/lib/access";
 import type { DreamPromptContext, LetterPromptContext } from "@/lib/amara-prompt";
-import { isValidTimeZone } from "@/lib/timezone";
+import { isValidTimeZone, resolveEffectiveTimeZone } from "@/lib/timezone";
 import { loadDreamResidueForChat, markDreamEngaged } from "@/lib/dream-residue";
 import { isLetterTimeLocked } from "@/lib/letter";
 import { loadLetterResidueForChat } from "@/lib/letter-residue";
@@ -56,6 +57,45 @@ export interface CompanionTurnInput {
   client_turn_id?: string;
 }
 
+const COMPANION_ROUTE_MAX_DURATION_MS = 30_000;
+
+function resolveInternalAppOrigin(): string | null {
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (siteUrl && /^https?:\/\//i.test(siteUrl)) {
+    return siteUrl.replace(/\/+$/, "");
+  }
+  const vercelUrl = process.env.VERCEL_URL?.trim();
+  if (vercelUrl) {
+    return vercelUrl.startsWith("http") ? vercelUrl.replace(/\/+$/, "") : `https://${vercelUrl.replace(/\/+$/, "")}`;
+  }
+  return null;
+}
+
+async function dispatchDetachedMemoryDrain(companionId: string): Promise<boolean> {
+  const secret = process.env.CRON_SECRET?.trim();
+  const origin = resolveInternalAppOrigin();
+  if (!secret || !origin) return false;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3_500);
+    try {
+      const res = await fetch(
+        `${origin}/api/jobs/memory?companion_id=${encodeURIComponent(companionId)}`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+          signal: controller.signal,
+        },
+      );
+      return res.ok;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The single conversation pipeline for both browser chat and external channels.
  * The caller authenticates the user and validates the transport-specific input.
@@ -71,6 +111,7 @@ export async function runCompanionTurn({
   signal?: AbortSignal;
   supabase: any;
 }): Promise<Response> {
+  const requestStartedAt = Date.now();
   return withGenerationGuard(userId, async () => {
     const membership = await getMembershipStatus(userId, supabase);
     const isMember = membership.isMember;
@@ -86,17 +127,13 @@ export async function runCompanionTurn({
       typeof requestedTimezone === "string" && isValidTimeZone(requestedTimezone)
         ? requestedTimezone
         : null;
-    let timezone = clientTimezone || "UTC";
-    if (!clientTimezone || clientTimezone === "UTC") {
-      const tzRes = await supabase
-        .from("user_settings")
-        .select("timezone")
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (typeof tzRes.data?.timezone === "string" && isValidTimeZone(tzRes.data.timezone)) {
-        timezone = tzRes.data.timezone;
-      }
-    }
+    // R10: Always use the canonical timezone resolver shared with Today, Chronicles, Greeting, and Workers.
+    const tzRes = await supabase
+      .from("user_settings")
+      .select("timezone")
+      .eq("user_id", userId)
+      .maybeSingle();
+    const timezone = resolveEffectiveTimeZone(tzRes.data?.timezone, clientTimezone);
     if (typeof message !== "string" || !message.trim()) {
       return NextResponse.json({ error: "消息不能为空" }, { status: 400 });
     }
@@ -116,21 +153,35 @@ export async function runCompanionTurn({
     const richCompanion = await supabase
       .from("companions")
       .select(
-        "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, stage_date, stage_day_count, emotion_state, live_state, last_active_at",
+        "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, stage_date, stage_day_count, emotion_state, live_state, last_active_at, last_rest_cue_at",
       )
       .eq("id", companion_id)
       .eq("user_id", userId)
       .single();
     const { data: companionData, error: compErr } =
       richCompanion.error && (richCompanion.error.code === "42703" || richCompanion.error.code === "PGRST204")
-        ? await supabase
-            .from("companions")
-            .select(
-              "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, relationship_stage, stage_date, stage_day_count, emotion_state, live_state, last_active_at",
-            )
-            .eq("id", companion_id)
-            .eq("user_id", userId)
-            .single()
+        ? await (async () => {
+            const mid = await supabase
+              .from("companions")
+              .select(
+                "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, stage_date, stage_day_count, emotion_state, live_state, last_active_at",
+              )
+              .eq("id", companion_id)
+              .eq("user_id", userId)
+              .single();
+            if (!mid.error) return mid;
+            if (mid.error.code === "42703" || mid.error.code === "PGRST204") {
+              return supabase
+                .from("companions")
+                .select(
+                  "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, relationship_stage, stage_date, stage_day_count, emotion_state, live_state, last_active_at",
+                )
+                .eq("id", companion_id)
+                .eq("user_id", userId)
+                .single();
+            }
+            return mid;
+          })()
         : richCompanion;
     const companion = companionData as CompanionRow | null;
 
@@ -147,9 +198,23 @@ export async function runCompanionTurn({
     const admin = createServerAdminClient();
     const turnId = input.client_turn_id || crypto.randomUUID();
     const lease = crypto.randomUUID();
-    const { data: turn, error: claimError } = await admin.rpc(
-      "begin_companion_turn",
-      {
+    let beginResult = await admin.rpc("begin_companion_turn", {
+      p_id: turnId,
+      p_user: userId,
+      p_companion: companion_id,
+      p_session: session_id || null,
+      p_text: message,
+      p_locale: locale,
+      p_lease: lease,
+      p_timezone: timezone,
+    });
+    if (
+      beginResult.error &&
+      (beginResult.error.code === "42883" ||
+        beginResult.error.code === "PGRST202" ||
+        /does not exist|schema cache/i.test(beginResult.error.message || ""))
+    ) {
+      beginResult = await admin.rpc("begin_companion_turn", {
         p_id: turnId,
         p_user: userId,
         p_companion: companion_id,
@@ -157,8 +222,9 @@ export async function runCompanionTurn({
         p_text: message,
         p_locale: locale,
         p_lease: lease,
-      },
-    );
+      });
+    }
+    const { data: turn, error: claimError } = beginResult;
     if (claimError || !turn) {
       console.error("[companion turn] Could not begin turn", {
         turnId,
@@ -302,8 +368,20 @@ export async function runCompanionTurn({
           })()
         : Promise.resolve("");
 
+      // R9: Fetch up to 4 hours of lightweight message timestamps so continuous 2-hour
+      // detection works for heavy users (>30 messages in 2 hours).
+      const fourHoursAgoIso = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+      const recentStreakPromise = admin
+        .from("chat_messages")
+        .select("role, created_at, content")
+        .eq("session_id", sessionId)
+        .gte("created_at", fourHoursAgoIso)
+        .order("created_at", { ascending: false })
+        .limit(300)
+        .then((res: any) => res, () => ({ data: null, error: null }));
+
       // Load turn history + session compaction + optional dream/letter handoffs + compact residues + Premium understanding anchor in parallel.
-      const [{ data: history, error: historyError }, compactionState, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor] = await Promise.all([
+      const [{ data: history, error: historyError }, compactionState, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor, recentStreakRes] = await Promise.all([
         admin.rpc("turn_history", { p_turn: turnId, p_user: userId }),
         loadSessionCompactionState(admin, sessionId),
         dreamPromise,
@@ -326,6 +404,7 @@ export async function runCompanionTurn({
             })
           : Promise.resolve(""),
         understandingAnchorPromise,
+        recentStreakPromise,
       ]);
       if (historyError) throw Error("History unavailable");
       const rawDbHistory = (history || []).reverse();
@@ -407,7 +486,22 @@ export async function runCompanionTurn({
       );
       const freshLiveState = getFreshState(companion.live_state, LIVE_STATE_TTL_MS);
       const resolvedKnappState = resolveKnappRelationshipState(companion);
-      const sessionRestCue = shouldEmitSessionRestCue(rawDbHistory);
+      const streakHistory =
+        Array.isArray(recentStreakRes?.data) && recentStreakRes.data.length >= rawDbHistory.length
+          ? [...recentStreakRes.data].reverse()
+          : rawDbHistory;
+      const rawDistress = !dreamContext && !letterContext && isDistressedTurn(message, freshEmotionState);
+      const rawRestCue = shouldEmitSessionRestCue(
+        streakHistory,
+        new Date(),
+        companion.last_rest_cue_at || null,
+      );
+      const effectiveTurnPolicy = resolveTurnPolicy({
+        distressMode: rawDistress,
+        sessionRestCue: rawRestCue,
+        ephemeralMode,
+      });
+      const sessionRestCue = effectiveTurnPolicy.sessionRestCue;
       // Relationship transitions are now driven asynchronously by the Knapp 10-stage rubric engine
       // in memory-worker (no longer incremented synchronously by arousal count).
       const updates: Record<string, unknown> = { last_active_at: new Date().toISOString() };
@@ -429,6 +523,7 @@ export async function runCompanionTurn({
         letterResidue: letterResidue || null,
         letterContext,
         sessionSummary: activeCompaction?.rollingSummary || null,
+        sessionSummaryThroughAt: activeCompaction?.summaryThroughAt || null,
         freshEmotionState,
         freshLiveState,
         message,
@@ -521,6 +616,14 @@ export async function runCompanionTurn({
           });
           if (error) throw Error("Reply persistence failed");
           await supabase.from("companions").update(updates).eq("id", companion_id);
+          if (sessionRestCue) {
+            // R9: Record server-side rest cue timestamp so cooldown never depends on reply text regex.
+            await admin
+              .from("companions")
+              .update({ last_rest_cue_at: new Date().toISOString() })
+              .eq("id", companion_id)
+              .then(() => undefined, () => undefined);
+          }
           await recordProductEvent(supabase, userId, "chat_reply_completed", {
             companionId: companion_id,
             locale,
@@ -529,24 +632,41 @@ export async function runCompanionTurn({
       });
 
       after(async () => {
-        if (!ephemeralMode) {
+        // R1 & R10: Execute fast DB maintenance FIRST (<100ms) so timezone/locale initialization
+        // and dream engagement are never starved or killed behind slow LLM calls, and complete
+        // BEFORE Turn 1 memory extraction reads user_settings.
+        if (isValidTimeZone(timezone) && timezone !== "UTC") {
           try {
-            await drainCompanionMemoryTurns(companion_id, turnId);
-          } catch {
-            console.warn("[memory] task remains queued");
+            const { data: settingsRow } = await admin
+              .from("user_settings")
+              .select("timezone, locale")
+              .eq("user_id", userId)
+              .maybeSingle();
+            if (!settingsRow) {
+              await admin
+                .from("user_settings")
+                .upsert({ user_id: userId, timezone, locale }, { onConflict: "user_id" });
+            } else {
+              const patch: Record<string, string> = {};
+              if (!settingsRow.timezone || settingsRow.timezone === "UTC") {
+                patch.timezone = timezone;
+              }
+              // Sync UI locale alongside first timezone sync so Chinese users don't stay stuck on default 'en'.
+              if ((!settingsRow.timezone || settingsRow.timezone === "UTC") && settingsRow.locale === "en" && locale === "zh") {
+                patch.locale = locale;
+              }
+              if (Object.keys(patch).length > 0) {
+                await admin
+                  .from("user_settings")
+                  .update(patch)
+                  .eq("user_id", userId);
+              }
+            }
+          } catch (err) {
+            console.warn("[settings] timezone/locale sync degraded", err instanceof Error ? err.message : "unknown");
           }
         }
-        try {
-          await maybeCompactSessionHistory({
-            admin,
-            userId,
-            companionId: companion_id,
-            sessionId,
-            locale,
-          });
-        } catch {
-          // Optional rolling session compaction never blocks chat or memory extraction.
-        }
+
         // Engagement Upgrade Switch: when the user discusses a Dream, graduate it into Tier 2 (30d symbol RAG).
         if (engagedDreamRow) {
           await markDreamEngaged(admin, engagedDreamRow.id, companion_id, {
@@ -555,27 +675,37 @@ export async function runCompanionTurn({
             key_symbols: engagedDreamRow.key_symbols,
           });
         }
-        // Gently initialize timezone from browser if user_settings is still on default UTC
-        // so nightly Dreams run during their real sleep window (never overwrites manual non-UTC).
-        if (isValidTimeZone(timezone) && timezone !== "UTC") {
-          try {
-            const { data: settingsRow } = await admin
-              .from("user_settings")
-              .select("timezone")
-              .eq("user_id", userId)
-              .maybeSingle();
-            if (!settingsRow) {
-              await admin
-                .from("user_settings")
-                .upsert({ user_id: userId, timezone, locale }, { onConflict: "user_id" });
-            } else if (!settingsRow.timezone || settingsRow.timezone === "UTC") {
-              await admin
-                .from("user_settings")
-                .update({ timezone })
-                .eq("user_id", userId);
+
+        // R1: Respect remaining maxDuration budget. Prefer handing heavy extraction off to the
+        // dedicated 60s /api/jobs/memory worker when configured; otherwise only run inline when
+        // sufficient budget remains so the turn isn't hard-killed mid-claim.
+        const remainingMs = COMPANION_ROUTE_MAX_DURATION_MS - (Date.now() - requestStartedAt);
+        if (!ephemeralMode) {
+          const dispatched = await dispatchDetachedMemoryDrain(companion_id);
+          if (!dispatched && remainingMs >= 9_000) {
+            try {
+              await drainCompanionMemoryTurns(companion_id, turnId, {
+                maxTurns: remainingMs >= 18_000 ? 2 : 1,
+                timeBudgetMs: Math.max(4_000, remainingMs - 6_000),
+              });
+            } catch {
+              console.warn("[memory] task remains queued");
             }
-          } catch {
-            // Optional timezone sync never affects chat turns.
+          }
+        }
+
+        const compactionRemainingMs = COMPANION_ROUTE_MAX_DURATION_MS - (Date.now() - requestStartedAt);
+        if (compactionRemainingMs >= 8_000) {
+          try {
+            await maybeCompactSessionHistory({
+              admin,
+              userId,
+              companionId: companion_id,
+              sessionId,
+              locale,
+            });
+          } catch (err) {
+            console.warn("[compaction] background compaction degraded", err instanceof Error ? err.message : "unknown");
           }
         }
       });

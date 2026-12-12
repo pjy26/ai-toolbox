@@ -20,6 +20,8 @@ import {
 const MAX_ATTEMPTS = 3;
 const STALE_RUNNING_MS = 15 * 60 * 1000;
 const SCAN_LIMIT = 100;
+const PAID_PAGE_SIZE = 200;
+const NIGHTLY_TIME_BUDGET_MS = 45_000;
 
 type AdminClient = ReturnType<typeof createServerAdminClient>;
 
@@ -415,8 +417,13 @@ async function generateForCandidate(
   }
 }
 
-export async function runNightlyJobs(now = new Date()): Promise<NightlySummary> {
+export async function runNightlyJobs(
+  now = new Date(),
+  options?: { missedSince?: Date | null; timeBudgetMs?: number },
+): Promise<NightlySummary> {
   const admin = createServerAdminClient();
+  const startedAt = Date.now();
+  const timeBudgetMs = Math.max(5_000, options?.timeBudgetMs ?? NIGHTLY_TIME_BUDGET_MS);
   const summary: NightlySummary = {
     scanned: 0,
     due: 0,
@@ -426,57 +433,104 @@ export async function runNightlyJobs(now = new Date()): Promise<NightlySummary> 
     already_processed: 0,
   };
 
-  const richCompanions = await admin
-    .from("companions")
-    .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, relationship_stage, relationship_state, emotion_state")
-    .order("last_active_at", { ascending: false })
-    .limit(SCAN_LIMIT);
-  const { data: companions, error: companionsError } =
-    richCompanions.error && (richCompanions.error.code === "42703" || richCompanions.error.code === "PGRST204")
-      ? await admin
-          .from("companions")
-          .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, relationship_stage, emotion_state")
-          .order("last_active_at", { ascending: false })
-          .limit(SCAN_LIMIT)
-      : richCompanions;
-  if (companionsError) throw new Error(`Could not scan companions: ${companionsError.message}`);
-
-  const rows = (companions || []) as CompanionRow[];
-  summary.scanned = rows.length;
-  if (rows.length === 0) return summary;
-
-  const { data: settingsRows, error: settingsError } = await admin
-    .from("user_settings")
-    .select("user_id, locale, timezone, dream_enabled, memory_enabled")
-    .in("user_id", rows.map((row) => row.user_id));
-  if (settingsError) throw new Error(`Could not read user settings: ${settingsError.message}`);
-
-  const { data: membershipRows, error: membershipError } = await admin
-    .from("profiles")
-    .select("id, membership_type, membership_expires_at, manual_membership_type, manual_membership_expires_at")
-    .in("id", rows.map((row) => row.user_id));
-  if (membershipError) throw new Error(`Could not read memberships: ${membershipError.message}`);
-
-  const settingsByUser = new Map((settingsRows || []).map((settings) => [settings.user_id, settings]));
-  const membershipByUser = new Map((membershipRows || []).map((membership) => [membership.id, membership]));
+  // R12: Query ONLY paid + dream-enabled companions directly in SQL (paginated) so free accounts
+  // can never crowd paid users out of the scan window. Fall back gracefully if v5 RPC isn't installed.
   const candidates: Candidate[] = [];
-  for (const companion of rows) {
-    const settings = settingsByUser.get(companion.user_id) || defaultSettings(companion.user_id);
-    if (activeMembershipTier(membershipByUser.get(companion.user_id), now) === "free") continue;
-    if (!settings.dream_enabled) continue;
-    const timezone = normalizeTimeZone(settings.timezone);
-    if (!isLocalNightlyWindow(now, timezone)) continue;
-    const window = getDreamConsolidationWindow(now, timezone);
-    candidates.push({
-      companion,
-      settings: { ...settings, timezone },
-      localDate: window.localDate,
-      range: { start: window.start, end: window.end },
-    });
+  let offset = 0;
+  let usedPaidRpc = typeof (admin as any)?.rpc === "function";
+  while (usedPaidRpc && Date.now() - startedAt < timeBudgetMs / 2) {
+    const page = await admin
+      .rpc("list_nightly_dream_candidates", { p_limit: PAID_PAGE_SIZE, p_offset: offset })
+      .then((res: any) => res, () => ({ data: null, error: { code: "42883", message: "missing" } }));
+    if (page.error) {
+      if (offset === 0) usedPaidRpc = false;
+      break;
+    }
+    const pageRows = (page.data || []) as Array<CompanionRow & {
+      locale: string;
+      timezone: string;
+      dream_enabled: boolean;
+      memory_enabled: boolean;
+    }>;
+    summary.scanned += pageRows.length;
+    for (const row of pageRows) {
+      const timezone = normalizeTimeZone(row.timezone);
+      const inWindow = isLocalNightlyWindow(now, timezone);
+      const shouldBackfill = Boolean(options?.missedSince && options.missedSince.getTime() < now.getTime());
+      if (!inWindow && !shouldBackfill) continue;
+      const window = getDreamConsolidationWindow(now, timezone);
+      candidates.push({
+        companion: row,
+        settings: {
+          user_id: row.user_id,
+          locale: row.locale || "en",
+          timezone,
+          dream_enabled: row.dream_enabled !== false,
+          memory_enabled: row.memory_enabled !== false,
+        },
+        localDate: window.localDate,
+        range: { start: window.start, end: window.end },
+      });
+    }
+    if (pageRows.length < PAID_PAGE_SIZE) break;
+    offset += PAID_PAGE_SIZE;
+  }
+
+  if (!usedPaidRpc) {
+    const richCompanions = await admin
+      .from("companions")
+      .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, relationship_stage, relationship_state, emotion_state")
+      .order("last_active_at", { ascending: false })
+      .limit(SCAN_LIMIT);
+    const { data: companions, error: companionsError } =
+      richCompanions.error && (richCompanions.error.code === "42703" || richCompanions.error.code === "PGRST204")
+        ? await admin
+            .from("companions")
+            .select("id, user_id, relationship_type, gender, companion_name, user_nickname, persona, relationship_stage, emotion_state")
+            .order("last_active_at", { ascending: false })
+            .limit(SCAN_LIMIT)
+        : richCompanions;
+    if (companionsError) throw new Error(`Could not scan companions: ${companionsError.message}`);
+
+    const rows = (companions || []) as CompanionRow[];
+    summary.scanned = rows.length;
+    if (rows.length === 0) return summary;
+
+    const { data: settingsRows, error: settingsError } = await admin
+      .from("user_settings")
+      .select("user_id, locale, timezone, dream_enabled, memory_enabled")
+      .in("user_id", rows.map((row) => row.user_id));
+    if (settingsError) throw new Error(`Could not read user settings: ${settingsError.message}`);
+
+    const { data: membershipRows, error: membershipError } = await admin
+      .from("profiles")
+      .select("id, membership_type, membership_expires_at, manual_membership_type, manual_membership_expires_at")
+      .in("id", rows.map((row) => row.user_id));
+    if (membershipError) throw new Error(`Could not read memberships: ${membershipError.message}`);
+
+    const settingsByUser = new Map((settingsRows || []).map((settings) => [settings.user_id, settings]));
+    const membershipByUser = new Map((membershipRows || []).map((membership) => [membership.id, membership]));
+    for (const companion of rows) {
+      const settings = settingsByUser.get(companion.user_id) || defaultSettings(companion.user_id);
+      if (activeMembershipTier(membershipByUser.get(companion.user_id), now) === "free") continue;
+      if (!settings.dream_enabled) continue;
+      const timezone = normalizeTimeZone(settings.timezone);
+      const inWindow = isLocalNightlyWindow(now, timezone);
+      const shouldBackfill = Boolean(options?.missedSince && options.missedSince.getTime() < now.getTime());
+      if (!inWindow && !shouldBackfill) continue;
+      const window = getDreamConsolidationWindow(now, timezone);
+      candidates.push({
+        companion,
+        settings: { ...settings, timezone },
+        localDate: window.localDate,
+        range: { start: window.start, end: window.end },
+      });
+    }
   }
   summary.due = candidates.length;
 
   for (const candidate of candidates) {
+    if (Date.now() - startedAt >= timeBudgetMs) break;
     try {
       const before = await admin
         .from("nightly_jobs")

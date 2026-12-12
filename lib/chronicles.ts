@@ -57,38 +57,36 @@ export interface ChronicleLexiconItem {
 }
 
 /**
- * Builds the 24-hour radial Companion Tide Clock (past 30 days).
- * Non-judgmental: late-night or irregular hours are framed with warmth, never clinical critique.
+ * R11: Builds the 24-hour Tide Clock directly from SQL-aggregated hourly counts
+ * (avoids 600-row truncation on high-volume 30-day accounts).
  */
-export function buildTideClock(
-  messageTimestamps: Array<string | null | undefined>,
-  timezone: string,
+export function buildTideClockFromHourlyCounts(
+  hourlyCounts: ReadonlyArray<{ hour: number; count: number }>,
+  activeDaysCount: number,
   locale: Locale,
-  now: Date = new Date(),
 ): TideClockPayload {
-  const zone = normalizeTimeZone(timezone);
-  const cutoffMs = now.getTime() - 30 * 86_400_000;
   const hours = Array.from({ length: 24 }, () => 0);
-  const activeDates = new Set<string>();
   let total = 0;
-
-  for (const raw of messageTimestamps) {
-    if (!raw) continue;
-    const ms = Date.parse(raw);
-    if (!Number.isFinite(ms) || ms < cutoffMs || ms > now.getTime() + 60_000) continue;
-    const { localDate, hour } = getLocalDateAndHour(new Date(ms), zone);
-    if (hour >= 0 && hour < 24) {
-      hours[hour] += 1;
-      activeDates.add(localDate);
-      total += 1;
+  for (const item of hourlyCounts) {
+    if (Number.isInteger(item.hour) && item.hour >= 0 && item.hour < 24 && item.count > 0) {
+      hours[item.hour] += item.count;
+      total += item.count;
     }
   }
-
   const maxCount = Math.max(1, ...hours);
   const weights = hours.map((c) => (c === 0 ? 0 : Number((0.22 + 0.78 * (c / maxCount)).toFixed(3))));
+  return buildTideClockPayloadFromBuckets(hours, weights, total, activeDaysCount, locale);
+}
 
+function buildTideClockPayloadFromBuckets(
+  hours: number[],
+  weights: number[],
+  total: number,
+  activeDaysCount: number,
+  locale: Locale,
+): TideClockPayload {
   let caption: string;
-  if (total < 3 || activeDates.size < 3) {
+  if (total < 3 || activeDaysCount < 3) {
     caption =
       locale === "zh"
         ? "刚写下最初几页，等我们多聊几天，表盘会慢慢显出只属于我们的相遇时辰。"
@@ -129,17 +127,48 @@ export function buildTideClock(
       }
     }
   }
-
   return { hours, weights, totalMessages: total, caption };
 }
 
 /**
- * Builds the 30-day Gentle Rhythm Band (inspired by Gentler Streak's Activity Path).
- * Quiet/offline days keep a continuous, soft path labeled as healthy "breathing room"
- * with zero streak pressure, zero missed-day counts, and zero warning red.
+ * Builds the 24-hour radial Companion Tide Clock (past 30 days).
+ * Non-judgmental: late-night or irregular hours are framed with warmth, never clinical critique.
  */
-export function buildGentleRhythmBand(
+export function buildTideClock(
   messageTimestamps: Array<string | null | undefined>,
+  timezone: string,
+  locale: Locale,
+  now: Date = new Date(),
+): TideClockPayload {
+  const zone = normalizeTimeZone(timezone);
+  const cutoffMs = now.getTime() - 30 * 86_400_000;
+  const hours = Array.from({ length: 24 }, () => 0);
+  const activeDates = new Set<string>();
+  let total = 0;
+
+  for (const raw of messageTimestamps) {
+    if (!raw) continue;
+    const ms = Date.parse(raw);
+    if (!Number.isFinite(ms) || ms < cutoffMs || ms > now.getTime() + 60_000) continue;
+    const { localDate, hour } = getLocalDateAndHour(new Date(ms), zone);
+    if (hour >= 0 && hour < 24) {
+      hours[hour] += 1;
+      activeDates.add(localDate);
+      total += 1;
+    }
+  }
+
+  const maxCount = Math.max(1, ...hours);
+  const weights = hours.map((c) => (c === 0 ? 0 : Number((0.22 + 0.78 * (c / maxCount)).toFixed(3))));
+  return buildTideClockPayloadFromBuckets(hours, weights, total, activeDates.size, locale);
+}
+
+/**
+ * R11: Builds the 30-day Gentle Rhythm Band directly from SQL-aggregated daily counts
+ * (no row truncation cap).
+ */
+export function buildGentleRhythmBandFromDailyCounts(
+  countsByDate: ReadonlyMap<string, number>,
   moodByDate: ReadonlyMap<string, MoodWeatherCode>,
   timezone: string,
   locale: Locale,
@@ -148,15 +177,6 @@ export function buildGentleRhythmBand(
   companionCreatedAt: string | null = null,
 ): GentleRhythmPayload {
   const zone = normalizeTimeZone(timezone);
-  const countsByDate = new Map<string, number>();
-
-  for (const raw of messageTimestamps) {
-    if (!raw) continue;
-    const ms = Date.parse(raw);
-    if (!Number.isFinite(ms)) continue;
-    const d = getLocalDate(new Date(ms), zone);
-    countsByDate.set(d, (countsByDate.get(d) || 0) + 1);
-  }
 
   let effectiveWindowDays = windowDays;
   if (companionCreatedAt) {
@@ -249,6 +269,41 @@ export function buildGentleRhythmBand(
     recentQuietStreak,
     summary,
   };
+}
+
+/**
+ * Builds the 30-day Gentle Rhythm Band (inspired by Gentler Streak's Activity Path).
+ * Quiet/offline days keep a continuous, soft path labeled as healthy "breathing room"
+ * with zero streak pressure, zero missed-day counts, and zero warning red.
+ */
+export function buildGentleRhythmBand(
+  messageTimestamps: Array<string | null | undefined>,
+  moodByDate: ReadonlyMap<string, MoodWeatherCode>,
+  timezone: string,
+  locale: Locale,
+  windowDays = 30,
+  now: Date = new Date(),
+  companionCreatedAt: string | null = null,
+): GentleRhythmPayload {
+  const zone = normalizeTimeZone(timezone);
+  const countsByDate = new Map<string, number>();
+
+  for (const raw of messageTimestamps) {
+    if (!raw) continue;
+    const ms = Date.parse(raw);
+    if (!Number.isFinite(ms)) continue;
+    const d = getLocalDate(new Date(ms), zone);
+    countsByDate.set(d, (countsByDate.get(d) || 0) + 1);
+  }
+  return buildGentleRhythmBandFromDailyCounts(
+    countsByDate,
+    moodByDate,
+    zone,
+    locale,
+    windowDays,
+    now,
+    companionCreatedAt,
+  );
 }
 
 /**

@@ -1,4 +1,8 @@
-import { getLocalDate, isValidTimeZone, normalizeTimeZone } from "@/lib/timezone";
+import {
+  getLocalDate,
+  normalizeTimeZone,
+  resolveEffectiveTimeZone,
+} from "@/lib/timezone";
 
 export function getPreviousLocalDate(localDate: string): string {
   const date = new Date(`${localDate}T00:00:00.000Z`);
@@ -10,14 +14,7 @@ export function resolveHomeTimeZone(
   settingsTimezone: string | null | undefined,
   requestedTimezone: string | null | undefined,
 ): string {
-  const saved = typeof settingsTimezone === "string" && isValidTimeZone(settingsTimezone)
-    ? settingsTimezone
-    : null;
-  if (saved && saved !== "UTC") return saved;
-  if (typeof requestedTimezone === "string" && isValidTimeZone(requestedTimezone)) {
-    return requestedTimezone;
-  }
-  return normalizeTimeZone(saved);
+  return resolveEffectiveTimeZone(settingsTimezone, requestedTimezone);
 }
 
 export function localDateOfTimestamp(
@@ -115,7 +112,7 @@ export function extractTodayConversationState(
 
 export function selectTodayHomePayload<
   TDream extends DreamDateLike,
-  TMemory extends { updated_at?: string | null; created_at?: string | null },
+  TMemory extends { effective_at?: string | null; updated_at?: string | null; created_at?: string | null },
   TEvent extends { occurred_at?: string | null; created_at?: string | null },
 >({
   liveState,
@@ -143,7 +140,7 @@ export function selectTodayHomePayload<
   const hasEarlierDreams = dreams.some((dream) => !isDreamForToday(dream, todayDate, tz));
 
   const todayMemories = memories.filter((memory) =>
-    isTimestampOnLocalDate(memory.updated_at || memory.created_at, todayDate, tz),
+    isTimestampOnLocalDate(memory.effective_at || memory.updated_at || memory.created_at, todayDate, tz),
   );
   const todayMoments = events.filter((event) =>
     isTimestampOnLocalDate(event.occurred_at || event.created_at, todayDate, tz),

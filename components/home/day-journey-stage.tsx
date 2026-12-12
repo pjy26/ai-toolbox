@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
+import { AmaraLogo } from "@/components/amara-brand";
 import { LocaleToggle } from "@/components/locale-provider";
 import type { HomePageCopy } from "@/lib/home-copy";
 import { AtmosphereCanvas, type AtmosphereCanvasHandle } from "./atmosphere-canvas";
@@ -184,8 +185,7 @@ export function DayJourneyStage({ t, primaryHref, primaryLabel, signedIn }: DayJ
             }}
             className="sheet-brand"
           >
-            <span aria-hidden="true" className="sheet-brand-mark"><span /></span>
-            <span>Amara</span>
+            <AmaraLogo theme={isNightChrome ? "night" : "day"} height={25} decorative />
           </button>
           <div className="sheet-header-actions">
             <LocaleToggle tone={isNightChrome ? "dark" : "light"} />

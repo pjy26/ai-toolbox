@@ -6,6 +6,7 @@ import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useEffect, useState } from "react";
 import { ArrowRight, BookOpen, Check, CloudMoon, Home, LockKeyhole, Mail, Menu, MessageCircle, Network, Settings, Sparkles, UsersRound, X } from "lucide-react";
 import { PageLoader } from "@/components/amara-ui";
+import { AmaraLogo } from "@/components/amara-brand";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { useMembership } from "@/components/membership-provider";
 import { consoleCopy } from "@/lib/console-copy";
@@ -41,11 +42,8 @@ const mobileLabels = {
 
 function Wordmark() {
   return (
-    <Link href="/app" className="inline-flex items-center gap-2.5" aria-label="Amara home">
-      <span className="relative flex h-6 w-6 items-center justify-center rounded-full border border-[#a34f3d]" aria-hidden="true">
-        <span className="h-2 w-2 rounded-full bg-[#a34f3d]" />
-      </span>
-      <span className="font-serif text-[25px] tracking-[-0.03em] text-[#282621]">Amara</span>
+    <Link href="/app" className="inline-flex min-h-10 items-center" aria-label="Amara home">
+      <AmaraLogo height={26} decorative />
     </Link>
   );
 }

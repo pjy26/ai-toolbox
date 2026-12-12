@@ -5,6 +5,7 @@ import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Check, X, Mail, Copy, ArrowRight, LockKeyhole } from "lucide-react";
 import Link from "next/link";
+import { AmaraLogo } from "@/components/amara-brand";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { formatUsd, isCheckoutPlanId, membershipPlans, SUPPORT_EMAIL, type CheckoutPlanId, type MembershipPlan } from "@/lib/membership-plans";
 import { openWaffoCheckout } from "@/lib/waffo-browser";
@@ -149,7 +150,9 @@ function PricingInner() {
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-12">
         <div className="mb-14 flex items-center justify-between gap-4">
-          <Link href="/" className="font-serif text-[27px] tracking-[-0.04em] text-[#282621]">Amara</Link>
+          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amara home">
+            <AmaraLogo height={25} decorative />
+          </Link>
           <LocaleToggle className="!min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />
         </div>
         <header className="max-w-3xl">

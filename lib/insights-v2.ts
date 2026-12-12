@@ -390,12 +390,20 @@ export function sanitizeInsightOutput(
   };
 }
 
+export const MIN_INSIGHTS_DAYS_TOGETHER = 7;
+export const MIN_INSIGHTS_ACTIVE_DAYS = 3;
+
+export function hasMatureInsightsData(daysTogether: number, activeDays: number): boolean {
+  return daysTogether >= MIN_INSIGHTS_DAYS_TOGETHER && activeDays >= MIN_INSIGHTS_ACTIVE_DAYS;
+}
+
 export async function synthesizeMultidimensionalInsights({
   companionName,
   nickname,
   persona,
   relationshipStage,
   daysTogether,
+  activeDays,
   locale,
   memories,
   moments,
@@ -412,6 +420,7 @@ export async function synthesizeMultidimensionalInsights({
   persona: string;
   relationshipStage: number;
   daysTogether: number;
+  activeDays?: number;
   locale: Locale;
   memories: Array<{ summary: string; category?: string; is_pinned?: boolean; updated_at?: string | null }>;
   moments: Array<{ description: string; event_type?: string | null; occurred_at?: string | null }>;
@@ -433,9 +442,33 @@ export async function synthesizeMultidimensionalInsights({
     comfortOverride,
   });
 
-  // Skip LLM call if there isn't enough real material yet; keep honest warm baseline.
-  if (memories.length + moments.length + recentUserMessages.length < 3) {
-    return { payload: fallback, model: "heuristic-baseline" };
+  // R11: Compute active distinct days from available timestamps if caller did not supply activeDays.
+  const inferredActiveDays =
+    typeof activeDays === "number"
+      ? activeDays
+      : new Set(
+          [
+            ...moodWeatherDays.map((d) => d.date),
+            ...recentUserMessages
+              .map((m) => (typeof m.created_at === "string" ? m.created_at.slice(0, 10) : ""))
+              .filter(Boolean),
+          ].filter(Boolean),
+        ).size;
+
+  // R11: Require >= 7 days together AND >= 3 active days (plus >= 3 real items) before running LLM
+  // growth-arc / radar synthesis or injecting an inferred prompt_anchor into chat.
+  if (
+    memories.length + moments.length + recentUserMessages.length < 3 ||
+    !hasMatureInsightsData(daysTogether, inferredActiveDays)
+  ) {
+    return {
+      payload: {
+        ...fallback,
+        growth_arcs: [],
+        prompt_anchor: "",
+      },
+      model: "heuristic-baseline",
+    };
   }
 
   const model = process.env.OPENAI_MODEL || "deepseek-flash";

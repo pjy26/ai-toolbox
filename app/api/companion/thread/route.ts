@@ -6,6 +6,7 @@ import { loadTodayDreamHook } from "@/lib/proactive-greeting";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { createServerAdminClient } from "@/lib/supabase";
 import { decodeThreadCursor, encodeThreadCursor, normalizeThreadLimit } from "@/lib/thread-cursor";
+import { resolveEffectiveTimeZone } from "@/lib/timezone";
 
 export async function GET(req: Request) {
   const user = await getAuthUser();
@@ -18,15 +19,23 @@ export async function GET(req: Request) {
   const before = decodeThreadCursor(rawBefore);
   if (rawBefore && !before) return NextResponse.json({ error: "无效的历史游标" }, { status: 400 });
   const limit = normalizeThreadLimit(searchParams.get("limit"));
-  const timezone = searchParams.get("timezone") || "UTC";
+  const requestedTimezone = searchParams.get("timezone");
 
   const supabase = await createRouteHandlerClient();
-  const { data: companion, error: companionError } = await supabase
-    .from("companions")
-    .select("id")
-    .eq("id", companionId)
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const [{ data: companion, error: companionError }, tzRes] = await Promise.all([
+    supabase
+      .from("companions")
+      .select("id")
+      .eq("id", companionId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("user_settings")
+      .select("timezone")
+      .eq("user_id", user.id)
+      .maybeSingle(),
+  ]);
+  const timezone = resolveEffectiveTimeZone(tzRes.data?.timezone, requestedTimezone);
   if (companionError || !companion) {
     return NextResponse.json({ error: "陪伴角色不存在" }, { status: 404 });
   }

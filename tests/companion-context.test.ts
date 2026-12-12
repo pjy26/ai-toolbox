@@ -80,7 +80,7 @@ const fillerMessages = buildCompanionMessages({
   now: new Date(now),
 });
 assert.deepEqual(fillerMessages.map((m) => m.role), ["system", "user", "assistant", "system", "user"]);
-assert.match(String(fillerMessages[0]?.content), /本场对话前情提要/);
+assert.match(String(fillerMessages[0]?.content), /过往对话脉络摘要/);
 assert.match(String(fillerMessages[0]?.content), /泡了姜茶/);
 const fillerState = String(fillerMessages.at(-2)?.content);
 assert.match(fillerState, /别催我早起/);

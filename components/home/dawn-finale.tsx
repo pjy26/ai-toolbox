@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Lock, RotateCcw, Unlock } from "lucide-react";
+import { AmaraLogo } from "@/components/amara-brand";
 import type { HomePageCopy } from "@/lib/home-copy";
 
 interface DawnFinaleProps {
@@ -210,13 +211,10 @@ export function DawnFinale({ t, primaryHref, primaryLabel }: DawnFinaleProps) {
           <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
             <Link
               href="/"
-              className="inline-flex min-h-10 items-center gap-2.5 text-[#faf4ec] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#dfab8c]"
+              className="inline-flex min-h-10 items-center text-[#faf4ec] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#dfab8c]"
               aria-label="Amara home"
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full border border-[#e7be9f]" aria-hidden="true">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#e7be9f]" />
-              </span>
-              <span className="font-editorial text-xl tracking-[-0.025em]">Amara</span>
+              <AmaraLogo theme="night" height={22} decorative />
             </Link>
             <div className="flex flex-wrap gap-x-6 gap-y-2">
               <Link href="/privacy" className="py-1.5 transition-colors duration-150 hover:text-[#faf4ec]">{f.privacy}</Link>

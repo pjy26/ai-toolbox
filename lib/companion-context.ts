@@ -51,6 +51,7 @@ export interface CompanionRow {
   emotion_state?: Record<string, any> | null;
   live_state?: { current_activity?: string; mood?: string; last_topic?: string } | null;
   last_active_at?: string | null;
+  last_rest_cue_at?: string | null;
 }
 
 const DISTRESS_MESSAGE_PATTERN =
@@ -80,16 +81,46 @@ export function isDistressedTurn(
 }
 
 /**
+ * R9: Unified per-turn policy resolver enforcing strict priority:
+ * crisis > emotional holding (distress) > user-authored care > inferred anchor > rest cue.
+ * Emotional holding always suppresses the 2-hour rest cue so the prompt never emits conflicting directives.
+ */
+export function resolveTurnPolicy(input: {
+  distressMode: boolean;
+  sessionRestCue: boolean;
+  ephemeralMode: boolean;
+}): {
+  distressMode: boolean;
+  sessionRestCue: boolean;
+  ephemeralMode: boolean;
+} {
+  return {
+    distressMode: input.distressMode,
+    sessionRestCue: input.distressMode ? false : input.sessionRestCue,
+    ephemeralMode: input.ephemeralMode,
+  };
+}
+
+/**
  * Computes whether a gentle 2-hour continuous-conversation bookmark rest cue is due
  * (aligned with 2026 companion compliance rules without breaking immersion).
- * Scans backward through contiguous messages (gaps <= 30 min) and checks a 90-minute cooldown.
+ * Scans backward through contiguous messages (gaps <= 30 min) and enforces a 90-minute cooldown
+ * via server-recorded `lastRestCueAt` (with assistant-text regex fallback when column absent).
  */
 export function shouldEmitSessionRestCue(
   history: ConversationMessage[],
   now: Date = new Date(),
+  lastRestCueAt?: string | null,
 ): boolean {
   const nowMs = now.getTime();
   if (!Number.isFinite(nowMs) || history.length < 6) return false;
+
+  if (lastRestCueAt) {
+    const lastCueMs = Date.parse(lastRestCueAt);
+    if (Number.isFinite(lastCueMs) && nowMs - lastCueMs < SESSION_REST_COOLDOWN_MS) {
+      return false;
+    }
+  }
 
   const timed = history
     .map((m) => ({
@@ -118,14 +149,17 @@ export function shouldEmitSessionRestCue(
   if (userTurnsInStreak < 4) return false;
   if (nowMs - streakStartMs < SESSION_CONTINUOUS_REST_MS) return false;
 
-  // Cooldown: do not repeat if Amara already offered a gentle rest cue within the last 90 minutes.
-  const recentlyReminded = timed.some(
-    (m) =>
-      m.role === "assistant" &&
-      nowMs - m.ms < SESSION_REST_COOLDOWN_MS &&
-      REST_CUE_MARKER_PATTERN.test(m.content),
-  );
-  return !recentlyReminded;
+  // Fallback cooldown check when server last_rest_cue_at is unavailable (pre-v5 DB).
+  if (!lastRestCueAt) {
+    const recentlyReminded = timed.some(
+      (m) =>
+        m.role === "assistant" &&
+        nowMs - m.ms < SESSION_REST_COOLDOWN_MS &&
+        REST_CUE_MARKER_PATTERN.test(m.content),
+    );
+    if (recentlyReminded) return false;
+  }
+  return true;
 }
 
 interface ProfileRow {
@@ -149,13 +183,27 @@ export function getFreshState<T extends Record<string, any>>(
   return state;
 }
 
-const VETO_RULES: { pattern: RegExp; constraint: { zh: string; en: string } }[] = [
-  { pattern: /睡眠|失眠|熬夜|睡不好|睡不着|sleep|insomnia/i, constraint: { zh: "避免提咖啡/浓茶/熬夜邀约/太刺激的活动，晚上主动提醒 TA 早点休息", en: "Avoid caffeine, late-night plans, and overstimulating activities; gently encourage rest." } },
+const POSITIVE_SLEEP_PATTERN =
+  /(?:睡眠(?:很|挺|蛮|比较|非常|特别)?(?:好|不错|稳|正常|规律|改善|香)|睡得(?:很|挺)?(?:好|香|稳|早)|早睡早起|11点前睡|10点前睡|\b(?:sleep(?:ing)?\s+(?:well|great|better|fine|soundly)|good\s+sleep|regular\s+sleep)\b)/i;
+
+const NEGATED_ALLERGY_VETO_PATTERN =
+  /(?:不过敏|没过敏|没有过敏|并不过敏|\b(?:not|never|no\s+longer)\s+allergic\b|\bno\s+allerg(?:y|ies)\b)/i;
+
+const VETO_RULES: { pattern: RegExp; exclude?: RegExp; constraint: { zh: string; en: string } }[] = [
+  {
+    pattern: /失眠|熬夜|睡不好|睡不着|睡眠差|睡眠不好|睡眠浅|睡眠不足|insomnia|sleep\s+deprived|sleeping\s+poorly|poor\s+sleep|trouble\s+sleeping|can't\s+sleep/i,
+    exclude: POSITIVE_SLEEP_PATTERN,
+    constraint: { zh: "避免提咖啡/浓茶/熬夜邀约/太刺激的活动，晚上温柔关心休息（不反复催促）", en: "Avoid caffeine, late-night plans, and overstimulating activities; care gently about rest without nagging." },
+  },
   { pattern: /生病|感冒|发烧|咳嗽|嗓子疼|头疼|头痛|头晕|难受|sick|ill|fever|cough|headache|dizzy/i, constraint: { zh: "TA 身体不舒服——避免外出/运动/聚餐类邀约，多关心身体和休息", en: "They may be unwell; avoid outings, exercise, or parties and prioritize rest." } },
   { pattern: /胃痛|胃疼|胃不舒服|肠胃|stomach/i, constraint: { zh: "TA 胃不舒服——避免推荐辛辣、生冷、咖啡、酒", en: "Avoid suggesting spicy food, cold drinks, caffeine, or alcohol." } },
   { pattern: /生理期|月经|例假|姨妈|period|menstru/i, constraint: { zh: "TA 在生理期——避免冷饮、剧烈运动类邀约，多体贴照顾", en: "Be considerate and avoid pushing strenuous activity." } },
   { pattern: /受伤|扭伤|骨折|手术|住院|injur|sprain|fracture|surgery|hospital/i, constraint: { zh: "TA 有伤/在恢复期——避免运动、奔波类邀约", en: "They may be recovering; avoid exercise or tiring travel suggestions." } },
-  { pattern: /过敏|allerg/i, constraint: { zh: "TA 有过敏——推荐吃的或活动前先想一层是否会触发", en: "Check for possible allergens before suggesting food or activities." } },
+  {
+    pattern: /过敏|allerg/i,
+    exclude: NEGATED_ALLERGY_VETO_PATTERN,
+    constraint: { zh: "TA 有过敏——推荐吃的或活动前先想一层是否会触发", en: "Check for possible allergens before suggesting food or activities." },
+  },
 ];
 
 export function splitVetoMemories(memText: string, locale: "en" | "zh"): { vetoText: string; restText: string } {
@@ -164,7 +212,7 @@ export function splitVetoMemories(memText: string, locale: "en" | "zh"): { vetoT
   const restLines: string[] = [];
   const usedConstraints = new Set<string>();
   for (const line of memText.split("\n")) {
-    const hit = VETO_RULES.find((rule) => rule.pattern.test(line));
+    const hit = VETO_RULES.find((rule) => rule.pattern.test(line) && (!rule.exclude || !rule.exclude.test(line)));
     if (hit) {
       const constraint = hit.constraint[locale];
       const tail = usedConstraints.has(constraint) ? "" : ` — ${constraint}`;
@@ -256,8 +304,15 @@ interface StoredSummaryRow {
   importance?: number | null;
   is_pinned?: boolean | null;
   pinned_at?: string | null;
+  effective_at?: string | null;
+  event_date?: string | null;
+  valid_until?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
+}
+
+function factTimestampOf(row: Pick<StoredSummaryRow, "effective_at" | "created_at" | "updated_at">): string | null | undefined {
+  return row.effective_at || row.created_at || row.updated_at;
 }
 
 export async function loadCompanionContext(
@@ -296,18 +351,28 @@ export async function loadCompanionContext(
       (async () => {
         const rich = await supabase
           .from("memory_summaries")
-          .select("id, summary, memory_key, provenance, importance, is_pinned, pinned_at, created_at, updated_at")
+          .select("id, summary, memory_key, provenance, importance, is_pinned, pinned_at, effective_at, event_date, valid_until, created_at, updated_at")
           .eq("companion_id", companionId)
-          .order("updated_at", { ascending: false })
+          .order("effective_at", { ascending: false })
           .limit(60);
         if (!rich.error) return rich;
         if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
-          return supabase
+          const mid = await supabase
             .from("memory_summaries")
-            .select("id, summary, memory_key, provenance, importance, created_at, updated_at")
+            .select("id, summary, memory_key, provenance, importance, is_pinned, pinned_at, created_at, updated_at")
             .eq("companion_id", companionId)
             .order("updated_at", { ascending: false })
             .limit(60);
+          if (!mid.error) return mid;
+          if (mid.error.code === "42703" || mid.error.code === "PGRST204") {
+            return supabase
+              .from("memory_summaries")
+              .select("id, summary, memory_key, provenance, importance, created_at, updated_at")
+              .eq("companion_id", companionId)
+              .order("updated_at", { ascending: false })
+              .limit(60);
+          }
+          return mid;
         }
         return rich;
       })(),
@@ -329,7 +394,11 @@ export async function loadCompanionContext(
       (row) => row.summary,
       (row) =>
         !isUserScopedMemoryText(row.summary) ||
-        (!row.is_pinned && isExpiredTransientMemory(row.summary, row.updated_at || row.created_at, now)),
+        (!row.is_pinned &&
+          isExpiredTransientMemory(row.summary, factTimestampOf(row), now, undefined, {
+            eventDate: row.event_date,
+            validUntil: row.valid_until,
+          })),
     );
 
     // Cross-tier near-duplicate tracker + global attention budget (MAX_PROMPT_MEMORY_ITEMS)
@@ -364,7 +433,7 @@ export async function loadCompanionContext(
         }
       } else if (cat === "ongoing" && ongoingLines.length < 5) {
         if (tryClaim(clean)) {
-          ongoingLines.push(`- ${shortDateTag(row.updated_at || row.created_at, locale, timezone, now)}${clean}`);
+          ongoingLines.push(`- ${shortDateTag(factTimestampOf(row), locale, timezone, now)}${clean}`);
         }
       } else if (cat === "background" && backgroundCandidates.length < 4) {
         backgroundCandidates.push(clean);
@@ -387,12 +456,12 @@ export async function loadCompanionContext(
     const recentEdits = activeRows
       .filter((row) => row.provenance === "user_edit" || row.provenance === "message")
       .slice(0, 4)
-      .map((row) => ({ text: row.summary.trim(), timestamp: row.updated_at || row.created_at }));
+      .map((row) => ({ text: row.summary.trim(), timestamp: factTimestampOf(row) }));
     rawPrefPool.push(...recentEdits);
 
     if (recall && recall.memories.length > 0) {
       for (const hit of recall.memories) {
-        rawPrefPool.push({ text: hit.summary.trim(), timestamp: hit.updated_at });
+        rawPrefPool.push({ text: hit.summary.trim(), timestamp: hit.effective_at || hit.updated_at });
       }
     } else {
       const fallbackTop = activeRows
@@ -400,7 +469,7 @@ export async function loadCompanionContext(
         .sort((a, b) => (Number(b.importance) || 0) - (Number(a.importance) || 0))
         .slice(0, 5);
       for (const row of fallbackTop) {
-        rawPrefPool.push({ text: row.summary.trim(), timestamp: row.updated_at || row.created_at });
+        rawPrefPool.push({ text: row.summary.trim(), timestamp: factTimestampOf(row) });
       }
     }
 
@@ -489,6 +558,7 @@ export function buildCompanionMessages({
   letterResidue,
   letterContext,
   sessionSummary,
+  sessionSummaryThroughAt,
   freshEmotionState,
   freshLiveState,
   message,
@@ -517,6 +587,7 @@ export function buildCompanionMessages({
   letterResidue?: string | null;
   letterContext?: LetterPromptContext | null;
   sessionSummary?: string | null;
+  sessionSummaryThroughAt?: string | null;
   freshEmotionState: Record<string, any> | null;
   freshLiveState: Record<string, any> | null;
   message: string;
@@ -540,7 +611,7 @@ export function buildCompanionMessages({
     companion_gender: companion.gender || "不限",
     companion_name: companion.companion_name || "",
   });
-  const summarySection = sessionSummaryBlock(sessionSummary, locale);
+  const summarySection = sessionSummaryBlock(sessionSummary, locale, sessionSummaryThroughAt, timezone);
   const leadingSystemPrompt = summarySection
     ? `${baseStaticPrompt}\n\n${summarySection}`
     : baseStaticPrompt;
@@ -554,10 +625,15 @@ export function buildCompanionMessages({
     !dreamContext &&
     !letterContext;
 
-  // Context-aware memory suppression: when the user is emotionally distressed/venting,
-  // keep care constraints, pinned core, and ongoing threads intact while quieting unrelated
-  // background trivia, old shared events, and dream/letter residues so Amara reads the room.
-  const distressMode = !dreamContext && !letterContext && isDistressedTurn(message, freshEmotionState);
+  // Context-aware memory suppression & R9 unified turn policy resolver:
+  // distress holding suppresses unrelated clutter AND defers the 2-hour rest cue.
+  const rawDistressMode = !dreamContext && !letterContext && isDistressedTurn(message, freshEmotionState);
+  const turnPolicy = resolveTurnPolicy({
+    distressMode: rawDistressMode,
+    sessionRestCue,
+    ephemeralMode,
+  });
+  const distressMode = turnPolicy.distressMode;
   const shedExtraContext = lightMidTurn || distressMode;
 
   const statePrompt = `${buildLoverStatePrompt({
@@ -588,9 +664,9 @@ export function buildCompanionMessages({
     dream_context: dreamContext,
     letter_residue: shedExtraContext ? null : letterResidue,
     letter_context: letterContext,
-    ephemeral_mode: ephemeralMode,
-    session_rest_cue: sessionRestCue,
-    distress_mode: distressMode,
+    ephemeral_mode: turnPolicy.ephemeralMode,
+    session_rest_cue: turnPolicy.sessionRestCue,
+    distress_mode: turnPolicy.distressMode,
   })}\n\n${outputLanguageBlock(locale)}`;
 
   const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "system", content: leadingSystemPrompt }];

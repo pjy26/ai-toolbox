@@ -22,7 +22,12 @@ import { getLocalDateAndHour } from "./timezone";
 import { invalidateCompanionSuggestionCache } from "./suggestion-cache-invalidation";
 import { isPureFillerMessage } from "./memory-retrieval";
 import { daysSinceLastChat } from "./conversation-context";
-import { classifyMemoryPair, findMemoryTextMatch, memoryTextSimilarity } from "./memory-reliability";
+import {
+  classifyMemoryPair,
+  extractScheduledEventDate,
+  findMemoryTextMatch,
+  memoryTextSimilarity,
+} from "./memory-reliability";
 import { classifyMemoryCategory } from "./memory-categories";
 import { cosineSimilarity, parseVector } from "./dream-materials";
 import {
@@ -138,16 +143,28 @@ function formatExtractionCurrentDate(date: Date, timezone: string): string {
   return `${localDate} (${weekday})`;
 }
 
-export async function processMemoryTurn(
+export type MemoryTurnOutcome = {
+  status: "done" | "idle" | "deferred" | "failed";
+  companionId: string | null;
+};
+
+export async function processMemoryTurnDetailed(
   turnId: string | null = null,
   companionId: string | null = null,
-) {
+  options?: { excludeCompanions?: string[] },
+): Promise<MemoryTurnOutcome> {
   const db = createServerAdminClient();
+  const excludeCompanions =
+    options?.excludeCompanions && options.excludeCompanions.length > 0
+      ? options.excludeCompanions
+      : null;
+
   let claim = companionId
     ? await db.rpc("claim_companion_memory_turn", { p_companion: companionId })
-    : await db.rpc("claim_memory_turn", { p_id: turnId });
+    : excludeCompanions
+      ? await db.rpc("claim_memory_turn", { p_id: turnId, p_exclude_companions: excludeCompanions })
+      : await db.rpc("claim_memory_turn", { p_id: turnId });
   if (
-    companionId &&
     claim.error &&
     (claim.error.code === "42883" ||
       claim.error.code === "PGRST202" ||
@@ -157,7 +174,7 @@ export async function processMemoryTurn(
   }
   if (claim.error) throw Error("Could not claim memory task");
   const turn = claim.data?.[0];
-  if (!turn) return "idle";
+  if (!turn) return { status: "idle", companionId: null };
   try {
     const pref = await db
       .from("user_settings")
@@ -165,7 +182,22 @@ export async function processMemoryTurn(
       .eq("user_id", turn.user_id)
       .maybeSingle();
     if (pref.error) throw Error("Memory settings unavailable");
-    const userTimezone = pref.data?.timezone || "UTC";
+    // R10: Prefer the exact timezone snapshotted on chat_turns at turn start so extraction
+    // always matches the chat prompt's currentDate (even on Day-1 Turn 1).
+    const turnTimezone =
+      typeof turn.timezone === "string" && turn.timezone.trim() && turn.timezone !== "UTC"
+        ? turn.timezone.trim()
+        : null;
+    const savedTimezone =
+      typeof pref.data?.timezone === "string" && pref.data.timezone.trim()
+        ? pref.data.timezone.trim()
+        : null;
+    const userTimezone =
+      turnTimezone ||
+      (savedTimezone && savedTimezone !== "UTC" ? savedTimezone : null) ||
+      (typeof turn.timezone === "string" && turn.timezone.trim() ? turn.timezone.trim() : null) ||
+      savedTimezone ||
+      "UTC";
 
     let result: Record<string, unknown> = { facts: [], people: [] };
     let appliedFacts: Array<ValidatedFact & { resolvedSummary: string; resolvedImportance: number }> = [];
@@ -321,6 +353,8 @@ export async function processMemoryTurn(
               quote: fact.quote,
               summary: fact.summary,
               importance: fact.importance,
+              event_date: fact.event_date || extractScheduledEventDate(fact.summary, turnDate.toISOString()) || null,
+              valid_until: fact.valid_until || null,
               embedding: fact.vec ? JSON.stringify(fact.vec) : null,
             });
           }
@@ -328,7 +362,12 @@ export async function processMemoryTurn(
             (k) => !claimedKeys.has(k),
           );
           appliedFacts = facts.map((f) => ({
-            ...f,
+            key: f.key,
+            quote: f.quote,
+            summary: f.summary,
+            importance: f.importance,
+            event_date: f.event_date ?? undefined,
+            valid_until: f.valid_until ?? undefined,
             resolvedSummary: f.summary,
             resolvedImportance: f.importance,
           }));
@@ -353,18 +392,18 @@ export async function processMemoryTurn(
         "background",
       );
       if (guarded.status === 429) {
+        // v5 claim_memory_turn does not increment attempts on claim; preserve attempts as-is.
         const deferred = await db
           .from("chat_turns")
           .update({
             job_state: "pending",
             job_lease: null,
-            attempts: Math.max(0, turn.attempts - 1),
             next_attempt_at: new Date(Date.now() + 60000).toISOString(),
           })
           .eq("id", turn.id)
           .eq("job_lease", turn.job_lease);
         if (deferred.error) throw Error("Could not defer task");
-        return "deferred";
+        return { status: "deferred", companionId: turn.companion_id };
       }
       if (!guarded.ok) throw Error("Generation guard unavailable");
     }
@@ -434,8 +473,8 @@ export async function processMemoryTurn(
               );
           }
         }
-      } catch {
-        // Non-fatal: primary turn memory is already committed.
+      } catch (err) {
+        console.warn("[memory] people merge degraded", err instanceof Error ? err.message : "unknown");
       }
     }
 
@@ -451,14 +490,8 @@ export async function processMemoryTurn(
       Number.isFinite(extractedEmotion.arousal)
     ) {
       try {
-        const tzRow = await db
-          .from("user_settings")
-          .select("timezone")
-          .eq("user_id", turn.user_id)
-          .maybeSingle();
-        const tz = tzRow.data?.timezone || "UTC";
         const turnDate = turn.created_at ? new Date(turn.created_at) : new Date();
-        const { localDate, hour } = getLocalDateAndHour(turnDate, tz);
+        const { localDate, hour } = getLocalDateAndHour(turnDate, userTimezone);
         const isLateNight = hour >= 23 || hour < 5;
         const clampedValence = Math.max(-1, Math.min(1, extractedEmotion.valence));
         const clampedArousal = Math.max(0, Math.min(1, extractedEmotion.arousal));
@@ -473,8 +506,8 @@ export async function processMemoryTurn(
           is_late_night: isLateNight,
           source_message_id: turn.user_message_id || null,
         });
-      } catch {
-        // Non-fatal: works seamlessly if emotion_snapshots migration is not yet applied.
+      } catch (err) {
+        console.warn("[memory] emotion snapshot degraded", err instanceof Error ? err.message : "unknown");
       }
     }
 
@@ -482,16 +515,11 @@ export async function processMemoryTurn(
     if (!turn.excluded && turn.allow_memory !== false && pref.data?.memory_enabled !== false && turnUserContent) {
       try {
         const sevenDaysAgoIso = new Date(Date.now() - 7 * 86_400_000).toISOString();
-        const [compRes, tzRes, correctionsRes] = await Promise.all([
+        const [compRes, correctionsRes] = await Promise.all([
           db
             .from("companions")
             .select("id, relationship_stage, relationship_state, last_active_at")
             .eq("id", turn.companion_id)
-            .maybeSingle(),
-          db
-            .from("user_settings")
-            .select("timezone")
-            .eq("user_id", turn.user_id)
             .maybeSingle(),
           db
             .from("memory_versions")
@@ -501,14 +529,22 @@ export async function processMemoryTurn(
         ]);
 
         if (!compRes.error && compRes.data) {
-          const tz = tzRes.data?.timezone || "UTC";
           const turnDate = turn.created_at ? new Date(turn.created_at) : new Date();
-          const { localDate } = getLocalDateAndHour(turnDate, tz);
+          const { localDate } = getLocalDateAndHour(turnDate, userTimezone);
           const currentState = resolveKnappRelationshipState(compRes.data, turnDate.toISOString());
           const pureFiller = isPureFillerMessage(turnUserContent);
-          const daysSilent = daysSinceLastChat(compRes.data.last_active_at, turnDate, tz) ?? 0;
+          // R4: Read pre-turn prev_active_at snapshot from chat_turns instead of the already-mutated
+          // companions.last_active_at so drift/return branches (>=7/10/14 days) fire accurately.
+          const previousActiveAt =
+            "prev_active_at" in turn
+              ? (turn.prev_active_at as string | null)
+              : (compRes.data.last_active_at as string | null);
+          const rawDaysSilent = previousActiveAt
+            ? daysSinceLastChat(previousActiveAt, turnDate, userTimezone)
+            : 0;
+          const daysSilent = rawDaysSilent >= 0 ? rawDaysSilent : 0;
 
-          let rubric = null;
+          const rubricBox: { value: Awaited<ReturnType<typeof evaluateKnappRubricTurn>> } = { value: null };
           if (
             shouldRunKnappRubric({
               userMessage: turnUserContent,
@@ -516,13 +552,23 @@ export async function processMemoryTurn(
               evaluatedTurnsCount: currentState.evaluated_turns_count,
             })
           ) {
-            rubric = await evaluateKnappRubricTurn({
-              userMessage: turnUserContent,
-              assistantMessage: turnAssistantContent,
-              recentContext: turnRecentContext,
-              currentStage: currentState.stage,
-            }).catch(() => null);
+            // R1/R2: Gate Knapp rubric LLM under the background generation guard.
+            await withGenerationGuard(
+              turn.user_id,
+              async () => {
+                rubricBox.value = await evaluateKnappRubricTurn({
+                  userMessage: turnUserContent,
+                  assistantMessage: turnAssistantContent,
+                  recentContext: turnRecentContext,
+                  currentStage: currentState.stage,
+                }).catch(() => null);
+                return new Response(null, { status: 204 });
+              },
+              db,
+              "background",
+            ).catch(() => null);
           }
+          const rubric = rubricBox.value;
 
           const { next } = advanceKnappRelationshipState(currentState, {
             turnId: turn.id,
@@ -556,8 +602,8 @@ export async function processMemoryTurn(
             surge_detected: rubric?.session_surge === "pass",
           });
         }
-      } catch {
-        // Non-fatal: works seamlessly even before knapp_relationship_v1 migration is applied.
+      } catch (err) {
+        console.warn("[memory] knapp evaluation degraded", err instanceof Error ? err.message : "unknown");
       }
     }
 
@@ -569,15 +615,18 @@ export async function processMemoryTurn(
       companionId: turn.companion_id,
       locale: turn.locale,
     });
-    return "done";
-  } catch {
+    return { status: "done", companionId: turn.companion_id };
+  } catch (err) {
+    // R1: Increment attempts ONLY on real failure (not on lease-expiry reclaims).
+    const nextAttempts = (Number(turn.attempts) || 0) + 1;
     const failed = await db
       .from("chat_turns")
       .update({
-        job_state: turn.attempts >= 5 ? "failed" : "pending",
+        job_state: nextAttempts >= 5 ? "failed" : "pending",
         job_lease: null,
+        attempts: nextAttempts,
         next_attempt_at: new Date(
-          Date.now() + Math.min(3600, 30 * 2 ** turn.attempts) * 1000,
+          Date.now() + Math.min(3600, 30 * 2 ** nextAttempts) * 1000,
         ).toISOString(),
       })
       .eq("id", turn.id)
@@ -585,10 +634,21 @@ export async function processMemoryTurn(
     if (failed.error) throw Error("Could not record retry");
     await recordProductEvent(db, turn.user_id, "memory_extract_failed", {
       companionId: turn.companion_id,
-      details: { reason: "extraction_failed" },
+      details: {
+        reason: "extraction_failed",
+        status: nextAttempts,
+      },
     });
-    return "failed";
+    return { status: "failed", companionId: turn.companion_id };
   }
+}
+
+export async function processMemoryTurn(
+  turnId: string | null = null,
+  companionId: string | null = null,
+) {
+  const outcome = await processMemoryTurnDetailed(turnId, companionId);
+  return outcome.status;
 }
 
 /**

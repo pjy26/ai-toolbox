@@ -26,5 +26,6 @@
   "migrations/continuous_thread.sql",
   "migrations/knapp_relationship_v1.sql",
   "migrations/memory_reliability_v3.sql",
-  "migrations/memory_reliability_v4.sql"
+  "migrations/memory_reliability_v4.sql",
+  "migrations/memory_reliability_v5.sql"
 ]

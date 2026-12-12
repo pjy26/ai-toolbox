@@ -14,6 +14,12 @@ const nextConfig = {
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },
+  async rewrites() {
+    return [
+      { source: "/opengraph-image", destination: "/opengraph-image.png" },
+      { source: "/twitter-image", destination: "/twitter-image.png" },
+    ];
+  },
 };
 
 module.exports = nextConfig;

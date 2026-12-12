@@ -56,6 +56,10 @@ export const chatCopy = {
     choosePlan: "Continue",
     errorGeneric: "Something went wrong. Please try again in a moment.",
     networkError: "The connection timed out. Check your network and try again.",
+    rateLimitedError: "You’re sending messages a little too fast. Please pause for a moment and try again.",
+    replyInProgressError: "Amara is still finishing the previous reply. Please try again in a few seconds.",
+    conflictError: "That message state changed. Please send again.",
+    serviceUnavailableError: "Amara is briefly busy right now. Please try again in a moment.",
     planNames: { weekly: "Plus", monthly: "Plus", yearly: "Plus", plus_trial: "Plus · 7-day trial", plus_monthly: "Plus Monthly", plus_yearly: "Plus Yearly", premium_monthly: "Premium Monthly", premium_yearly: "Premium Yearly" },
   },
   zh: {
@@ -115,6 +119,10 @@ export const chatCopy = {
     choosePlan: "继续聊",
     errorGeneric: "出了点问题，稍后再试",
     networkError: "连接超时，请检查网络后重试",
+    rateLimitedError: "发送得有点快啦，稍等片刻再试一下吧。",
+    replyInProgressError: "上一条回复还在生成中，稍等几秒再试一下。",
+    conflictError: "消息状态已更新，请重新发送。",
+    serviceUnavailableError: "服务暂时有点忙，请稍后再试。",
     planNames: { weekly: "Plus", monthly: "Plus", yearly: "Plus", plus_trial: "Plus · 7 天体验", plus_monthly: "Plus 月付", plus_yearly: "Plus 年付", premium_monthly: "Premium 月付", premium_yearly: "Premium 年付" },
   },
 } as const;

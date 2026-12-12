@@ -17,6 +17,9 @@ export type ConsoleMemoryRecord = {
   source_message_id?: string | null;
   is_pinned?: boolean;
   pinned_at?: string | null;
+  effective_at?: string | null;
+  event_date?: string | null;
+  valid_until?: string | null;
   created_at: string;
   updated_at: string;
   expectedValue?: unknown;
@@ -109,18 +112,28 @@ export async function listMemoryRecords(
     (async () => {
       const rich = await supabase
         .from("memory_summaries")
-        .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, created_at, updated_at")
+        .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, effective_at, event_date, valid_until, created_at, updated_at")
         .in("companion_id", companionIds)
-        .order("updated_at", { ascending: false })
+        .order("effective_at", { ascending: false })
         .limit(candidateLimit);
       if (!rich.error) return rich;
       if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
-        return supabase
+        const mid = await supabase
           .from("memory_summaries")
-          .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, created_at, updated_at")
+          .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, created_at, updated_at")
           .in("companion_id", companionIds)
           .order("updated_at", { ascending: false })
           .limit(candidateLimit);
+        if (!mid.error) return mid;
+        if (mid.error.code === "42703" || mid.error.code === "PGRST204") {
+          return supabase
+            .from("memory_summaries")
+            .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, created_at, updated_at")
+            .in("companion_id", companionIds)
+            .order("updated_at", { ascending: false })
+            .limit(candidateLimit);
+        }
+        return mid;
       }
       return rich;
     })(),
@@ -134,20 +147,38 @@ export async function listMemoryRecords(
 
   const summaries = ((summaryResult.data || []) as any[])
     .filter((memory) => isUserScopedMemoryText(memory.summary))
-    .map((memory) => ({
-      ...memory,
-      memory_key: typeof memory.memory_key === "string" ? memory.memory_key : null,
-      profile_section: null,
-      is_pinned: Boolean(memory.is_pinned),
-      pinned_at: typeof memory.pinned_at === "string" ? memory.pinned_at : null,
-      category: classifyMemoryCategory({ summary: memory.summary, memory_key: memory.memory_key }),
-      record_type: "summary" as const,
-    }));
+    .map((memory) => {
+      const factAt =
+        (typeof memory.effective_at === "string" && memory.effective_at) ||
+        memory.created_at ||
+        memory.updated_at;
+      return {
+        ...memory,
+        memory_key: typeof memory.memory_key === "string" ? memory.memory_key : null,
+        profile_section: null,
+        is_pinned: Boolean(memory.is_pinned),
+        pinned_at: typeof memory.pinned_at === "string" ? memory.pinned_at : null,
+        effective_at: factAt,
+        event_date: typeof memory.event_date === "string" ? memory.event_date : null,
+        valid_until: typeof memory.valid_until === "string" ? memory.valid_until : null,
+        // R8: Expose fact-time as the canonical display timestamp so pin/unpin never shifts display dates.
+        updated_at: factAt,
+        category: classifyMemoryCategory({ summary: memory.summary, memory_key: memory.memory_key }),
+        record_type: "summary" as const,
+      };
+    });
+  // R6: Display layer deduplicates exact/near repeats only, never hiding distinct/conflicting memories.
   const visibleSummaries = dedupeMemoryEntries(
     summaries,
     (memory) => memory.summary,
     // Pinned core memories never expire from visibility.
-    (memory) => !memory.is_pinned && isExpiredTransientMemory(memory.summary, memory.updated_at || memory.created_at, now),
+    (memory) =>
+      !memory.is_pinned &&
+      isExpiredTransientMemory(memory.summary, memory.effective_at || memory.created_at || memory.updated_at, now, undefined, {
+        eventDate: memory.event_date,
+        validUntil: memory.valid_until,
+      }),
+    { keepConflicts: true },
   );
   const profileRecords = ((profileResult.data || []) as any[]).flatMap((row) => flattenProfile(
     row.companion_id,
@@ -158,9 +189,15 @@ export async function listMemoryRecords(
   const records = dedupeMemoryEntries(
     [...profileRecords, ...visibleSummaries],
     (memory) => memory.summary,
-  ).sort((a, b) => Date.parse(b.updated_at || b.created_at) - Date.parse(a.updated_at || a.created_at));
+    () => false,
+    { keepConflicts: true },
+  ).sort(
+    (a, b) =>
+      Date.parse(b.effective_at || b.updated_at || b.created_at) -
+      Date.parse(a.effective_at || a.updated_at || a.created_at),
+  );
   // Expired or duplicate candidates can hide older eligible summaries.
-  const oldestCandidate = summaryResult.data?.at(-1)?.updated_at;
+  const oldestCandidate = summaryResult.data?.at(-1)?.effective_at || summaryResult.data?.at(-1)?.updated_at;
   if (previewSize && summaryResult.data?.length === candidateLimit && candidateLimit < 200 &&
       (records.length < previewSize || Date.parse(records[previewSize - 1].updated_at) <= Date.parse(oldestCandidate))) {
     return (await listMemoryRecords(supabase, companionIds, now)).slice(0, previewSize);

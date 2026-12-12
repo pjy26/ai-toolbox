@@ -50,10 +50,10 @@ test("完全重复与明显近似复述可识别，关键事实变化不会被�
   assert.equal(classifyMemoryPair("用户喜欢喝咖啡", "用户喜欢打篮球"), "distinct");
 });
 
-test("否定、数字和短句实体冲突保守拦截，不编造折中事实", () => {
+test("否定与数字冲突保守拦截，并列短句喜好不被误判冲突", () => {
   assert.equal(classifyMemoryPair("用户不喜欢咖啡", "用户喜欢咖啡"), "conflict");
   assert.equal(classifyMemoryPair("用户今年29岁", "用户今年28岁"), "conflict");
-  assert.equal(classifyMemoryPair("用户喜欢狗", "用户喜欢猫"), "conflict");
+  assert.equal(classifyMemoryPair("用户喜欢狗", "用户喜欢猫"), "distinct");
   assert.equal(
     findMemoryTextMatch("用户不喜欢咖啡", ["用户喜欢咖啡"])?.relation,
     "conflict",
@@ -91,7 +91,7 @@ function fakeSupabase({ memories = [], events = [], memoryError = null, eventErr
     calls,
     rpc(name, params) {
       calls.push({ name, params });
-      if (name === "match_memory_summaries") {
+      if (name === "match_memory_summaries_v2" || name === "match_memory_summaries") {
         if (throwMemory) throw new Error("memory rpc unavailable");
         return Promise.resolve({ data: memories, error: memoryError });
       }

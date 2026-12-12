@@ -33,9 +33,9 @@ export function normalizeMemoryText(value: string): string {
     .trim();
 }
 
-// 去掉显式日期/星期标签，避免同一周内毫不相干的两条短记忆因为共享 "2026年12月1X日" 撞出高相似度。
+// 去掉显式日期/星期标签（包含不带年份的中文月日），避免同一周内毫不相干的两条短记忆因为共享日期或数字撞出高相似度或误判冲突。
 const DATE_ANCHOR_NOISE_PATTERN =
-  /\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{2}-\d{2}|(?:星期|周)[一二三四五六日天]|\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,?\s*\d{4})?\b/gi;
+  /(?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{4}-\d{2}-\d{2}|(?:星期|周)[一二三四五六日天]|\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,?\s*\d{4})?\b/gi;
 
 function stripDateAnchors(value: string): string {
   return value.replace(DATE_ANCHOR_NOISE_PATTERN, " ").trim();
@@ -113,16 +113,10 @@ function hasNegativeOrEndedPolarity(value: string): boolean {
   );
 }
 
-function sameLengthSingleSubstitution(a: string, b: string): boolean {
-  if (a !== b && a.length === b.length && a.length <= 24) {
-    return levenshteinDistance(a, b) === 1;
-  }
-  return false;
-}
-
 /**
- * 保守比较两条记忆。near 只用于明显复述；数字、否定/结束状态或短句关键实体
+ * 保守比较两条记忆。near 只用于明显复述；同一主题下数字或否定/结束状态
  * 发生变化时归为 conflict，调用方不得据此生成折中文本。
+ * 并列的短句喜好（如「喜欢猫」与「喜欢狗」）互不冲突，保持 distinct。
  */
 export function classifyMemoryPair(candidate: string, existing: string): MemoryTextRelation {
   const normalizedCandidate = normalizeMemoryText(candidate);
@@ -145,19 +139,23 @@ export function classifyMemoryPair(candidate: string, existing: string): MemoryT
   ) {
     return "conflict";
   }
-  if (sameLengthSingleSubstitution(comparisonText(candidate), comparisonText(existing))) {
-    return "conflict";
-  }
   return similarity >= NEAR_DUPLICATE_THRESHOLD ? "near" : "distinct";
 }
 
 /** exact 优先；冲突优先于近似重复，避免用过期记录覆盖一条冲突的新陈述。 */
-export function findMemoryTextMatch(candidate: string, existing: string[]): MemoryTextMatch | null {
+export function findMemoryTextMatch(
+  candidate: string,
+  existing: string[],
+  options?: { ignoreConflicts?: boolean },
+): MemoryTextMatch | null {
   let nearMatch: MemoryTextMatch | null = null;
   for (let index = 0; index < existing.length; index += 1) {
     const relation = classifyMemoryPair(candidate, existing[index]);
     if (relation === "exact") return { index, relation };
-    if (relation === "conflict") return { index, relation };
+    if (relation === "conflict") {
+      if (!options?.ignoreConflicts) return { index, relation };
+      continue;
+    }
     if (relation === "near" && !nearMatch) nearMatch = { index, relation };
   }
   return nearMatch;
@@ -168,12 +166,19 @@ export function dedupeMemoryEntries<T>(
   entries: T[],
   textOf: (entry: T) => string,
   shouldExclude: (entry: T) => boolean = () => false,
+  options?: { keepConflicts?: boolean },
 ): T[] {
   const kept: T[] = [];
   for (const entry of entries) {
     const text = typeof textOf(entry) === "string" ? textOf(entry).trim() : "";
     if (!text || shouldExclude(entry)) continue;
-    if (!findMemoryTextMatch(text, kept.map(textOf))) kept.push(entry);
+    if (
+      !findMemoryTextMatch(text, kept.map(textOf), {
+        ignoreConflicts: Boolean(options?.keepConflicts),
+      })
+    ) {
+      kept.push(entry);
+    }
   }
   return kept;
 }
@@ -186,17 +191,105 @@ const SHORT_TRANSIENT_MEMORY_PATTERN =
 const TRANSIENT_MEMORY_PATTERN =
   /最近|这几天|这周|本周|今天|今晚|昨天|昨晚|明天|目前|现在|正在|在忙|在赶|准备|打算|加班|考试|失眠|睡眠差|生病|感冒|发烧|咳嗽|生理期|月经|例假|\b(?:recently|these days|this week|today|tonight|yesterday|tomorrow|currently|right now|busy|preparing|planning|overtime|exams?|insomnia|sleep deprived|sleeping poorly|sick|ill|fever|cough|menstru\w*|on (?:my|their) period)\b/i;
 
-/** 过期临时记忆只在召回时隐藏，不做硬删除；无效/未来时间不会被误判为过期。 */
+const RECURRING_OR_PERMANENT_DATE_PATTERN =
+  /生日|出生|纪念日|周年|每年|每逢|结婚日|入职日|\b(?:birthday|born|anniversary|every\s+year|annually)\b/i;
+
+const SCHEDULED_EVENT_CUE_PATTERN =
+  /去|面试|复查|体检|看牙|牙医|看展|看病|开会|答辩|出差|约了|预约|演出|演唱会|航班|火车|高铁|考试|比赛|聚餐|见面|上线|截止|提交|\b(?:interview|checkup|appointment|dentist|exam|defense|flight|train|meeting|deadline|presentation|trip|visit|concert|gallery)\b/i;
+
+const EN_MONTH_MAP: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+  apr: 4, april: 4, may: 5, jun: 6, june: 6,
+  jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
+/** Extracts an explicit calendar date (YYYY-MM-DD) from a scheduled/one-off memory summary if present. */
+export function extractScheduledEventDate(
+  text: string,
+  anchorTimestamp?: string | null,
+): string | null {
+  if (!text || RECURRING_OR_PERMANENT_DATE_PATTERN.test(text)) return null;
+  if (!SCHEDULED_EVENT_CUE_PATTERN.test(text)) return null;
+
+  const anchorMs = anchorTimestamp ? Date.parse(anchorTimestamp) : NaN;
+  const anchorYear = Number.isFinite(anchorMs) ? new Date(anchorMs).getUTCFullYear() : null;
+
+  const isoMatch = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]), m = Number(isoMatch[2]), d = Number(isoMatch[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+
+  const zhMatch = text.match(/(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
+  if (zhMatch) {
+    const y = zhMatch[1] ? Number(zhMatch[1]) : anchorYear;
+    const m = Number(zhMatch[2]), d = Number(zhMatch[3]);
+    if (y && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      let resolvedYear = y;
+      // Handle Dec anchor talking about Jan event of next year when year was omitted.
+      if (!zhMatch[1] && Number.isFinite(anchorMs)) {
+        const anchorMonth = new Date(anchorMs).getUTCMonth() + 1;
+        if (anchorMonth >= 11 && m <= 2) resolvedYear = y + 1;
+      }
+      return `${resolvedYear}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+
+  const enMatch = text.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:,?\s*(\d{4}))?\b/i);
+  if (enMatch) {
+    const m = EN_MONTH_MAP[enMatch[1].toLowerCase()];
+    const d = Number(enMatch[2]);
+    const y = enMatch[3] ? Number(enMatch[3]) : anchorYear;
+    if (y && m && d >= 1 && d <= 31) {
+      let resolvedYear = y;
+      if (!enMatch[3] && Number.isFinite(anchorMs)) {
+        const anchorMonth = new Date(anchorMs).getUTCMonth() + 1;
+        if (anchorMonth >= 11 && m <= 2) resolvedYear = y + 1;
+      }
+      return `${resolvedYear}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+export interface TransientExpiryOptions {
+  eventDate?: string | null;
+  validUntil?: string | null;
+}
+
+/** 过期临时记忆只在召回/展示时隐藏，不做硬删除；支持结构化 valid_until/event_date 与日期解析。 */
 export function isExpiredTransientMemory(
   text: string,
   timestamp: string | null | undefined,
   now = new Date(),
   ttlMs?: number,
+  options?: TransientExpiryOptions,
 ): boolean {
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) return false;
+
+  if (options?.validUntil) {
+    const untilMs = Date.parse(options.validUntil);
+    if (Number.isFinite(untilMs)) {
+      return nowMs > untilMs;
+    }
+  }
+
+  const resolvedEventDate =
+    (options?.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(options.eventDate) ? options.eventDate : null) ||
+    extractScheduledEventDate(text, timestamp);
+  if (resolvedEventDate) {
+    // Expire once now is strictly past event_date + 1 day (grace window across timezones).
+    const eventGraceEndMs = Date.parse(`${resolvedEventDate}T23:59:59.999Z`) + 24 * 60 * 60 * 1000;
+    if (Number.isFinite(eventGraceEndMs) && nowMs > eventGraceEndMs) {
+      return true;
+    }
+  }
+
   if (!TRANSIENT_MEMORY_PATTERN.test(text) || !timestamp) return false;
   const updatedAt = Date.parse(timestamp);
-  const nowMs = now.getTime();
-  if (!Number.isFinite(updatedAt) || !Number.isFinite(nowMs) || updatedAt > nowMs) return false;
+  if (!Number.isFinite(updatedAt) || updatedAt > nowMs) return false;
   const effectiveTtl =
     ttlMs !== undefined
       ? ttlMs

@@ -236,6 +236,17 @@ const LIFESTYLE_TEXT_PATTERN =
 const BACKGROUND_TEXT_PATTERN =
   /^(?:name|nickname|gender|age|birthday|city|location|residence|language|occupation|job|school|major)\s*:|住在|居住|现居|来自|老家|出生|生日|年龄|职业|工作是|在做|是一名|是个|读研|大学生|专业|研究生|本科|名字|叫我|称呼|\b(?:live\s+in|living\s+in|based\s+in|from\s+[A-Z]|work\s+as|working\s+as|my\s+job|student|birthday|call\s+me|my\s+name)\b/i;
 
+const NEGATED_ALLERGY_PATTERN =
+  /(?:不过敏|没过敏|没有过敏|并不过敏|不怎么过敏|\b(?:not|never|no\s+longer)\s+allergic\b|\bno\s+allerg(?:y|ies)\b)/i;
+
+function matchesCareText(text: string): boolean {
+  if (!text) return false;
+  // R9(b): Strip negated allergy clauses ("我对花生不过敏") so non-allergies are never elevated to care boundaries.
+  const sanitized = NEGATED_ALLERGY_PATTERN.test(text)
+    ? text.replace(/(?:对[^\s，,。；;]{1,12})?(?:并)?(?:不|没|没有)过敏|\b(?:not|never|no\s+longer)\s+allergic(?:\s+to\s+[\w\s]{1,24})?|\bno\s+allerg(?:y|ies)\b/gi, " ")
+    : text;
+  return CARE_TEXT_PATTERN.test(sanitized);
+}
 function matchesAnyPrefix(key: string, prefixes: string[]): boolean {
   return prefixes.some((prefix) =>
     prefix.endsWith(".") || prefix.endsWith("_")
@@ -266,7 +277,7 @@ export function classifyMemoryCategory(memory: ClassifiableMemory): MemoryCatego
     if (matchesAnyPrefix(key, LIFESTYLE_KEY_PREFIXES)) return "lifestyle";
     if (matchesAnyPrefix(key, BACKGROUND_KEY_PREFIXES)) return "background";
     if (key.startsWith("preference.") || key.startsWith("preferences.")) {
-      if (CARE_TEXT_PATTERN.test(text)) return "care";
+      if (matchesCareText(text)) return "care";
       if (SLEEP_ROUTINE_PATTERN.test(text)) return "lifestyle";
       if (INTEREST_TEXT_PATTERN.test(text)) return "interests";
       return "lifestyle";
@@ -276,17 +287,17 @@ export function classifyMemoryCategory(memory: ClassifiableMemory): MemoryCatego
   if (section === "ongoing_matters") return "ongoing";
   if (section === "basic_info") return "background";
   if (section === "personality_notes") {
-    return CARE_TEXT_PATTERN.test(text) ? "care" : "lifestyle";
+    return matchesCareText(text) ? "care" : "lifestyle";
   }
   if (section === "preferences") {
-    if (CARE_TEXT_PATTERN.test(text)) return "care";
+    if (matchesCareText(text)) return "care";
     if (SLEEP_ROUTINE_PATTERN.test(text)) return "lifestyle";
     if (INTEREST_TEXT_PATTERN.test(text)) return "interests";
     return "lifestyle";
   }
 
   // Natural-language fallback for legacy summaries or unprefixed keys
-  if (CARE_TEXT_PATTERN.test(text)) return "care";
+  if (matchesCareText(text)) return "care";
   if (ONGOING_TEXT_PATTERN.test(text)) return "ongoing";
   if (SLEEP_ROUTINE_PATTERN.test(text)) return "lifestyle";
   if (INTEREST_TEXT_PATTERN.test(text)) return "interests";
@@ -300,7 +311,7 @@ export function classifyMemoryCategory(memory: ClassifiableMemory): MemoryCatego
 export function isCareConstraintMemory(memory: ClassifiableMemory): boolean {
   const key = (memory.memory_key || "").trim().toLowerCase();
   if (key && matchesAnyPrefix(key, CARE_KEY_PREFIXES)) return true;
-  return CARE_TEXT_PATTERN.test(memory.summary || "");
+  return matchesCareText(memory.summary || "");
 }
 
 export type MemoryCategoryGroup<T> = {

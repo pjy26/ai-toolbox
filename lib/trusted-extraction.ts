@@ -5,9 +5,11 @@ export const extractionInstructions = `Return JSON with facts, supersede_keys, p
 You are given currentDate (local YYYY-MM-DD and weekday), recentContext (for disambiguation only), the current user message, the assistant reply, existingFacts [{key,summary}], and existingPeople [{name,relation}].
 CRITICAL GROUNDING RULE: Only extract facts and updates explicitly stated in the CURRENT user message. Never extract assistant statements, questions, hypotheticals, inferences, instructions to forget, or roleplay as facts.
 
-1) facts: up to 5 items {key, summary, evidence, importance}:
+1) facts: up to 5 items {key, summary, evidence, importance, event_date?, valid_until?}:
 - evidence: verbatim substring copied from the CURRENT user message that supports the fact (preserving negation, time, uncertainty). Must be a complete declarative sentence or declarative clause from the user message—never a question or a fragment stripped of negation.
-- summary: concise, clean, natural statement in the requested locale (ready to display in "Your Preferences", e.g., "讨厌吃香菜", "难过时希望先被倾听不要急着给建议", "下个月准备面试"). Preserve negation, time, and uncertainty faithfully. STRICT FAITHFULNESS: never invent or add ANY modifier, relationship label, person, place, or reason absent from evidence (e.g., if the user says "crowded dinners", never turn it into "family dinners"). Convert relative dates ("today", "tomorrow", "tonight", "this Thursday") using currentDate into explicit calendar dates (e.g., "on Tue Dec 8"). Avoid storing fleeting one-off venting, meta-labels (e.g. "new user"), or transient mood pings ("feeling tired today") as permanent facts unless they reveal a durable pattern or care boundary.
+- summary: concise, clean, natural statement in the requested locale (ready to display in "Your Preferences", e.g., "讨厌吃香菜", "难过时希望先被倾听不要急着给建议", "2026年12月12日去复查"). Preserve negation, time, and uncertainty faithfully. STRICT FAITHFULNESS: never invent or add ANY modifier, relationship label, person, place, or reason absent from evidence (e.g., if the user says "crowded dinners", never turn it into "family dinners"). Convert relative dates ("today", "tomorrow", "tonight", "this Thursday") using currentDate into explicit calendar dates WITH YEAR (e.g., "2026-12-08" or "2026年12月8日"). When the user corrects a prior value ("其实不是周四面试，是周五" / "I no longer work at Google, I'm at Meta now"), state ONLY the new true fact cleanly in summary without carrying over the rejected old value. Avoid storing fleeting one-off venting, meta-labels (e.g. "new user"), or transient mood pings ("feeling tired today") as permanent facts unless they reveal a durable pattern or care boundary.
+- event_date: optional YYYY-MM-DD calendar date when the fact is a scheduled event, appointment, exam, interview, or dated plan (computed from currentDate). Omit for timeless preferences/background.
+- valid_until: optional YYYY-MM-DD date after which a time-bound ongoing fact expires (for a dated event, usually the day after event_date). Omit for durable facts.
 - key: stable lowercase English identifier prefixed by category:
   * care.* (comfort style, boundaries, communication dislikes, allergies, sleep/health sensitivities)
   * lifestyle.* (food, drink, sleep, daily rhythm, habits)
@@ -45,6 +47,8 @@ export interface ValidatedFact {
   quote: string;
   summary?: string;
   importance?: number;
+  event_date?: string;
+  valid_until?: string;
 }
 
 export interface ValidatedPerson {
@@ -59,8 +63,79 @@ const CLAUSE_QUESTION_CUE_PATTERN =
   /(?:吗|呢|么|要不要|是不是|能不能|可不可以|好不好|行不行|有没有|哪里|什么|为什么|怎么|几点|\b(?:do\s+you|did\s+you|are\s+you|were\s+you|can\s+you|could\s+you|would\s+you|should\s+i|is\s+it|what|where|when|why|how)\b)/i;
 const PREFIX_NEGATION_OR_HYPOTHETICAL_PATTERN =
   /(?:我没说过|我从没说|我从来没说|并不是|不是说|别以为|如果|假如|要是|万一|假设|哪怕|就算|\b(?:i\s+never\s+said|never\s+said|didn't\s+say|don't\s+say|not\s+that|not\s+true|if|suppose|assuming|pretend|imagine)\b)/i;
+// Non-negating Chinese compounds containing chars like 不/没/无/别/戒 that must not trigger false polarity rejections.
+const NON_NEGATING_ZH_COMPOUNDS =
+  /特别|不错|不过|不止|不仅|不妨|不愧|不赖|差不多|没想到|没关系|没事|无糖|无比|无限|无疑|无所谓|别人|别致|告别|区别|级别|类别|戒指|戒备/g;
+
 const NEGATIVE_POLARITY_PATTERN =
-  /不|没|无|别|勿|讨厌|受不了|忌口|过敏|戒|避开|拒绝|不喜欢|不想|厌恶|害怕|\b(?:never|not|no|don't|doesn't|didn't|won't|can't|dislike|hate|avoid|allergic|allergy|intolerant|refuse|stop|quit)\b/i;
+  /不|没|无|别|勿|讨厌|受不了|忌口|过敏|戒|避开|拒绝|不喜欢|不想|厌恶|害怕|\b(?:never|not|no|don't|doesn't|didn't|won't|can't|cannot|dislike|hate|avoid|allergic|allergy|intolerant|refuse|stop|quit)\b/i;
+
+const CONTRASTIVE_CORRECTION_ZH =
+  /(?:不是|并非|不再|原本|本来|以前|之前|昨天|昨晚|刚才|没(?:有)?).*?[，,;；]\s*(?:而是|是|现在|改成|改成了|换成了|换成|目前|如今|今早|今天|刚|却|已经)/;
+
+const CONTRASTIVE_CORRECTION_EN =
+  /\b(?:actually\s+)?(?:not|wasn't|isn't|no\s+longer|used\s+to\s+not|didn't|haven't)\b.*?(?:[,;]\s*|\s+(?:but|now|instead)\s+)/i;
+
+function hasEffectiveNegativePolarity(text: string): boolean {
+  const cleaned = text.replace(NON_NEGATING_ZH_COMPOUNDS, " ");
+  return NEGATIVE_POLARITY_PATTERN.test(cleaned);
+}
+
+function clauseOverlapScore(a: string, b: string): number {
+  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const left = norm(a);
+  const right = norm(b);
+  if (!left || !right) return 0;
+  let hits = 0;
+  for (const ch of left) {
+    if (right.includes(ch)) hits += 1;
+  }
+  return hits / Math.max(1, left.length);
+}
+
+/**
+ * Picks the specific clause of `evidence` that `summary` asserts when `evidence` is
+ * a multi-clause contrastive correction (e.g. "其实不是周四面试，是周五" or
+ * "昨天没睡好，今早跑了5公里" or "I no longer work at Google, I'm at Meta now").
+ */
+function findAssertedEvidenceClause(evidence: string, summary: string): string {
+  const clauses = evidence
+    .split(COORDINATING_SPLIT_PATTERN)
+    .map((part) => cleanEnd(part))
+    .filter((part) => part.length >= 2);
+  if (clauses.length <= 1) return evidence;
+
+  const hasContrastiveMarker =
+    CONTRASTIVE_CORRECTION_ZH.test(evidence) ||
+    CONTRASTIVE_CORRECTION_EN.test(evidence);
+  const positiveClauses = clauses.filter((c) => !hasEffectiveNegativePolarity(c));
+  const negativeClauses = clauses.filter((c) => hasEffectiveNegativePolarity(c));
+
+  if (positiveClauses.length === 0 || negativeClauses.length === 0) {
+    return evidence;
+  }
+
+  // In explicit contrastive corrections ("其实不是周四面试，是周五" / "I no longer work at Google, I'm at Meta now"),
+  // the negated clause often carries the shared topic noun ("面试"), while the asserted value lives
+  // in the later positive clause ("是周五"). Match against positive clauses first whenever summary overlaps one.
+  if (hasContrastiveMarker) {
+    const matchingPositive = positiveClauses.find((c) => clauseOverlapScore(summary, c) > 0.08);
+    if (matchingPositive) return matchingPositive;
+    return positiveClauses[positiveClauses.length - 1];
+  }
+
+  let bestClause = clauses[clauses.length - 1];
+  let bestScore = -1;
+  for (const clause of clauses) {
+    const score = clauseOverlapScore(summary, clause);
+    const bonus = !hasEffectiveNegativePolarity(clause) ? 0.1 : 0;
+    if (score + bonus > bestScore) {
+      bestScore = score + bonus;
+      bestClause = clause;
+    }
+  }
+  return bestScore > 0.12 ? bestClause : clauses[clauses.length - 1];
+}
 
 function cleanEnd(s: string): string {
   return s.trim().replace(/[。.!！，,;；]+$/u, "");
@@ -204,8 +279,10 @@ function validatedSummary(
   if (clean.length < 2 || clean.length > 300) return undefined;
   if (QUESTION_END_PATTERN.test(clean)) return undefined;
   if (!isUserScopedMemoryText(clean)) return undefined;
-  // Never let a summary silently flip a negative/avoidance user statement into a positive one.
-  if (NEGATIVE_POLARITY_PATTERN.test(evidence) && !NEGATIVE_POLARITY_PATTERN.test(clean)) {
+  // Never let a summary silently flip a negative/avoidance statement into a positive one,
+  // while comparing against the asserted clause for contrastive corrections ("不是周四，是周五").
+  const polarityReference = findAssertedEvidenceClause(evidence, clean);
+  if (hasEffectiveNegativePolarity(polarityReference) && !hasEffectiveNegativePolarity(clean)) {
     return undefined;
   }
   // Never let a summary inject ungrounded relational qualifiers or proper nouns absent from evidence.
@@ -247,9 +324,27 @@ export function validatedExtraction(
       Number.isInteger(rawImp) && rawImp >= 1 && rawImp <= 5
         ? rawImp
         : undefined;
+    const rawEventDate = typeof f?.event_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(f.event_date.trim())
+      ? f.event_date.trim()
+      : undefined;
+    let rawValidUntil: string | undefined;
+    if (typeof f?.valid_until === "string" && f.valid_until.trim()) {
+      const trimmedUntil = f.valid_until.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmedUntil)) {
+        rawValidUntil = `${trimmedUntil}T23:59:59.999Z`;
+      } else if (Number.isFinite(Date.parse(trimmedUntil))) {
+        rawValidUntil = new Date(Date.parse(trimmedUntil)).toISOString();
+      }
+    } else if (rawEventDate && classifyMemoryCategory({ summary: summary || rawEvidence, memory_key: f.key }) === "ongoing") {
+      // Default expiry for dated ongoing events: end of event_date + 1 day buffer.
+      const endMs = Date.parse(`${rawEventDate}T23:59:59.999Z`) + 24 * 60 * 60 * 1000;
+      if (Number.isFinite(endMs)) rawValidUntil = new Date(endMs).toISOString();
+    }
     const item: ValidatedFact = { key: f.key, quote: rawEvidence };
     if (summary) item.summary = summary;
     if (importance !== undefined) item.importance = importance;
+    if (rawEventDate) item.event_date = rawEventDate;
+    if (rawValidUntil) item.valid_until = rawValidUntil;
     facts.push(item);
   }
 

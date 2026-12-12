@@ -5,7 +5,7 @@ import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Send, User, Crown, LogOut, ChevronRight, Mail, MoonStar, EyeOff, X } from "lucide-react";
-import { type Dream } from "@/components/amara-ui";
+import { formatDate, type Dream } from "@/components/amara-ui";
 import { type LetterDetail } from "@/lib/letter";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { normalizeChatReply, readSavedReply, replyBubbleDelay, splitChatReply } from "@/lib/chat-reply";
@@ -320,7 +320,11 @@ function ChatInner() {
         const createRes = await fetch("/api/companion/list", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ relationship_type: role }),
+          body: JSON.stringify({
+            relationship_type: role,
+            timezone: browserTimeZone(),
+            locale: localeRef.current,
+          }),
         });
         if (!createRes.ok) throw new Error("Could not create Amara");
         await reloadProfiles();
@@ -711,26 +715,62 @@ function ChatInner() {
         ];
       });
 
-      const response = await fetch("/api/companion", {
+      const requestPayload = JSON.stringify({
+        message: text,
+        companion_id: companionId,
+        session_id: activeSessionId,
+        dream_id: activeDreamId || undefined,
+        letter_id: activeLetterId || undefined,
+        ephemeral: activeEphemeral || undefined,
+        client_turn_id: id,
+        locale: requestLocale,
+        timezone: browserTimeZone(),
+      });
+
+      const localizeServerError = (problem: { code?: string; error?: string }, status: number) => {
+        const c = chatCopy[requestLocale];
+        if (problem.code === "RATE_LIMITED" || status === 429) return c.rateLimitedError;
+        if (problem.code === "busy") return c.replyInProgressError;
+        if (problem.code === "conflict") return c.conflictError;
+        if (
+          problem.code === "PROTECTION_UNAVAILABLE" ||
+          problem.code === "TURN_BEGIN_FAILED" ||
+          problem.code === "TURN_CONTEXT_FAILED" ||
+          status === 503
+        ) {
+          return c.serviceUnavailableError;
+        }
+        return problem.error || c.errorGeneric;
+      };
+
+      let response = await fetch("/api/companion", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
-        body: JSON.stringify({
-          message: text,
-          companion_id: companionId,
-          session_id: activeSessionId,
-          dream_id: activeDreamId || undefined,
-          letter_id: activeLetterId || undefined,
-          ephemeral: activeEphemeral || undefined,
-          client_turn_id: id,
-          locale: requestLocale,
-          timezone: browserTimeZone(),
-        }),
+        body: requestPayload,
       });
+      // R3: If server reports 409 busy (in-flight turn completing), poll with the same
+      // client_turn_id so the completed reply returns seamlessly instead of surfacing an error.
+      let busyPollAttempts = 0;
+      while (response.status === 409 && busyPollAttempts < 4) {
+        const problem = await response.json().catch(() => ({})) as { code?: string; error?: string };
+        if (problem.code !== "busy") {
+          throw Error(localizeServerError(problem, 409));
+        }
+        busyPollAttempts += 1;
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        if (!isCurrentCompanion(runId, companionId) || controller.signal.aborted) return;
+        response = await fetch("/api/companion", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: requestPayload,
+        });
+      }
       if (!isCurrentCompanion(runId, companionId)) return;
       if (!response.ok || !response.body) {
-        const problem = await response.json().catch(() => ({}));
-        throw Error(problem.error || chatCopy[requestLocale].errorGeneric);
+        const problem = await response.json().catch(() => ({})) as { code?: string; error?: string };
+        throw Error(localizeServerError(problem, response.status));
       }
       const sid = response.headers.get("x-session-id");
       if (sid) {
@@ -770,7 +810,8 @@ function ChatInner() {
     } catch (error) {
       if (!isCurrentCompanion(runId, companionId)) return;
       setMessages((current) => current.filter((message) => message.localId !== userKey && message.localId !== replyKey));
-      setInput((current) => (current.trim() ? current : draft.parts.join(" ")));
+      // R3: Preserve the exact `\n\n` burst delimiter on restore so retrying keeps the same SHA-256 fingerprint & client_turn_id.
+      setInput((current) => (current.trim() ? current : joinUserBurst(draft.parts)));
       if (activeDreamId) {
         setDreamContext((current) => current || { id: activeDreamId, title: null });
       }
@@ -1308,10 +1349,7 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
     const typeMap: Record<string, string> = copy.planNames;
     const typeName = typeMap[quota.membershipType || ""] || quota.membershipType || copy.active;
     if (quota.expiresAt) {
-      const d = new Date(quota.expiresAt);
-      const date = locale === "zh"
-        ? `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
-        : new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(d);
+      const date = formatDate(quota.expiresAt, false, locale);
       return `${typeName} · ${fillCopy(copy.until, { date })}`;
     }
     return typeName;

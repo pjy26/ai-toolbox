@@ -14,6 +14,25 @@ export function normalizeTimeZone(value: unknown): string {
   return isValidTimeZone(value) ? value : DEFAULT_TIMEZONE;
 }
 
+/**
+ * R10: Single canonical timezone resolver shared across Chat, Greeting, Today, Chronicles,
+ * Thread, and Suggestions. Prefers an explicit non-UTC saved timezone; falls back to the
+ * browser/client timezone when saved is unset or still default 'UTC'.
+ */
+export function resolveEffectiveTimeZone(
+  savedTimezone: string | null | undefined,
+  requestedTimezone: string | null | undefined,
+): string {
+  const saved = typeof savedTimezone === "string" && isValidTimeZone(savedTimezone)
+    ? savedTimezone
+    : null;
+  if (saved && saved !== DEFAULT_TIMEZONE) return saved;
+  if (typeof requestedTimezone === "string" && isValidTimeZone(requestedTimezone)) {
+    return requestedTimezone;
+  }
+  return normalizeTimeZone(saved);
+}
+
 type ZonedParts = {
   year: number;
   month: number;

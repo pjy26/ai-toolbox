@@ -188,10 +188,11 @@ test("clean install and upgrade preserve legacy data; retries, evidence, correct
     assert.equal(await edit(randomUUID(), 2, "Other"), "missing");
     assert.equal(await edit(u, 1, "Stale"), "conflict");
     assert.equal(await edit(u, 2, "Now in Suzhou"), "ok");
+    // R5: Non-destructive user typo edits preserve historical turns and rolling summary.
     assert.equal(
       (await one("select count(*)::int n from chat_session_summaries where session_id=$1", [t.session_id])).n,
-      0,
-      "Excluding a turn automatically invalidates the session rolling summary",
+      1,
+      "Editing a memory typo must NOT wipe the rolling summary",
     );
     assert.equal(
       (
@@ -202,6 +203,12 @@ test("clean install and upgrade preserve legacy data; retries, evidence, correct
       "Now in Suzhou",
     );
     assert.equal(await edit(u, 3, null), "ok");
+    // Explicit deletion (forgetting) excludes source turns and invalidates the rolling summary.
+    assert.equal(
+      (await one("select count(*)::int n from chat_session_summaries where session_id=$1", [t.session_id])).n,
+      0,
+      "Explicitly forgetting a memory invalidates the session rolling summary",
+    );
     assert.equal(
       (await rows("select * from memory_summaries where id=$1", [first.id]))
         .length,

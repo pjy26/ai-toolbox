@@ -13,7 +13,7 @@ import { normalizeConversationLocale } from "@/lib/conversation-context";
 import { withGenerationGuard } from "@/lib/generation-guard";
 import { createServerAdminClient } from "@/lib/supabase";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
-import { normalizeTimeZone } from "@/lib/timezone";
+import { resolveEffectiveTimeZone } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -27,7 +27,7 @@ function json(body: unknown, status = 200) {
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const locale = normalizeConversationLocale(url.searchParams.get("locale")) as SuggestionLocale;
-  const timezone = normalizeTimeZone(url.searchParams.get("timezone"));
+  const requestedTimezone = url.searchParams.get("timezone");
   const companionId = url.searchParams.get("companion_id")?.trim() || "";
 
   let user;
@@ -42,6 +42,12 @@ export async function GET(req: Request) {
   try {
     const supabase = await createRouteHandlerClient();
     const admin = createServerAdminClient();
+    const tzRes = await supabase
+      .from("user_settings")
+      .select("timezone")
+      .eq("user_id", user.id)
+      .maybeSingle();
+    const timezone = resolveEffectiveTimeZone(tzRes.data?.timezone, requestedTimezone);
     const store = createSupabaseSuggestionsStore(supabase, admin);
     const result = await getCompanionSuggestions({
       userId: user.id,

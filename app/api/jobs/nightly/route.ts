@@ -13,13 +13,34 @@ async function run(req: Request) {
   }
   if (!auth.ok) return NextResponse.json({ error: "未授权" }, { status: 401 });
 
+  const url = new URL(req.url);
+  const missedSinceParam = url.searchParams.get("missed_since");
+  const missedSinceMs = missedSinceParam ? Date.parse(missedSinceParam) : NaN;
+  const missedSince = Number.isFinite(missedSinceMs) ? new Date(missedSinceMs) : null;
+  const includeLetters = url.searchParams.get("include_letters") === "1";
+
+  const startedAt = Date.now();
   try {
-    const summary = await runNightlyJobs();
+    // R12: Dedicated 60s budget for Dreams (with optional missed_since backfill).
+    // Letters have their own independent schedule (/api/jobs/letters); only run inline if
+    // explicitly requested or plenty of wall-clock budget remains.
+    const summary = await runNightlyJobs(new Date(), {
+      missedSince,
+      timeBudgetMs: includeLetters ? 30_000 : 45_000,
+    });
     let letters: Awaited<ReturnType<typeof runLetterAutoCandidates>> | null = null;
-    try {
-      letters = await runLetterAutoCandidates();
-    } catch (letterError) {
-      console.error("[nightly] letter candidate scan failed", letterError instanceof Error ? letterError.message : "unknown error");
+    const elapsedMs = Date.now() - startedAt;
+    if (includeLetters && elapsedMs < 35_000) {
+      try {
+        letters = await runLetterAutoCandidates(new Date(), {
+          timeBudgetMs: Math.max(5_000, 48_000 - elapsedMs),
+        });
+      } catch (letterError) {
+        console.error(
+          "[nightly] letter candidate scan failed",
+          letterError instanceof Error ? letterError.message : "unknown error",
+        );
+      }
     }
     return NextResponse.json({ ok: true, ...summary, letters });
   } catch (error) {
@@ -28,12 +49,10 @@ async function run(req: Request) {
   }
 }
 
-// Vercel and similar platforms invoke cron routes with GET.
 export async function GET(req: Request) {
   return run(req);
 }
 
-// POST is available for protected internal/manual invocation.
 export async function POST(req: Request) {
   return run(req);
 }

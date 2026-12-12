@@ -373,6 +373,14 @@ export async function POST(req: Request) {
     const emotionRows = emotionsResult.error ? [] : ((emotionsResult.data || []) as EmotionSnapshotRow[]);
     const moodWeather = aggregateDailyMoodWeather(emotionRows, locale, 30, now);
     const daysTogether = Math.max(1, Math.ceil((now.getTime() - Date.parse(companion.created_at)) / 86_400_000));
+    const activeDays = new Set(
+      [
+        ...moodWeather.days.map((d) => d.date),
+        ...recentUserMessages
+          .map((m) => (typeof m.created_at === "string" ? m.created_at.slice(0, 10) : ""))
+          .filter(Boolean),
+      ].filter(Boolean),
+    ).size;
     const comfortOverride = (existingSnapshots[0]?.comfort_style as ComfortStyle | null) || null;
 
     const { payload, model } = await synthesizeMultidimensionalInsights({
@@ -381,6 +389,7 @@ export async function POST(req: Request) {
       persona: companion.persona || "gentle",
       relationshipStage: companion.relationship_stage ?? 5,
       daysTogether,
+      activeDays,
       locale,
       memories,
       moments: events,

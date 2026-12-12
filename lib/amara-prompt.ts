@@ -8,6 +8,8 @@ import {
   type PersonaRhythmProfile,
   type PersonaType,
 } from "./amara-persona";
+import { getLocalDate } from "./timezone";
+
 import type { KnappRelationshipState, KnappStage } from "./knapp-relationship";
 
 export interface DreamPromptContext {
@@ -265,13 +267,20 @@ ${crisisAndHonestyBlock(locale)}`;
 export function sessionSummaryBlock(
   summary: string | null | undefined,
   locale: PersonaLocale,
+  summaryThroughAt?: string | null,
+  timezone?: string | null,
 ): string {
   const clean = typeof summary === "string" ? summary.trim() : "";
   if (!clean) return "";
-  if (locale === "en") {
-    return `# Earlier in this conversation (keep scene & thread consistent; do not recap)\n${clean}`;
+  let rangeTag = "";
+  if (summaryThroughAt && Number.isFinite(Date.parse(summaryThroughAt))) {
+    const throughDate = getLocalDate(new Date(summaryThroughAt), timezone || "UTC");
+    rangeTag = locale === "en" ? ` (covering exchanges up to ${throughDate})` : `（覆盖截至 ${throughDate} 的过往聊天）`;
   }
-  return `# 本场对话前情提要（保持场景物品与情绪脉络一致，不要复述总结）\n${clean}`;
+  if (locale === "en") {
+    return `# Earlier thread summary${rangeTag} (keep continuity; never confuse past days with today; do not recap)\n${clean}`;
+  }
+  return `# 过往对话脉络摘要${rangeTag}（仅供保持上下文连贯，不要把过去几天当成此刻正在发生，不要复述总结）\n${clean}`;
 }
 
 /**
@@ -353,7 +362,9 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
     : "";
 
   const understandingBlock = typeof understanding_anchor === "string" && understanding_anchor.trim()
-    ? `\n<understanding_anchor>\n${understanding_anchor.trim()}\n</understanding_anchor>`
+    ? (locale === "en"
+        ? `\n# Inferred understanding note (lower priority: explicit user rules and current emotional holding always override this)\n<understanding_anchor>\n${understanding_anchor.trim()}\n</understanding_anchor>`
+        : `\n# 辅助理解参考（低优先级：若与 TA 亲手写下的相处要求或本轮情绪托底冲突，一律以 TA 的明确要求和当下情绪托底为准）\n<understanding_anchor>\n${understanding_anchor.trim()}\n</understanding_anchor>`)
     : "";
 
   const careSectionEn = [
@@ -400,7 +411,9 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
         : "# 情绪托底提示\nTA 此刻显得疲惫、委屈或低落。请只发一条稳稳的温柔消息：先认真听见并接住这份情绪，收起玩笑和说教，不急着给建议。绝不翻出无关的旧事或闲聊偏好——但如果「近期在忙的事」或照顾记录里有自然相关的负担或近况，可以轻轻体贴地带一句开放式关心（绝不武断猜原因）。",
     );
   }
-  if (session_rest_cue) {
+  // R9: Enforce mutual exclusion inside the prompt renderer itself:
+  // distress holding always takes precedence over the 2-hour rest cue.
+  if (session_rest_cue && !distress_mode) {
     turnCues.push(
       locale === "en"
         ? "# Gentle 2-hour bookmark pause\nYou have been chatting continuously for around two hours. After naturally replying to their message, add one brief, warm, zero-pressure intermission note reminding them that as an AI companion you're always here whenever they return, and inviting them to stretch, grab water, or rest their eyes."

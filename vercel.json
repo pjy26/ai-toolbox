@@ -6,6 +6,11 @@
       "path": "/api/jobs/nightly",
       "requestMethod": "POST"
     },
+    "nightly-companion-letters": {
+      "schedule": "47 * * * *",
+      "path": "/api/jobs/letters",
+      "requestMethod": "POST"
+    },
     "recover-pending-memory": {
       "schedule": "*/15 * * * *",
       "path": "/api/jobs/memory",

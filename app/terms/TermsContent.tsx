@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AmaraLogo } from "@/components/amara-brand";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 
 const copy = {
@@ -104,7 +105,9 @@ export default function TermsContent() {
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <main className="mx-auto max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
         <div className="mb-12 flex items-center justify-between gap-4">
-          <Link href="/" className="font-serif text-[27px] tracking-[-0.04em]">Amara</Link>
+          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amara home">
+            <AmaraLogo height={25} decorative />
+          </Link>
           <LocaleToggle className="!min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />
         </div>
         <header className="border-b border-[#d8cfc2] pb-8">

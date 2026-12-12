@@ -62,7 +62,8 @@ export async function GET(req: Request) {
           .order("local_date", { ascending: false })
           .order("created_at", { ascending: false })
           .limit(2),
-    listMemoryRecords(supabase, [companion.id], new Date(), 20).then(
+    // R11: Load full active memories (up to 200) before filtering Today so todayMemoriesTotal is not capped at 20.
+    listMemoryRecords(supabase, [companion.id], new Date()).then(
       (records) => ({ data: records, error: null }),
       (error) => ({ data: null, error }),
     ),
