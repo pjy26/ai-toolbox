@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { ArrowRight, Check, Eye, Lock, MoonStar, ShieldCheck, Trash2, Unlock } from "lucide-react";
+import { AmaraLogo } from "@/components/amara-brand";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { homeCopy } from "@/lib/home-copy";
 
@@ -11,11 +12,8 @@ const buttonMotion = "transition duration-200 ease-out hover:-translate-y-px act
 
 function Brand() {
   return (
-    <Link href="/" className="inline-flex min-h-11 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a34f3d] focus-visible:ring-offset-4" aria-label="Amara home">
-      <span className="flex h-6 w-6 items-center justify-center rounded-full border border-[#a34f3d]" aria-hidden="true">
-        <span className="h-2 w-2 rounded-full bg-[#a34f3d]" />
-      </span>
-      <span className="font-serif text-[27px] tracking-[-0.04em] text-[#282621]">Amara</span>
+    <Link href="/" className="inline-flex min-h-11 items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a34f3d] focus-visible:ring-offset-4" aria-label="Amara home">
+      <AmaraLogo height={26} decorative />
     </Link>
   );
 }
