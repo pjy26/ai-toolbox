@@ -14,6 +14,7 @@ import {
   findSiblingDerivativeMemories,
   hashRetractionToken,
 } from "@/lib/memory-retraction";
+import { eraseInteractionEventsForRetraction } from "@/lib/interaction-extraction";
 import { normalizeMemoryText } from "@/lib/memory-reliability";
 
 export const dynamic = "force-dynamic";
@@ -277,6 +278,14 @@ async function change(req: Request, { params }: RouteContext, forget: boolean) {
         .delete()
         .eq("companion_id", suggestionCompanionId)
         .then(() => undefined, () => undefined);
+
+      // Synchronously write contentless `erase` tombstones in interaction_events so delayed
+      // async extraction tasks or stale records can never resurrect forgotten phrases/topics.
+      await eraseInteractionEventsForRetraction(db, {
+        userId: user.id,
+        companionId: suggestionCompanionId,
+        forgottenSummary,
+      });
     } catch {
       // Non-fatal: primary deletion already succeeded atomically.
     }

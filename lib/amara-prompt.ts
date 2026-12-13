@@ -74,6 +74,8 @@ export interface LoverPromptConfig {
   ungrounded_belief_mode?: boolean;
   /** Optional explicit v2 background cues (pre-budgeted to <= 5 items & <= 400 tokens). */
   background_context_cues?: string | null;
+  /** Optional single program-selected interaction response hint (never model-authored). */
+  interaction_hint?: string | null;
   /** Optional override for A/B single-variable evaluation. */
   prompt_mode?: "v2" | "legacy";
 }
@@ -313,6 +315,7 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
     crisis_confirmed_region,
     ungrounded_belief_mode,
     background_context_cues,
+    interaction_hint,
   } = config;
 
   const dreamContentParts: string[] = [];
@@ -382,6 +385,13 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
       locale === "en"
         ? "# Gentle 2-hour bookmark pause\nYou have been chatting for around two hours. After replying naturally, add one light, zero-pressure reminder (as an AI companion, you are always here) inviting them to stretch or grab water."
         : "# 温和的两小时中场休止符\n你们连续聊了约两小时。自然接住这句后，轻轻顺带一句无压提醒（作为 AI 伴侣随时都在，提醒喝口水歇歇眼睛）。",
+    );
+  }
+  if (!crisis_mode && typeof interaction_hint === "string" && interaction_hint.trim()) {
+    turnCues.push(
+      locale === "en"
+        ? `# Turn response cue\n${interaction_hint.trim()}`
+        : `# 本轮回应方式\n${interaction_hint.trim()}`,
     );
   }
 

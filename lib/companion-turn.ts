@@ -429,8 +429,8 @@ export async function runCompanionTurn({
         .limit(300)
         .then((res: any) => res, () => ({ data: null, error: null }));
 
-      // Load turn history + session compaction + optional dream/letter handoffs + compact residues + Premium understanding anchor in parallel.
-      const [{ data: history, error: historyError }, compactionState, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor, recentStreakRes] = await Promise.all([
+      // Load turn history + session compaction + optional dream/letter handoffs + compact residues + Premium understanding anchor + turn_seq in parallel.
+      const [{ data: history, error: historyError }, compactionState, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor, recentStreakRes, turnSeqRes] = await Promise.all([
         admin.rpc("turn_history", { p_turn: turnId, p_user: userId }),
         loadSessionCompactionState(admin, sessionId),
         dreamPromise,
@@ -454,9 +454,19 @@ export async function runCompanionTurn({
           : Promise.resolve(""),
         understandingAnchorPromise,
         recentStreakPromise,
+        admin
+          .from("chat_turns")
+          .select("turn_seq")
+          .eq("id", turnId)
+          .maybeSingle()
+          .then((res: any) => res, () => ({ data: null, error: null })),
       ]);
       if (historyError) throw Error("History unavailable");
       const rawDbHistory = (history || []).reverse();
+      const currentTurnSeq =
+        Number.isSafeInteger(Number(turnSeqRes?.data?.turn_seq)) && Number(turnSeqRes?.data?.turn_seq) > 0
+          ? Number(turnSeqRes.data.turn_seq)
+          : null;
 
       const {
         memoryEnabled,
@@ -474,6 +484,11 @@ export async function runCompanionTurn({
         recalledMemoryIds,
         memoryTokenCount,
         memoryWindowType,
+        interactionHint,
+        interactionDecision,
+        interactionMatchedScope,
+        interactionSuppressedCount,
+        interactionTimedOut,
       } = await loadCompanionContext(
         supabase,
         companion_id,
@@ -484,7 +499,13 @@ export async function runCompanionTurn({
         rawDbHistory.slice(-4),
         timezone,
         new Date(),
-        { lastActiveAt: companion.last_active_at || null },
+        {
+          lastActiveAt: companion.last_active_at || null,
+          sessionId,
+          turnSeq: currentTurnSeq,
+          ephemeralMode,
+          interactionDb: admin,
+        },
       );
       const activeCompaction = memoryEnabled ? compactionState : null;
       const dbHistory = filterUnsummarizedHistory(
@@ -582,6 +603,9 @@ export async function runCompanionTurn({
         backgroundText,
         peopleText,
         backgroundContextCues,
+        interactionHint,
+        interactionDecision,
+        interactionMatchedScope,
         understandingAnchor: understandingAnchor || null,
         dreamResidue: dreamResidue || null,
         dreamContext,
@@ -710,6 +734,19 @@ export async function runCompanionTurn({
               memory_tokens: memoryTokenCount,
               memory_window: memoryWindowType,
             },
+            interaction_decision: interactionDecision
+              ? {
+                  trace: interactionDecision.trace,
+                  has_hint: Boolean(interactionDecision.hint),
+                  has_background: Boolean(interactionDecision.background),
+                  matched_scope:
+                    interactionMatchedScope?.match === "clear"
+                      ? `${interactionMatchedScope.topic}/${interactionMatchedScope.scene}`
+                      : null,
+                  suppressed_cues: interactionSuppressedCount,
+                  timed_out: interactionTimedOut,
+                }
+              : null,
           },
         },
       });

@@ -37,8 +37,9 @@
 | 安全审核 | `lib/content-safety.ts`（Waffo，降级时由慢脑/DeepSeek 判定） |
 | 语义检索与自然调用 | `lib/memory-retrieval.ts`、`lib/embedding.ts` |
 | 四层记忆与代谢引擎 | `lib/memory-metabolism.ts`、`migrations/memory_architecture_v7.sql` |
+| 互动反馈学习与检索/输入分离 | `lib/interaction-policy.ts`、`lib/interaction-extraction.ts`、`migrations/interaction_memory_v1.sql` |
 | 记忆提取与撤回 | `lib/memory-worker.ts`、`lib/memory-retraction.ts`、`app/api/jobs/memory/route.ts` |
-| 体验评测与单变量对比 | `lib/experience-evaluation.ts`、`scripts/experience-eval.ts` |
+| 体验评测与单变量对比 | `lib/experience-evaluation.ts`、`scripts/experience-eval.ts`、`scripts/interaction-eval.ts` |
 | 提取提示词与校验 | `lib/trusted-extraction.ts` |
 | 会话压缩 | `lib/session-compaction.ts` |
 | 人格节奏校准 | `lib/persona-matching.ts` |
@@ -352,6 +353,8 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 | `AMARA_RHYTHM_MODE` | `lib/amara-config.ts` | `v2`（1–4 泡、保护块、打断、动态停顿） | 设为 `legacy` 回滚最多 2 泡 |
 | `AMARA_INITIAL_PAUSE_MIN_MS` / `MAX_MS` | `lib/amara-config.ts` | `800` / `2500` | 按体验要求调整首泡前停顿 |
 | `AMARA_MEMORY_MODE` | `lib/amara-config.ts` | `v2`（0/3/5 条 & `<=400` tokens `<background_context>`） | 设为 `legacy` 回滚全量截面 |
+| `AMARA_INTERACTION_LEARNING_MODE` | `lib/amara-config.ts` | `v1`（从已校验的互动反馈学习回应方式与检索/输入分离） | 设为 `off` 一键回滚至改前行为 |
+| `AMARA_INTERACTION_READ_TIMEOUT_MS` | `lib/amara-config.ts` | `500`（互动记录读取超时，超时静默零提示降级） | `50`–`3000` ms |
 | `RETRIEVAL_PARAMS` | `lib/memory-retrieval.ts` | 高频 0–2 / 默认 3 / 硬上限 5 / 400 tokens | 代码常量可调 |
 | `DISTRESS_MESSAGE_PATTERN` | `lib/companion-context.ts` | 收窄至明确崩溃/求安慰（不再误伤“好累”） | 防止误伤正常玩笑与闲聊 |
 | `SESSION_COMPACT_TRIGGER` / `KEEP_RECENT` | `lib/session-compaction.ts` | `24` / `14` | L1 工作记忆与摘要触发边界 |
@@ -370,6 +373,7 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 | `memory_summaries` | 四层记忆事实表（v7 新增 `memory_tier`、`lifecycle_state`、`last_recalled_at`、`recall_count`、`last_consolidated_at`，及活跃记忆部分索引） |
 | `memory_versions` | 记忆的历史版本（更新、归档、删除） |
 | `memory_evidence` | 记忆对应的原文证据 |
+| `interaction_events` | 已校验的互动反馈事件（按 `user_id / companion_id / topic_key / scene_key` 隔离，服务端 `turn_seq` 排序，不存原文副本，含无内容 `erase` 墓碑，`service_role` 独占 RLS） |
 | `user_profiles` | JSON 档案和重要的人 |
 | `relationship_events` | 共同瞬间 |
 | `relationship_evaluations` | Knapp 评估审计记录 |

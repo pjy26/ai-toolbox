@@ -43,6 +43,14 @@ import {
   resolveKnappRelationshipState,
 } from "./knapp-relationship";
 import { evaluateKnappRubricTurn, shouldRunKnappRubric } from "./knapp-rubric";
+import { getInteractionLearningMode } from "./amara-config";
+import {
+  loadCompanionInteractionEvents,
+  persistInteractionEvents,
+  validateInteractionCandidates,
+  type PriorMessageRef,
+  type ValidatedInteractionEvent,
+} from "./interaction-extraction";
 
 export const FACT_SEMANTIC_DEDUP_THRESHOLD = 0.83;
 export const MOMENT_SEMANTIC_DEDUP_THRESHOLD = 0.84;
@@ -216,12 +224,15 @@ export async function processMemoryTurnDetailed(
     let result: Record<string, unknown> = { facts: [], people: [] };
     let appliedFacts: Array<ValidatedFact & { resolvedSummary: string; resolvedImportance: number }> = [];
     let appliedPeople: ValidatedPerson[] = [];
+    let validatedInteractions: ValidatedInteractionEvent[] = [];
     let turnUserContent = "";
     let turnAssistantContent = "";
     let turnRecentContext: Array<{ role: string; content: string }> = [];
 
+    const interactionEnabled = getInteractionLearningMode() !== "off" && turn.allow_memory !== false;
+
     if (!turn.excluded && pref.data?.memory_enabled !== false) {
-      const [rows, existingFactRows, existingEventRows, profileRow, historyResult, retractionsResult] = await Promise.all([
+      const [rows, existingFactRows, existingEventRows, profileRow, historyResult, retractionsResult, existingInteractionRes] = await Promise.all([
         db
           .from("chat_messages")
           .select("id,role,content")
@@ -254,6 +265,9 @@ export async function processMemoryTurnDetailed(
           .order("retracted_at", { ascending: false })
           .limit(50)
           .then((res: any) => res, () => ({ data: null, error: null })),
+        interactionEnabled
+          ? loadCompanionInteractionEvents(db, turn.user_id, turn.companion_id, { timeoutMs: 800 })
+          : Promise.resolve({ events: [], timedOut: false, unavailable: true }),
       ]);
       if (rows.error || existingFactRows.error) throw Error("Sources unavailable");
       const user = rows.data.find(
@@ -266,12 +280,49 @@ export async function processMemoryTurnDetailed(
       turnUserContent = String(user.content || "");
       turnAssistantContent = String(assistant.content || "");
 
-      const recentContext = ((historyResult.data || []) as Array<{ role: string; content: string }>)
-        .slice(0, 4)
-        .reverse()
-        .map((m) => ({ role: m.role, content: String(m.content || "").slice(0, 300) }));
-      turnRecentContext = recentContext;
+      const rawPriorMessages = ((historyResult.data || []) as Array<{ id?: string; role: string; content: string; created_at?: string | null }>)
+        .slice(0, 6)
+        .reverse();
+      const priorMessageRefs: PriorMessageRef[] = rawPriorMessages
+        .filter((m): m is { id: string; role: string; content: string; created_at?: string | null } => typeof m.id === "string" && Boolean(m.id))
+        .map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: String(m.content || ""),
+          created_at: m.created_at ?? null,
+        }));
+      const recentContext = rawPriorMessages
+        .slice(-6)
+        .map((m) => ({
+          ...(m.id ? { id: m.id } : {}),
+          role: m.role,
+          content: String(m.content || "").slice(0, 300),
+        }));
+      turnRecentContext = recentContext.map((m) => ({ role: m.role, content: m.content }));
       const recentContextText = recentContext.map((m) => m.content).join("\n");
+
+      // Summarize existing verified interaction scopes (no raw transcript copies) so the slow-brain
+      // extractor reuses exact topicKey/sceneKey when continuing the same matter.
+      const existingInteractionScopes = Array.from(
+        existingInteractionRes.events.reduce((acc, ev) => {
+          if (ev.op === "erase") return acc;
+          const k = `${ev.topic}::${ev.scene}`;
+          const prev = acc.get(k);
+          if (!prev || ev.seq >= prev.seq) {
+            acc.set(k, {
+              seq: ev.seq,
+              topicKey: ev.topic,
+              sceneKey: ev.scene,
+              topicLabel: ev.topicLabel || prev?.topicLabel || "",
+              scopeOwner: ev.scopeOwner || prev?.scopeOwner || "self",
+              ...(ev.op === "adopt" && ev.literal ? { literal: ev.literal } : {}),
+            });
+          }
+          return acc;
+        }, new Map<string, { seq: number; topicKey: string; sceneKey: string; topicLabel: string; scopeOwner: string; literal?: string }>()).values(),
+      )
+        .slice(-20)
+        .map(({ seq: _seq, ...rest }) => rest);
 
       const currentProfile =
         profileRow.data?.profile && typeof profileRow.data.profile === "object"
@@ -323,6 +374,9 @@ export async function processMemoryTurnDetailed(
                   name: p.name,
                   ...(p.relation ? { relation: p.relation } : {}),
                 })),
+                ...(interactionEnabled && existingInteractionScopes.length > 0
+                  ? { existingInteractionScopes }
+                  : {}),
               }),
             },
           ];
@@ -402,6 +456,23 @@ export async function processMemoryTurnDetailed(
             resolvedImportance: f.importance,
           }));
           appliedPeople = extracted.people;
+          if (interactionEnabled && extracted.rawInteractionSignals.length > 0) {
+            const rawSeq = Number((turn as Record<string, unknown>).turn_seq);
+            const fallbackSeq = existingInteractionRes.events.reduce((max, ev) => Math.max(max, ev.seq), 0) + 1;
+            const resolvedTurnSeq = Number.isSafeInteger(rawSeq) && rawSeq > 0 ? rawSeq : fallbackSeq;
+            validatedInteractions = validateInteractionCandidates(extracted.rawInteractionSignals, {
+              userId: turn.user_id,
+              companionId: turn.companion_id,
+              sessionId: turn.session_id || null,
+              turnSeq: resolvedTurnSeq,
+              sourceMessageId: turn.user_message_id,
+              userText: user.content,
+              turnDate,
+              timezone: userTimezone,
+              priorMessages: priorMessageRefs,
+              retractedHashes,
+            });
+          }
           const eventVector = extracted.event ? await embedText(extracted.event.description, 2500) : null;
           const normalizedEventVec = eventVector?.length === 1024 ? eventVector : null;
           const event =
@@ -444,6 +515,13 @@ export async function processMemoryTurnDetailed(
       p_result: result,
     });
     if (saved.error) throw Error("Could not apply memory");
+
+    // Persist verified interaction-feedback events asynchronously (non-fatal, degrades on pre-migration DB).
+    if (interactionEnabled && !turn.excluded && pref.data?.memory_enabled !== false && validatedInteractions.length > 0) {
+      await persistInteractionEvents(db, validatedInteractions).catch((err) => {
+        console.warn("[interaction-memory] persist degraded", err instanceof Error ? err.message : "unknown");
+      });
+    }
 
     // Backward-compatible sync when DB is still on v1 apply_turn_memory and v7 tier tracking:
     // ensures clean `summary`, proper `importance`, and L2/L3 `memory_tier` take effect immediately.

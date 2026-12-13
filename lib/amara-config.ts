@@ -4,6 +4,7 @@
  */
 
 export type ArchMode = "v2" | "legacy";
+export type InteractionLearningMode = "v1" | "off";
 export type FastThinkingMode = "disabled" | "low" | "auto";
 export type SlowThinkingMode = "disabled" | "low" | "enabled";
 
@@ -168,4 +169,21 @@ export function getMemoryRetrievalConfig(): MemoryRetrievalConfig {
     highFreqGapMinutes: readNumEnv(["AMARA_MEMORY_HIGH_FREQ_GAP_MIN"], 15, 1, 180),
     longAbsenceHours: readNumEnv(["AMARA_MEMORY_LONG_ABSENCE_HOURS"], 24, 2, 720),
   };
+}
+
+/**
+ * Rollback switch for interaction-feedback learning:
+ * - "v1" (default): read verified interaction events, run deterministic policy, separate retrieval from prompt input.
+ * - "off": instant zero-downtime rollback to pre-change behavior.
+ */
+export function getInteractionLearningMode(): InteractionLearningMode {
+  const raw = process.env.AMARA_INTERACTION_LEARNING_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "0" || raw === "false" || raw === "disabled") {
+    return "off";
+  }
+  return "v1";
+}
+
+export function getInteractionReadTimeoutMs(): number {
+  return Math.round(readNumEnv(["AMARA_INTERACTION_READ_TIMEOUT_MS"], 500, 50, 3000));
 }

@@ -15,7 +15,22 @@ import {
   isPureFillerMessage,
   semanticRecall,
 } from "@/lib/memory-retrieval";
-import { getMemoryRetrievalConfig, type ArchMode } from "@/lib/amara-config";
+import {
+  getInteractionLearningMode,
+  getInteractionReadTimeoutMs,
+  getMemoryRetrievalConfig,
+  type ArchMode,
+  type InteractionLearningMode,
+} from "@/lib/amara-config";
+import {
+  classifyInteractionTurn,
+  decideInteractionPolicy,
+  matchInteractionTopicScope,
+  separateBackgroundFromInteractionDecision,
+  type InteractionDecision,
+  type MatchedScopeResult,
+} from "@/lib/interaction-policy";
+import { loadCompanionInteractionEvents } from "@/lib/interaction-extraction";
 import { isMemoryEnabled } from "@/lib/user-settings";
 import {
   dedupeMemoryEntries,
@@ -512,7 +527,16 @@ export async function loadCompanionContext(
   recentHistory: ConversationMessage[] = [],
   timezone = "UTC",
   now: Date = new Date(),
-  options?: { lastActiveAt?: string | null; memoryMode?: ArchMode },
+  options?: {
+    lastActiveAt?: string | null;
+    memoryMode?: ArchMode;
+    interactionMode?: InteractionLearningMode;
+    sessionId?: string | null;
+    turnSeq?: number | null;
+    ephemeralMode?: boolean;
+    interactionDb?: any;
+    interactionTimeoutMs?: number;
+  },
 ) {
   let profileText = "";
   let peopleText = "";
@@ -526,6 +550,11 @@ export async function loadCompanionContext(
   let backgroundContextCues = "";
   let recalledMemoryIds: string[] = [];
   let memoryTokenCount = 0;
+  let interactionHint: string | null = null;
+  let interactionDecision: InteractionDecision | null = null;
+  let interactionMatchedScope: MatchedScopeResult | null = null;
+  let interactionSuppressedCount = 0;
+  let interactionTimedOut = false;
 
   const [userProfileResult, memoryEnabled] = await Promise.all([
     supabase.from("profiles").select("gender").eq("id", userId).maybeSingle(),
@@ -534,6 +563,7 @@ export async function loadCompanionContext(
   const userGender: string = userProfileResult.data?.gender || "";
 
   const memoryMode = options?.memoryMode ?? getMemoryRetrievalConfig().mode;
+  const interactionMode = options?.interactionMode ?? getInteractionLearningMode();
   const adaptiveBudget = computeAdaptiveMemoryBudget({
     lastActiveAt: options?.lastActiveAt,
     historyCount: recentHistory.length,
@@ -544,7 +574,7 @@ export async function loadCompanionContext(
   // Memory retrieval is plan-independent: every tier gets the same context quality.
   if (memoryEnabled) {
     const recallQuery = buildRecallQuery(message, recentHistory);
-    const [recall, profileResult, summaryRowsResult, recentEventsResult] = await Promise.all([
+    const [recall, profileResult, summaryRowsResult, recentEventsResult, interactionLoad] = await Promise.all([
       recallQuery
         ? semanticRecall(supabase, companionId, recallQuery, {
             now,
@@ -599,6 +629,11 @@ export async function loadCompanionContext(
         .order("importance", { ascending: false })
         .order("occurred_at", { ascending: false })
         .limit(3),
+      interactionMode !== "off"
+        ? loadCompanionInteractionEvents(options?.interactionDb || supabase, userId, companionId, {
+            timeoutMs: options?.interactionTimeoutMs ?? getInteractionReadTimeoutMs(),
+          })
+        : Promise.resolve({ events: [], timedOut: false, unavailable: true }),
     ]);
 
     if (summaryRowsResult.error) {
@@ -872,6 +907,99 @@ export async function loadCompanionContext(
       recalledMemoryIds = selected.recalledIds;
       memoryTokenCount = selected.tokenCount;
     }
+
+    // Interaction-feedback decision & retrieval/prompt input separation (v1, rollback via AMARA_INTERACTION_LEARNING_MODE=off).
+    if (interactionMode !== "off") {
+      interactionTimedOut = interactionLoad.timedOut;
+      const turnClass = classifyInteractionTurn({
+        message,
+        ephemeralMode: options?.ephemeralMode,
+      });
+      const matched = matchInteractionTopicScope(interactionLoad.events, {
+        user: userId,
+        companion: companionId,
+        message,
+        recentHistory,
+      });
+      interactionMatchedScope = matched;
+      const maxSeq = interactionLoad.events.reduce((m, e) => Math.max(m, Number.isSafeInteger(e.seq) ? e.seq : 0), 0);
+      const effectiveSeq =
+        typeof options?.turnSeq === "number" && Number.isSafeInteger(options.turnSeq) && options.turnSeq > 0
+          ? options.turnSeq
+          : maxSeq + 1;
+      const recentAssistantText = recentHistory
+        .filter((m) => m.role === "assistant" && typeof m.content === "string")
+        .slice(-2)
+        .map((m) => m.content)
+        .join("\n");
+      const usedRecently = interactionLoad.events.some(
+        (e) =>
+          e.topic === matched.topic &&
+          e.scene === matched.scene &&
+          e.op === "adopt" &&
+          typeof e.literal === "string" &&
+          e.literal.trim().length >= 2 &&
+          recentAssistantText.includes(e.literal.trim()),
+      );
+      const decision = decideInteractionPolicy(interactionLoad.events, {
+        user: userId,
+        companion: companionId,
+        topic: matched.topic,
+        scene: matched.scene,
+        session: options?.sessionId || "default-session",
+        seq: effectiveSeq,
+        mode: turnClass.mode,
+        readable: memoryEnabled && !interactionLoad.timedOut && !interactionLoad.unavailable,
+        match: matched.match,
+        now: turnClass.now,
+        roomForPlay: turnClass.roomForPlay,
+        usedRecently,
+        nowMs: now.getTime(),
+        locale,
+      });
+      interactionDecision = decision;
+      interactionHint = decision.hint;
+
+      if (memoryMode !== "legacy") {
+        const separated = separateBackgroundFromInteractionDecision({
+          backgroundContextCues,
+          decision,
+          matchedScope: matched,
+          explicitRecallRequest: turnClass.explicitRecallRequest,
+          locale,
+          maxTokens: adaptiveBudget.maxTokens,
+        });
+        backgroundContextCues = separated.backgroundContextCues;
+        interactionSuppressedCount = separated.suppressedCount;
+        memoryTokenCount = estimateMemoryTokens(backgroundContextCues);
+      }
+    }
+  } else if (interactionMode !== "off") {
+    // Even when memory reading is turned off, immediate current-turn boundaries (e.g. "别问细节")
+    // still take effect cleanly without reading any stored history.
+    const turnClass = classifyInteractionTurn({
+      message,
+      ephemeralMode: options?.ephemeralMode,
+    });
+    if (turnClass.mode === "share" && turnClass.now) {
+      const decision = decideInteractionPolicy([], {
+        user: userId,
+        companion: companionId,
+        topic: "",
+        scene: "",
+        session: options?.sessionId || "default-session",
+        seq: 1,
+        mode: turnClass.mode,
+        readable: false,
+        match: "weak",
+        now: turnClass.now,
+        roomForPlay: false,
+        nowMs: now.getTime(),
+        locale,
+      });
+      interactionDecision = decision;
+      interactionHint = decision.hint;
+    }
   }
 
   return {
@@ -890,6 +1018,11 @@ export async function loadCompanionContext(
     recalledMemoryIds,
     memoryTokenCount,
     memoryWindowType: adaptiveBudget.windowType,
+    interactionHint,
+    interactionDecision,
+    interactionMatchedScope,
+    interactionSuppressedCount,
+    interactionTimedOut,
   };
 }
 
@@ -906,6 +1039,9 @@ export function buildCompanionMessages({
   backgroundText,
   peopleText,
   backgroundContextCues,
+  interactionHint,
+  interactionDecision,
+  interactionMatchedScope,
   promptMode,
   memoryMode,
   understandingAnchor,
@@ -938,6 +1074,9 @@ export function buildCompanionMessages({
   backgroundText?: string;
   peopleText?: string;
   backgroundContextCues?: string;
+  interactionHint?: string | null;
+  interactionDecision?: InteractionDecision | null;
+  interactionMatchedScope?: MatchedScopeResult | null;
   promptMode?: ArchMode;
   memoryMode?: ArchMode;
   understandingAnchor?: string | null;
@@ -971,7 +1110,20 @@ export function buildCompanionMessages({
     companion_name: companion.companion_name || "",
     prompt_mode: promptMode,
   });
-  const summarySection = sessionSummaryBlock(sessionSummary, locale, sessionSummaryThroughAt, timezone);
+  const filteredSummaryResult =
+    interactionDecision && sessionSummary
+      ? separateBackgroundFromInteractionDecision({
+          backgroundContextCues: "",
+          sessionSummary,
+          decision: interactionDecision,
+          matchedScope: interactionMatchedScope,
+          locale,
+        })
+      : null;
+  const effectiveSessionSummary = filteredSummaryResult
+    ? filteredSummaryResult.sessionSummary
+    : sessionSummary;
+  const summarySection = sessionSummaryBlock(effectiveSessionSummary, locale, sessionSummaryThroughAt, timezone);
   const leadingSystemPrompt = summarySection
     ? `${baseStaticPrompt}\n\n${summarySection}`
     : baseStaticPrompt;
@@ -1046,9 +1198,20 @@ export function buildCompanionMessages({
       }
     } else if (backgroundContextCues !== undefined) {
       const existingLines = parseCueLines([backgroundContextCues]);
-      const guardLines = Array.from(
+      const rawGuardLines = Array.from(
         new Set(parseCueLines([userAuthoredCare, vetoText]).filter((line) => !existingLines.includes(line))),
       );
+      const guardLines = interactionDecision
+        ? parseCueLines([
+            separateBackgroundFromInteractionDecision({
+              backgroundContextCues: rawGuardLines.map((l) => `- ${l}`).join("\n"),
+              decision: interactionDecision,
+              matchedScope: interactionMatchedScope,
+              locale,
+              maxTokens,
+            }).backgroundContextCues,
+          ])
+        : rawGuardLines;
       if (existingLines.length === 0 && guardLines.length === 0) {
         resolvedBackgroundCues = "";
       } else if (existingLines.length > 0 && guardLines.length === 0) {
@@ -1144,6 +1307,10 @@ export function buildCompanionMessages({
     crisis_confirmed_region: crisisState.userConfirmedRegion,
     ungrounded_belief_mode: turnPolicy.ungroundedBeliefMode,
     background_context_cues: resolvedBackgroundCues,
+    interaction_hint:
+      turnPolicy.crisisMode || (turnPolicy.distressMode && interactionDecision?.trace === "optional")
+        ? null
+        : (interactionHint ?? null),
     prompt_mode: promptMode,
   })}\n\n${outputLanguageBlock(locale)}`;
 
