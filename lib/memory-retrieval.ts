@@ -15,8 +15,8 @@ export const RETRIEVAL_PARAMS = {
   eventTopK: 3,
 };
 
-// 用户消息 < 8 字（"嗯""好的"这种）跳过 embedding 检索，省一次 API 往返
-export const SHORT_MESSAGE_THRESHOLD = 8;
+// 纯应声词已由 isPureFillerMessage 拦截；非填充词 >= 4 字即可参与语义检索，避免错过短联想提示（如"手闲着无聊"）
+export const SHORT_MESSAGE_THRESHOLD = 4;
 
 const PURE_FILLER_PATTERN =
   /^(?:嗯+|哦+|噢+|啊+|好+|好的|好呀|好哒|行|行吧|可以|知道了|明白|收到|哈哈+|呵呵+|嘿嘿+|嗯嗯|ok+|okay|yep|yeah|yes|no|nope|haha+|lol|thx|thanks|谢谢)[。！!~～.…\s]*$/i;

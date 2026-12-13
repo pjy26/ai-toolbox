@@ -22,7 +22,13 @@ import {
   shouldEmitSessionRestCue,
   type CompanionRow,
 } from "@/lib/companion-context";
-import { COMPANION_MODEL_DEADLINE_MS, generateCompanionText } from "@/lib/companion-model";
+import { isUngroundedBeliefMessage, resolveCrisisState } from "@/lib/safety-policy";
+import { COMPANION_MODEL_DEADLINE_MS, generateCompanionText, getCompanionModel } from "@/lib/companion-model";
+import {
+  countPromptLines,
+  createPromptDebugRecorder,
+  isPromptDebugEnabled,
+} from "@/lib/prompt-debug";
 import {
   findRepeatedPhraseInRecentReplies,
   formatCompanionReply,
@@ -141,6 +147,11 @@ export async function runCompanionTurn({
       return NextResponse.json({ error: "缺少 companion_id" }, { status: 400 });
     }
     if (!(await scanWaffoContent(message, locale, "input"))) {
+      await recordProductEvent(supabase, userId, "chat_reply_failed", {
+        companionId: companion_id,
+        locale,
+        details: { reason: "INPUT_REVIEW_BLOCKED", source: "input_safety" },
+      }).catch(() => undefined);
       return NextResponse.json(
         {
           error: contentSafetyMessage(locale, "input"),
@@ -198,6 +209,8 @@ export async function runCompanionTurn({
     const admin = createServerAdminClient();
     const turnId = input.client_turn_id || crypto.randomUUID();
     const lease = crypto.randomUUID();
+    const ephemeralMode = Boolean(input.ephemeral);
+    let usedV6Begin = true;
     let beginResult = await admin.rpc("begin_companion_turn", {
       p_id: turnId,
       p_user: userId,
@@ -207,6 +220,7 @@ export async function runCompanionTurn({
       p_locale: locale,
       p_lease: lease,
       p_timezone: timezone,
+      p_ephemeral: ephemeralMode,
     });
     if (
       beginResult.error &&
@@ -214,6 +228,7 @@ export async function runCompanionTurn({
         beginResult.error.code === "PGRST202" ||
         /does not exist|schema cache/i.test(beginResult.error.message || ""))
     ) {
+      usedV6Begin = false;
       beginResult = await admin.rpc("begin_companion_turn", {
         p_id: turnId,
         p_user: userId,
@@ -222,7 +237,24 @@ export async function runCompanionTurn({
         p_text: message,
         p_locale: locale,
         p_lease: lease,
+        p_timezone: timezone,
       });
+      if (
+        beginResult.error &&
+        (beginResult.error.code === "42883" ||
+          beginResult.error.code === "PGRST202" ||
+          /does not exist|schema cache/i.test(beginResult.error.message || ""))
+      ) {
+        beginResult = await admin.rpc("begin_companion_turn", {
+          p_id: turnId,
+          p_user: userId,
+          p_companion: companion_id,
+          p_session: session_id || null,
+          p_text: message,
+          p_locale: locale,
+          p_lease: lease,
+        });
+      }
     }
     const { data: turn, error: claimError } = beginResult;
     if (claimError || !turn) {
@@ -262,10 +294,8 @@ export async function runCompanionTurn({
         { status: 409 },
       );
     }
-    const ephemeralMode = Boolean(input.ephemeral);
-    if (ephemeralMode && turn.state === "claimed") {
-      // Ephemeral Note (CHI 2026): keep turn coherent inside current conversation,
-      // but disable long-term memory/people/moment/relationship extraction permanently for this turn.
+    if (ephemeralMode && turn.state === "claimed" && !usedV6Begin) {
+      // Pre-v6 fallback: ensure allow_memory is disabled when DB does not yet have p_ephemeral.
       await admin
         .from("chat_turns")
         .update({ allow_memory: false })
@@ -490,13 +520,22 @@ export async function runCompanionTurn({
         Array.isArray(recentStreakRes?.data) && recentStreakRes.data.length >= rawDbHistory.length
           ? [...recentStreakRes.data].reverse()
           : rawDbHistory;
-      const rawDistress = !dreamContext && !letterContext && isDistressedTurn(message, freshEmotionState);
+      const turnNow = new Date();
+      const crisisState = resolveCrisisState(message, dbHistory, turnNow);
+      const ungroundedBeliefMode = !crisisState.active && isUngroundedBeliefMessage(message);
+      const rawDistress =
+        !crisisState.active &&
+        !dreamContext &&
+        !letterContext &&
+        isDistressedTurn(message, freshEmotionState);
       const rawRestCue = shouldEmitSessionRestCue(
         streakHistory,
-        new Date(),
+        turnNow,
         companion.last_rest_cue_at || null,
       );
       const effectiveTurnPolicy = resolveTurnPolicy({
+        crisisMode: crisisState.active,
+        ungroundedBeliefMode,
         distressMode: rawDistress,
         sessionRestCue: rawRestCue,
         ephemeralMode,
@@ -558,24 +597,85 @@ export async function runCompanionTurn({
           : (locale === "zh"
               ? "上一次生成的回复与 Amara 上一条消息过于相似。请直接回应当前用户，换用新的表达与内容，不要复述上一条消息。"
               : "The previous generation repeated Amara’s last message. Respond directly to the current user with fresh wording and substance; do not paraphrase that earlier message.");
+        const temperature = repeat ? 0.92 : 0.85;
+        const kind = repeat ? ("regenerate" as const) : ("primary" as const);
+        const extraSystem = repeat ? retryInstruction : null;
         return generateCompanionText({
           messages: repeat
             ? [...messages, { role: "system" as const, content: retryInstruction }]
             : messages,
           mode: "stream",
-          temperature: repeat ? 0.92 : 0.85,
+          temperature,
           requestId,
           signal,
           deadlineMs: remainingMs,
-        });
+        }).then(
+          (result) => {
+            promptDebug.recordAttempt({ kind, temperature, extraSystem, result });
+            return result;
+          },
+          (error) => {
+            promptDebug.recordAttempt({ kind, temperature, extraSystem, error });
+            throw error;
+          },
+        );
       };
       const maxBubbles = resolveTurnMaxBubbles({
         persona: companion.persona,
         bubbleSplit: companion.persona_rhythm?.bubble_split ?? null,
         previousAssistantReply: previousAssistantMessage?.content ?? null,
-        distressMode: isDistressedTurn(message, freshEmotionState),
+        crisisMode: effectiveTurnPolicy.crisisMode,
+        distressMode: effectiveTurnPolicy.distressMode,
         ephemeralMode,
         isPureFiller: isPureFillerMessage(message),
+      });
+      // Developer prompt inspector (OFF by default). See lib/prompt-debug.ts and /admin/prompt-debug.
+      const promptDebug = createPromptDebugRecorder({
+        enabled: isPromptDebugEnabled(userId, { ephemeral: ephemeralMode }),
+        admin,
+        base: {
+          userId,
+          companionId: companion_id,
+          sessionId,
+          turnId,
+          requestId,
+          model: getCompanionModel(),
+          messages,
+          meta: {
+            persona: companion.persona,
+            persona_rhythm: companion.persona_rhythm ?? null,
+            knapp_stage: resolvedKnappState.stage,
+            knapp_peak_stage: resolvedKnappState.peak_stage,
+            crash_drift_score: resolvedKnappState.signals?.drift?.crash_drift_score ?? null,
+            membership_tier: membership.tier,
+            locale,
+            timezone,
+            memory_enabled: memoryEnabled,
+            crisis_mode: effectiveTurnPolicy.crisisMode,
+            ungrounded_belief_mode: effectiveTurnPolicy.ungroundedBeliefMode,
+            distress_mode: effectiveTurnPolicy.distressMode,
+            session_rest_cue: sessionRestCue,
+            light_mid_turn:
+              dbHistory.length >= 2 && isPureFillerMessage(message) && !dreamContext && !letterContext,
+            max_bubbles: maxBubbles,
+            history_messages: dbHistory.length,
+            raw_history_messages: rawDbHistory.length,
+            has_session_summary: Boolean(activeCompaction?.rollingSummary),
+            dream_context: Boolean(dreamContext),
+            letter_context: Boolean(letterContext),
+            memory_lines: {
+              pinned: countPromptLines(pinnedMemories),
+              user_care: countPromptLines(userAuthoredCare),
+              care_veto: countPromptLines(vetoText),
+              ongoing: countPromptLines(ongoingText),
+              preferences: countPromptLines(memText),
+              background: countPromptLines(backgroundText),
+              people: countPromptLines(peopleText),
+              profile: countPromptLines(profileText),
+              events: countPromptLines(eventsText),
+            },
+          },
+        },
       });
       const readable = createCompanionStream({
         locale,
@@ -592,7 +692,12 @@ export async function runCompanionTurn({
             repeatedPhraseHit = null;
             return true;
           }
-          const phrase = findRepeatedPhraseInRecentReplies(text, recentAssistantReplies, locale);
+          return false;
+        },
+        isSoftRepeated: (text) => {
+          // Never force phrase-variation retries during acute crisis where consistent clear guidance matters.
+          if (effectiveTurnPolicy.crisisMode) return false;
+          const phrase = findRepeatedPhraseInRecentReplies(text, recentAssistantReplies, locale, message);
           if (phrase) {
             repeatedPhraseHit = phrase;
             return true;
@@ -601,6 +706,7 @@ export async function runCompanionTurn({
         },
         review: (text) => reviewContentSafety(text, locale, "output"),
         onError: async (reason) => {
+          await promptDebug.finish(reason, null);
           await releaseTurn();
           await recordProductEvent(supabase, userId, "chat_reply_failed", {
             companionId: companion_id,
@@ -628,6 +734,7 @@ export async function runCompanionTurn({
             companionId: companion_id,
             locale,
           });
+          await promptDebug.finish("completed", assistantFull);
         },
       });
 
@@ -695,7 +802,7 @@ export async function runCompanionTurn({
         }
 
         const compactionRemainingMs = COMPANION_ROUTE_MAX_DURATION_MS - (Date.now() - requestStartedAt);
-        if (compactionRemainingMs >= 8_000) {
+        if (!ephemeralMode && compactionRemainingMs >= 8_000) {
           try {
             await maybeCompactSessionHistory({
               admin,

@@ -26,8 +26,10 @@ import {
   classifyMemoryPair,
   extractScheduledEventDate,
   findMemoryTextMatch,
+  haveDistinctEntityQualifiers,
   memoryTextSimilarity,
 } from "./memory-reliability";
+import { matchesRetractionHashes } from "./memory-retraction";
 import { classifyMemoryCategory } from "./memory-categories";
 import { cosineSimilarity, parseVector } from "./dream-materials";
 import {
@@ -74,6 +76,11 @@ export function resolveDeduplicatedFactKey(
 
   for (const existing of existingFacts) {
     if (!existing.key || claimedKeys.has(existing.key)) continue;
+    // Never collide two distinct owners or similarly-named courses/items onto the same key,
+    // even if vector cosine similarity is high.
+    if (haveDistinctEntityQualifiers(candidate.summary, existing.summary)) {
+      continue;
+    }
     const existingCategory = classifyMemoryCategory({
       summary: existing.summary,
       memory_key: existing.key,
@@ -92,13 +99,15 @@ export function resolveDeduplicatedFactKey(
     if (relation === "conflict") {
       // Never remap a conflict across distinct memory categories (e.g. an ongoing
       // meal plan overwriting a care/mood constraint), and require substantial
-      // topic overlap beyond shared dates or generic phrasing.
+      // lexical overlap OR high vector cosine similarity (distinct owners/courses
+      // are already protected above by haveDistinctEntityQualifiers).
       const sim = memoryTextSimilarity(candidate.summary, existing.summary);
       if (sameCategory && sim >= 0.65 && bestScore < 1) {
         bestScore = 1;
         bestKey = existing.key;
+        continue;
       }
-      continue;
+      if (!sameCategory) continue;
     }
     if (candidate.embedding) {
       const existingVec = parseVector(existing.embedding);
@@ -207,7 +216,7 @@ export async function processMemoryTurnDetailed(
     let turnRecentContext: Array<{ role: string; content: string }> = [];
 
     if (!turn.excluded && pref.data?.memory_enabled !== false) {
-      const [rows, existingFactRows, existingEventRows, profileRow, historyResult] = await Promise.all([
+      const [rows, existingFactRows, existingEventRows, profileRow, historyResult, retractionsResult] = await Promise.all([
         db
           .from("chat_messages")
           .select("id,role,content")
@@ -232,6 +241,14 @@ export async function processMemoryTurnDetailed(
           .eq("companion_id", turn.companion_id)
           .maybeSingle(),
         db.rpc("turn_history", { p_turn: turn.id, p_user: turn.user_id }),
+        db
+          .from("memory_retractions")
+          .select("entity_hashes, retracted_at")
+          .eq("companion_id", turn.companion_id)
+          .gte("retracted_at", turn.created_at || new Date(0).toISOString())
+          .order("retracted_at", { ascending: false })
+          .limit(50)
+          .then((res: any) => res, () => ({ data: null, error: null })),
       ]);
       if (rows.error || existingFactRows.error) throw Error("Sources unavailable");
       const user = rows.data.find(
@@ -270,7 +287,18 @@ export async function processMemoryTurnDetailed(
         ? existingEventRows.data
         : []) as ExistingMomentCandidate[];
       const turnDate = turn.created_at ? new Date(turn.created_at) : new Date();
+      const { localDate: turnLocalDate } = getLocalDateAndHour(turnDate, userTimezone);
       const currentDate = formatExtractionCurrentDate(turnDate, userTimezone);
+      const retractedHashes = new Set<string>();
+      if (!retractionsResult?.error && Array.isArray(retractionsResult?.data)) {
+        for (const row of retractionsResult.data as Array<{ entity_hashes?: unknown }>) {
+          if (Array.isArray(row.entity_hashes)) {
+            for (const hash of row.entity_hashes) {
+              if (typeof hash === "string" && hash) retractedHashes.add(hash);
+            }
+          }
+        }
+      }
 
       const guarded = await withGenerationGuard(
         turn.user_id,
@@ -323,10 +351,19 @@ export async function processMemoryTurnDetailed(
               existingPeopleNames: existingPeople.map((p) => p.name),
               existingFactKeys: existingFactCandidates.map((f) => f.key),
               recentContextText,
+              assistantText: turnAssistantContent,
+              currentDate: turnLocalDate,
             },
           );
+          const unRetractedFacts = retractedHashes.size > 0
+            ? extracted.facts.filter(
+                (fact) =>
+                  !matchesRetractionHashes(fact.summary || fact.quote, retractedHashes) &&
+                  !matchesRetractionHashes(fact.quote, retractedHashes),
+              )
+            : extracted.facts;
           const embeddedFacts = await Promise.all(
-            extracted.facts.map(async (fact) => {
+            unRetractedFacts.map(async (fact) => {
               const resolvedSummary = fact.summary || fact.quote;
               const resolvedImportance = resolveFactImportance(fact);
               const vec = await embedText(resolvedSummary, 2500);
@@ -525,6 +562,7 @@ export async function processMemoryTurnDetailed(
             .from("memory_versions")
             .select("id", { count: "exact", head: true })
             .eq("companion_id", turn.companion_id)
+            .eq("status", "deleted")
             .gte("created_at", sevenDaysAgoIso),
         ]);
 

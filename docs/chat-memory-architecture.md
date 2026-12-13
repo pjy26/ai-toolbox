@@ -1,0 +1,422 @@
+# Amara 对话与记忆系统说明
+
+> 整理日期：2026-12-13（v6 安全与记忆可靠性整体升级）。本文按当前代码写成，改动对话或记忆逻辑前先读这一份。
+> 代码变了请同步更新本文，尤其是第 10 节的参数表。
+
+---
+
+## 0. 一句话版本
+
+用户发一条消息后，服务端会：
+
+1. 做输入安全审核；
+2. 读取伴侣状态和记忆，拼出一大段提示词；
+3. 把提示词交给 DeepSeek 流式生成回复；
+4. 对回复做去重、合并气泡和输出安全审核，然后落库；
+5. 在后台做记忆提取、关系阶段评估和会话压缩，结果供下一轮使用。
+
+**这一轮提取出的记忆，最早在下一轮才会被用上。**
+
+---
+
+## 1. 入口与主要文件
+
+| 环节 | 文件 |
+|---|---|
+| HTTP 入口 | `app/api/companion/route.ts`（`maxDuration = 30`） |
+| 单轮主流程 | `lib/companion-turn.ts` → `runCompanionTurn()` |
+| 跨轮安全与现实锚定 | `lib/safety-policy.ts` → `resolveCrisisState()`、`isUngroundedBeliefMessage()` |
+| 读记忆、拼 messages | `lib/companion-context.ts` → `loadCompanionContext()` / `buildCompanionMessages()` |
+| 提示词正文 | `lib/amara-prompt.ts`（静态和动态两部分） |
+| 人格 / 情绪 / 节奏文案 | `lib/amara-persona.ts` |
+| 关系阶段（Knapp 十阶段） | `lib/knapp-relationship.ts`、`lib/knapp-rubric.ts` |
+| 调用 DeepSeek | `lib/companion-model.ts` → `generateCompanionText()` |
+| 流式输出、心跳与重生成 | `lib/companion-stream.ts`、`lib/chat-recovery.ts` |
+| 回复去重与合并气泡 | `lib/chat-reply.ts` |
+| 安全审核 | `lib/content-safety.ts`（Waffo，降级时由 DeepSeek 判定） |
+| 语义检索 | `lib/memory-retrieval.ts`、`lib/embedding.ts` |
+| 记忆提取与撤回 | `lib/memory-worker.ts`、`lib/memory-retraction.ts`、`app/api/jobs/memory/route.ts` |
+| 提取提示词与校验 | `lib/trusted-extraction.ts` |
+| 会话压缩 | `lib/session-compaction.ts` |
+| 人格节奏校准 | `lib/persona-matching.ts` |
+| 旧接口（已空转） | `app/api/companion/extract/route.ts`，只返回 `server_managed` |
+
+---
+
+## 2. 单轮对话流程（同步部分，用户在等）
+
+```
+POST /api/companion
+ │
+ ├─ 1. 登录校验、读会员信息、解析时区（user_settings.timezone 优先，其次是客户端时区）
+ ├─ 2. 输入安全审核 scanWaffoContent(message, "input")  ── 不通过返回 422
+ ├─ 3. 读 companions：persona / persona_rhythm / relationship_state / emotion_state / live_state ...
+ ├─ 4. begin_companion_turn（RPC）：创建或认领 chat_turns，做幂等
+ │      - state=complete → 直接回放已保存的回复
+ │      - busy/conflict → 409
+ │      - ephemeral（无痕倾诉）→ `chat_turns.is_ephemeral = true`、`allow_memory = false`；普通轮 `turn_history` 与 `memory_eligible_messages` 自动隔离无痕轮
+ ├─ 5. 并行加载：
+ │      - turn_history（对话历史）
+ │      - 会话压缩摘要 chat_session_summaries
+ │      - 梦境 / 信件（仅 Plus，且仅在从梦境或信件点进来时）以及它们的"残留"
+ │      - Insights 理解锚点（仅有权限的会员）
+ │      - 最近 4 小时消息时间戳（判断是否到了两小时休息提醒）
+ ├─ 6. loadCompanionContext() 读记忆，见第 4 节
+ ├─ 7. 判断本轮策略 resolveTurnPolicy()（严格优先级：`crisisMode > ungroundedBeliefMode > distressMode > sessionRestCue`）：
+ │      - crisisMode（跨轮急性安全锁存）：近 6 小时最多 10 条用户发言中有急性自伤/不能保证安全信号即锁存，直到明确安全降级；压制浪漫阶段、情绪托底被动等待与两小时提醒，强制地理中立（不根据时区猜国家）
+ │      - ungroundedBeliefMode（可疑信念温和现实锚定）：不附和、不羞辱、不鼓励对质
+ │      - distressMode（情绪托底）：正则命中，或 emotion_state 满足 valence≤-0.5 且 arousal≥0.5（危机态下关闭）
+ │      - sessionRestCue（连续聊约 2 小时的休息提醒）：crisis / distress 时强制关闭
+ │      - lightMidTurn：用户只回"嗯/好的/ok"之类时，去掉大部分背景记录（危机态下关闭）
+ ├─ 8. buildCompanionMessages() 拼出 messages，见第 3 节
+ ├─ 9. generateCompanionText()：流式调用 DeepSeek
+ ├─ 10. 重复检测（isRepeated），命中就带一条"别重复"的 system 重生成一次
+ ├─ 11. formatCompanionReply()：去掉重复气泡，合并成 1 条（最多 2 条）
+ ├─ 12. 输出安全审核 reviewContentSafety(text, "output")
+ └─ 13. finish_companion_turn（RPC）落库，更新 last_active_at / last_rest_cue_at
+```
+
+### 时间预算
+
+- 每轮生成共用 22s deadline（`COMPANION_MODEL_DEADLINE_MS`），流式输出空闲 10s 就中止。
+- SDK 设 `maxRetries: 0`、`timeout: 20s`。路由总时长 30s。
+- 主调用 `max_tokens: 1600`，`reasoning_effort: "low"`，`temperature: 0.85`。重生成时用 0.92。
+- 如果正文为空（思考把 token 用完），允许一次 `thinking: disabled` 回退，`max_tokens: 1000`。
+- `finish_reason` 为 `length` / `content_filter` / 缺失时，回复不展示、不落库。
+
+---
+
+## 3. 发给 DeepSeek 的 messages 结构
+
+顺序固定。前面的部分越稳定，越容易命中 DeepSeek 的前缀缓存。
+
+```
+[0] system  静态提示词 buildLoverStaticPrompt()
+            + 过往对话摘要 sessionSummaryBlock()（有压缩时才带）
+[1..n]      历史消息（压缩之后剩下的原文，带时间间隔标记 withConversationTimeGaps）
+[n+1] system 动态状态 buildLoverStatePrompt() + 输出语言说明
+[n+2] user   本条用户消息
+```
+
+### 3.1 静态提示词（每轮几乎不变）
+
+`lib/amara-prompt.ts` → `buildLoverStaticPrompt()`，依次包括：
+
+| 区块 | 函数 | 作用 |
+|---|---|---|
+| 身份 | 内联 | "你是 X，TA 的恋人" |
+| 伴侣表达模块 | `companionExpressionBlock` | 性别只影响称谓，不套刻板印象 |
+| 人格内核 | `personaBlock` | 4 选 1：gentle / playful / quiet / clingy |
+| 鲜活存在感（双域法则） | `everydayLifeBlock` | **禁止声称自己在现实中出门、散步、做饭** |
+| 记忆与时间规则 | `memoryGroundingBlock` | 不编造用户事实，**一次最多提一件记忆** |
+| 激发倾诉 | `selfDisclosureCatalystBlock` | 跟随对方深度，自我分享要比对方短 |
+| 对话连续性与表达 | `continuityAndStyleBlock` | **默认 1 条消息、1–3 句、问句最多 1 个**，禁止括号动作 |
+| 亲密与温度 | 内联 | 可以撒娇调情，露骨内容转回情感 |
+| 安全与诚实 | `crisisAndHonestyBlock` | 危机处理，被直接问时承认自己是 AI |
+
+### 3.2 动态状态（每轮都会变）
+
+`buildLoverStatePrompt()`，中文版分三块：
+
+1. **# 此刻**：当前时间、上次聊天间隔、近期状态 live_state（6h 有效）、心情 emotionBlock（emotion_state 12h 有效）、表达节奏微调 persona_rhythm、**Knapp 关系阶段指令**、共同事件、用户性别、本轮提示（无痕 / 情绪托底 / 两小时休息）。
+2. **# 用户与记忆上下文**：称呼、核心置顶记忆、相处与照顾底线、Insights 辅助理解。
+3. **记录区**：最近正在经历的事、生命中的人、基本底色、档案记录、记忆记录、梦境残留 `<subconscious_dream_residue>`、信件记忆 `<letter_memory>`。
+
+如果一条记录都没有，会写上"暂无已存记录（切勿假装记得过往事实）"。
+
+### 3.3 什么时候会去掉部分内容
+
+| 条件 | 去掉的内容 |
+|---|---|
+| `lightMidTurn`（对话中途只回"嗯/好的"） | 档案、记忆、事件、背景、人物、梦境/信件残留 |
+| `distressMode`（情绪托底） | 档案、记忆、事件、背景、梦境/信件残留（保留人物、照顾底线、近期在忙的事） |
+
+---
+
+## 4. 记忆的读取（每轮同步）
+
+函数：`loadCompanionContext()`。用户在设置里关掉记忆（`isMemoryEnabled`）时整段跳过。
+
+### 4.1 数据来源（并行读取）
+
+| 来源 | 说明 |
+|---|---|
+| `memory_summaries` | 按 effective_at 倒序取最近 60 条 |
+| `semanticRecall()` | 向量检索，见 4.2 |
+| `user_profiles.profile` | JSON 档案：basic_info / preferences / personality_notes / key_facts / important_people / ongoing_matters |
+| `relationship_events` | 共同瞬间，按重要度取 top 3（语义检索没命中时的兜底） |
+
+### 4.2 语义检索
+
+`lib/memory-retrieval.ts`：
+
+- 检索词 `buildRecallQuery()`：纯应声词（嗯/好的/ok）不检索。少于 24 字的消息会拼上上一条 Amara 回复的前 120 字，补充话题上下文。
+- 检索词少于 4 字（`SHORT_MESSAGE_THRESHOLD`）或纯应声词时跳过检索；`match_memory_summaries_v2` 余弦底线为 `0.42`。
+- 偏好层名额顺序：手工编辑 `user_edit`（≤2）→ **语义检索命中** → 最近自动提取（≤2）→ 重要度兜底；读取层使用 `keepConflicts: true` 并通过 `haveDistinctEntityQualifiers` 避免不同归属人/同名课程被误折叠。
+- embedding 超时 2s，失败就降级为按 importance 排序，不会阻塞聊天。
+- 打分：`0.3×importance + 0.5×cosine + 0.2×recency`，recency 半衰期 30 天。
+- 取事实 top 6（RPC `match_memory_summaries_v2`，回退到 v1），共同瞬间 top 3（`match_relationship_events`）。
+- 过期的临时记忆会被过滤（`isExpiredTransientMemory`，参考 event_date / valid_until）。置顶记忆不过期。
+
+### 4.3 分层与名额（总量上限 `MAX_PROMPT_MEMORY_ITEMS = 14`）
+
+记忆按下面的顺序认领名额，重复或近似重复的只放一次（`tryClaim`）：
+
+| 层 | 上限 | 规则 |
+|---|---|---|
+| 核心置顶 | 8 | `is_pinned = true` |
+| TA 亲手写的照顾要求 | 5 | 属于照顾类且 `provenance = 'user_edit'` |
+| 观察到的照顾 | 3 | 属于照顾类且非用户编辑 |
+| 最近正在经历的事 | 5 | 分类为 `ongoing`，加上旧版 profile.ongoing_matters |
+| 偏好与习惯 | ≤5 | 来源：最近 4 条编辑或消息记忆 + 语义命中（未命中时用 importance top 5） |
+| 基本底色 | ≤3 | 分类为 `background`，至少保留 1 个名额 |
+
+分类逻辑在 `lib/memory-categories.ts`（`classifyMemoryCategory` / `isCareConstraintMemory`）。
+
+### 4.4 正则照顾约束（VETO_RULES）
+
+`companion-context.ts` → `splitVetoMemories()`：偏好层里的记忆只要命中失眠、生病、胃不舒服、生理期、受伤、过敏等正则，就会被挪到"照顾底线"，并自动附上约束，例如"避免提咖啡、浓茶、熬夜邀约"。
+
+---
+
+## 5. 记忆的写入（后台异步）
+
+### 5.1 触发方式
+
+`companion-turn.ts` 在 `after()` 里：
+
+1. 先同步时区和语言（很快），把梦境标记为已讨论。
+2. 如果不是无痕模式：
+   - 优先 `dispatchDetachedMemoryDrain()`，带 `CRON_SECRET` POST 到 `/api/jobs/memory?companion_id=...`（独立 60s 预算）；
+   - 派发失败、且剩余时间 ≥ 9s 时，就在本请求里直接跑 `drainCompanionMemoryTurns()`。
+3. 剩余时间 ≥ 8s 时尝试会话压缩（第 7 节）。
+4. 恋人类型、且人格节奏还没锁定时，后台跑 `matchCompanionPersona()`（第 6.4 节）。
+
+没处理完的 turn 留在 `chat_turns` 队列里，下次由 worker 认领（`claim_memory_turn` / `claim_companion_memory_turn`）。
+
+### 5.2 提取（一次 LLM 调用）
+
+`memory-worker.ts` → `processMemoryTurnDetailed()`，提示词是 `trusted-extraction.ts` 里的 `extractionInstructions`，`temperature 0.2`，`max_tokens 2400`，输出 JSON：
+
+| 字段 | 内容 |
+|---|---|
+| `facts` | 最多 5 条：`{key, summary, evidence, importance, event_date?, valid_until?}` |
+| `supersede_keys` | 最多 6 个已完成、过时或被推翻的旧 key |
+| `people` | 最多 3 人：`{name, quote, summary?, relation?}` |
+| `event` | 一个共同瞬间（里程碑、支持、成就、一起的冲突、深层感受），用 Amara 第一人称写 |
+| `emotion` | `{valence -1~1, arousal 0~1, tags[]}` |
+| `scene` | `{current_activity, last_topic}` |
+
+key 的前缀分类：`care.*`、`lifestyle.*`、`interests.*`、`ongoing.*`、`background.*`。
+importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中事项或强偏好；3 = 一般偏好；2 = 小细节。
+
+### 5.3 校验（可信提取与风险/临时作用域门禁）
+
+`validatedExtraction()`：
+
+- `evidence` 和 `quote` 必须是**当前用户消息的原文片段**，并且是陈述句（问句、假设句、"我没说过"这类都会被拒）。
+- 极性检查：原文里有否定词而摘要丢了否定，就丢弃这条。
+- 不能有原文里没有的修饰词（`hasUngroundedQualifiers`）。
+- 风险与拒答拦截：拦截虚构与 AI 的现实物理互动（`isFictionalAiInteractionClaim`）、排他隔离/急性自伤诉求（`isUnsafeRelationshipMemory`），并结合当轮 `assistantText` 拒绝信号防止被拒内容写入记忆或照顾底线。
+- 临时偏好作用域保护：原句带"仅今天/今晚先/暂时"等临时限定词时，禁止摘要擅自去掉时效限定并自动补齐 `valid_until`，提示词渲染时显式标出 `[仅临时有效至…]`。
+- 不同归属/同名课程防串线：`haveDistinctEntityQualifiers` 阻止不同归属或不同课程在写入去重与读取阶段碰撞。
+- 实体级撤回：`DELETE /api/memories/[id]` 会清理同实体衍生卡片、排除相关历史轮、清除会话压缩摘要，并在 `memory_retractions` 记录仅含 SHA-256 哈希的撤回墓碑，阻止延迟到达的后台抽取复活已忘实体。
+
+### 5.4 落库（RPC `apply_turn_memory`）
+
+- 同一个 key 已存在 → 旧版本存入 `memory_versions`（status `superseded`），`memory_summaries` 更新并 revision+1。
+- 出现在 `supersede_keys` 里的旧记忆 → 存入 `memory_versions` 后从 `memory_summaries` 删除。
+- 人物合并进 `user_profiles.profile.important_people`（Free 账号只能有 1 位重要的人）。
+- 共同瞬间写入 `relationship_events`（属于 Plus 功能）。
+- 情绪写入 `companions.emotion_state` 和 `emotion_snapshots`（供 Insights 的心情天气使用），场景写入 `companions.live_state`。
+
+### 5.5 用户手动编辑
+
+记忆页（`app/api/memories/...`）的编辑和删除也会写 `memory_versions`。编辑后的记忆 `provenance = 'user_edit'`，在提示词里优先级最高。删除时会把来源对话标记为 `chat_turns.excluded`，避免被重新提取出来。
+
+---
+
+## 6. 关系阶段：Knapp 十阶段引擎
+
+### 6.1 阶段
+
+- 走近：`initiating → experimenting → intensifying → integrating → bonding`
+- 疏离：`differentiating → circumscribing → stagnating → avoiding → terminating`
+
+每个阶段对应一段中文行为指令（`knappStageBlock()`），放进动态状态的"# 此刻"里。这段指令**对语气影响很大**。比如：
+
+- `initiating`：不贸然追问，不单方面叫腻称；
+- `circumscribing`：简短、不追问，暂停翻旧记忆；
+- `stagnating`：收起抛梗、追问和记忆展示。
+
+新伴侣的初始阶段由旧字段 `relationship_stage` 换算，默认值 5 对应 `initiating`。
+
+### 6.2 评估流程（每个记忆 turn 处理完之后）
+
+1. `shouldRunKnappRubric()`：命中高信号词、或消息 ≥10 字时评估；纯应声词不评估；其余每 3 轮评估一次。
+2. `evaluateKnappRubricTurn()`：一次 LLM 调用（模型取 `RELATIONSHIP_JUDGE_MODEL`，未设置则用主模型；`temperature 0.1`），给出：
+   - 倾诉深度 `disclosure_level`：G / M / H
+   - 二元判断：we_talk、secret_test、trust_faith、withdrawal_or_boundary、explicit_goodbye、session_surge
+3. `updateCrossSessionDrift()` 计算疏离分 `crash_drift_score`：
+
+   | 条件 | 加分 |
+   |---|---|
+   | 近期明显变短的回复 ≥3 轮 | +0.32 |
+   | ≥5 轮 | 再 +0.20 |
+   | 7 天内 `memory_versions` 条数 ≥2 | +0.25 |
+   | ≥4 | 再 +0.15 |
+   | 距上次聊天 ≥14 天 / ≥7 天 | +0.25 / +0.12 |
+
+   "明显变短"指：纯应声词，或者在基线 ≥18 字时，本条 ≤ max(5, 基线×0.35)。正常回复每轮让计数 −2。
+
+4. `advanceKnappRelationshipState()`：
+   - 明确道别 → `terminating`
+   - rubric 判出退缩或边界信号，或疏离分 ≥0.55 → 往疏离方向走一级
+   - 14 天没来且本轮没有积极互动 → `avoiding`
+   - 处在疏离阶段时出现积极互动 → 回到 `peak_stage`
+   - 晋升条件需要跨天积累，例如 experimenting → intensifying 要 ≥2 个有实质内容的日子，并且有 H 级倾诉
+5. 结果写回 `companions.relationship_state`，审计记录写入 `relationship_evaluations`。疏离阶段会抑制主动问候和信件（`shouldSuppressProactiveOutreach`）。
+
+### 6.3 疏离纠错计数（v6 已修复）
+
+`memory-worker.ts` 里的 `recentCorrections7d` 已改为仅统计 7 天内 `memory_versions.status = 'deleted'` 的主动遗忘记录，不再把正常的 `superseded` 生命周期更新误算成用户纠错而推高疏离分。
+
+### 6.4 人格节奏校准
+
+`lib/persona-matching.ts`：累计 6 条用户消息后，调用一次 LLM 校准 `persona_rhythm`（reply_length / bubble_split / playfulness），完成后写入 `persona_locked_at`。它**永远不会改 `persona` 本身**。如果校准结果是 `bubble_split = single`，之后会一直只发单条气泡。
+
+---
+
+## 7. 会话压缩
+
+`lib/session-compaction.ts`：
+
+- 未摘要的消息达到 24 条（`SESSION_COMPACT_TRIGGER`）时触发，保留最近 14 条原文（`SESSION_KEEP_RECENT`）。
+- 更早的消息压成滚动摘要，最长 420 字（`MAX_ROLLING_SUMMARY_CHARS`），存在 `chat_session_summaries`。
+- 下一轮把摘要接在静态提示词后面（第 3 节 [0]），历史里只放摘要之后的原文。
+- 读取来源是 `memory_eligible_messages` 视图，已被用户删除记忆排除的对话不会进入摘要。
+
+---
+
+## 8. 生成后的处理
+
+### 8.1 重复检测、心跳保活与客户端幂等恢复（`lib/chat-reply.ts`、`lib/companion-stream.ts`、`lib/chat-recovery.ts`）
+
+- `isNearDuplicateReply`（硬重复）：和上一条 Amara 回复相似度 ≥0.9 且数字一致；命中后重生成一次，若仍硬重复则 fail-closed。
+- `findRepeatedPhraseInRecentReplies`（软短语重复）：中文要求 **6–8 字**连续片段（英文 4–5 词且 ≥16 字符）在最近 5 条回复出现 ≥2 次，且忽略当前用户消息里已包含的主题词；危机态关闭软重生成；软重生成超时/异常时优雅回退到有效主回复，不再整轮报错。
+- SSE 期间每 4 秒发送 `: heartbeat` 保活；错误码细分记录（模型超时、流空闲、内容审核、落库失败等）。
+- 前端流断开或超时时，通过 `recoverPersistedReply` 复用同一个 `client_turn_id` 自动幂等拉回已落库回复，无需手动刷新且不重复发消息。
+
+### 8.2 气泡策略
+
+- `resolveTurnMaxBubbles()`：quiet 人格、`bubble_split = single`、情绪托底、无痕模式、纯应声词、上一条已经是多气泡——这些情况一律只发 1 条，其余最多 2 条。
+- `formatCompanionReply()`：超出限制时直接拼接成一条。只有第一段是很短的反应（≤8 字）时才保留 2 条。
+
+### 8.3 安全审核
+
+- 输入、输出各审一次：Waffo `scanPrompt`，`semantic: Enforce`。
+- Waffo 降级时由 DeepSeek 判 ALLOW / BLOCK（max_tokens 16，关闭 thinking，8s 超时）。两边都不可用时拦截。
+- 输出不通过 → 用户看到"这次回复未通过安全检查"。
+
+---
+
+## 9. 每轮的模型调用次数
+
+| 调用 | 何时 | 参数 |
+|---|---|---|
+| 输入审核 | 每轮 | Waffo（降级时 DeepSeek） |
+| 主回复 | 每轮 | 0.85 / 1600 tokens / thinking low |
+| 空正文回退 | 偶尔 | thinking 关闭 / 1000 |
+| 重复重生成 | 命中重复时 | 0.92 |
+| 输出审核 | 每轮 | Waffo（降级时 DeepSeek） |
+| embedding | 消息够长时 | SiliconFlow bge-large-zh-v1.5 |
+| 记忆提取 | 后台，每轮 | 0.2 / 2400 |
+| Knapp 评判 | 后台，大多数轮 | 0.1 / 900 |
+| 会话压缩 | 后台，满 24 条时 | 0.2 / 1200（另一处 600） |
+| 节奏校准 | 后台，一次性 | 0.2 / 900 |
+
+---
+
+## 10. 可调参数速查
+
+| 参数 | 位置 | 当前值 | 影响 |
+|---|---|---|---|
+| `temperature` | `companion-turn.ts` → `generate()` | 0.85 / 重生成 0.92 | 回复的随机性 |
+| `max_tokens` | `companion-model.ts` | 1600 / 1000 | 思考也计入，**不要调低** |
+| `MAX_PROMPT_MEMORY_ITEMS` | `companion-context.ts` | 14 | 每轮最多放几条记忆 |
+| `LIVE_STATE_TTL_MS` / `EMOTION_STATE_TTL_MS` | `companion-context.ts` | 6h / 12h | 状态多久后失效 |
+| `DISTRESS_MESSAGE_PATTERN` | `companion-context.ts` | 正则 | 情绪托底的触发词，含"好累/难受/心累/没用"等 |
+| `RETRIEVAL_PARAMS` | `memory-retrieval.ts` | 0.3/0.5/0.2，半衰期 30 天，top 6/3 | 检索结果的排序 |
+| `SHORT_MESSAGE_THRESHOLD` | `memory-retrieval.ts` | 4（纯应声词跳过） | 短于这个长度不做检索 |
+| `SESSION_COMPACT_TRIGGER` / `KEEP_RECENT` | `session-compaction.ts` | 24 / 14 | 历史原文保留多少 |
+| 回复长度规则 | `amara-prompt.ts` → `continuityAndStyleBlock` | 1–3 句、默认 1 条 | 回复篇幅 |
+| 生活边界 | `amara-prompt.ts` → `everydayLifeBlock` | 禁止现实活动 | Amara 有没有自己的话题 |
+| 阶段指令 | `knapp-relationship.ts` → `knappStageBlock` | 十段文案（危机态压制） | 亲密度和冷热 |
+| 疏离分阈值 | `knapp-relationship.ts` | 0.55 / 0.6 / 0.65 | 多容易进入疏离 |
+| 重复片段长度 | `chat-reply.ts` → `extractChinesePhrases` | 6–8 字，命中 2 次（软降级） | 重生成的频率 |
+| `MATCH_THRESHOLD` | `persona-matching.ts` | 6 | 第几条消息后锁定节奏 |
+
+---
+
+## 11. 主要数据表
+
+| 表 | 用途 |
+|---|---|
+| `companions` | 伴侣配置和实时状态：persona、persona_rhythm、relationship_state、emotion_state、live_state、last_active_at |
+| `chat_sessions` / `chat_messages` | 会话和消息 |
+| `chat_turns` | 每轮的幂等记录，同时是记忆队列：allow_memory、excluded、prev_active_at、timezone |
+| `chat_session_summaries` | 会话压缩摘要 |
+| `memory_summaries` | 事实记忆（带 embedding、key、importance、is_pinned、event_date、valid_until、provenance） |
+| `memory_versions` | 记忆的历史版本（更新、归档、删除） |
+| `memory_evidence` | 记忆对应的原文证据 |
+| `user_profiles` | JSON 档案和重要的人 |
+| `relationship_events` | 共同瞬间 |
+| `relationship_evaluations` | Knapp 评估审计记录 |
+| `emotion_snapshots` | 情绪时间序列 |
+| `memory_insights_snapshots` | Insights 的理解锚点 |
+| `user_settings` | 时区、语言、记忆开关 |
+
+---
+
+## 12. 已知问题清单（按对聊天体验的影响排序）
+
+1. **Amara 没有自己的生活可聊**：`everydayLifeBlock` 禁止任何现实活动，她只能围着用户转。
+2. **回复被压短**：提示词要求 1–3 句、问句 ≤1、默认 1 条，代码层面还会合并多余的段落。
+3. **疏离误判**（第 6.3 节）：普通的记忆更新被算成纠错，加上短回复，容易让 Amara 进入冷淡状态并形成恶性循环。
+4. **起步阶段偏保守**：新用户从 `initiating` 开始，指令以克制为主。
+5. **情绪托底触发太宽**：日常一句"好累"也会让她收起玩笑、去掉大部分记忆。
+6. **重复检测误报**：4 字片段命中 2 次就重生成。
+7. **禁令太多**：提示词里大量"绝不/严禁/不要"，模型最稳妥的选择就是说得平淡。
+8. **双重安全审核**：语义强制模式可能误拦暧昧内容，也增加了延迟和失败点。
+
+---
+
+## 13. 改动建议流程
+
+1. **一次只改一处**，改完对比效果。多处同时改会互相干扰，分不清是哪一处起的作用。
+2. 先看清楚现状：在 `generate()` 前把 `messages` 打到日志或存一张调试表（只在开发环境开启，注意不要在生产日志里写用户正文）。
+3. 用 `scripts/persona-stability.ts` 跑改前和改后的对比。
+4. 跑 `npm test` 和 `npm run build`（见 `CLAUDE.md`）。
+5. 改完更新本文。
+
+---
+
+## 14. 调试开关：查看每轮发给 DeepSeek 的完整内容
+
+默认关闭。打开后，每轮对话会存一条记录，内容包括：完整的 messages、模型每次的原始输出（含重生成）、最终展示给用户的回复，以及一份状态快照（人格、关系阶段、疏离分、是否情绪托底、各层记忆放了几条、token 用量和缓存命中）。
+
+| 项 | 说明 |
+|---|---|
+| 代码 | `lib/prompt-debug.ts`，在 `lib/companion-turn.ts` 中接入 |
+| 数据表 | `companion_prompt_debug`（`migrations/prompt_debug_v1.sql`），仅 service_role 可访问 |
+| 查看页面 | `/admin/prompt-debug`（需要先在 `/admin` 登录管理员） |
+| 接口 | `GET /api/admin/prompt-debug`（列表）、`?id=`（详情）、`DELETE`（清空） |
+| 保留时长 | 3 天，每次写入时顺手删除过期记录 |
+
+环境变量 `COMPANION_PROMPT_DEBUG`：
+
+- 不设置、`0`、`off`：关闭（默认）
+- `1`、`on`、`admin`：只记录 `COMPANION_PROMPT_DEBUG_USER_IDS` 里的账号（未设置时用 `ADMIN_USER_IDS`）
+- `all`：记录所有人，**仅限非生产环境**；生产环境里会自动降级为 `admin`
+
+无痕倾诉的对话永远不记录。记录失败只会打一条警告，不会影响聊天。

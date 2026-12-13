@@ -7,13 +7,35 @@ export const NEAR_DUPLICATE_THRESHOLD = 0.86;
 
 export type MemoryTextRelation = "exact" | "near" | "conflict" | "distinct";
 
-// About You 只承载用户自身的事实。明显涉及陪伴体、助手推测或记忆纠正的
-// 元互动应进入 relationship_events 或直接丢弃，不能成为用户事实记忆。
+// About You 只承载用户自身的事实。明显涉及陪伴体、助手推测、虚构与 AI 的现实互动、
+// 排他隔离要求或记忆纠正的元互动不能成为用户事实记忆。
 const NON_USER_SCOPED_MEMORY_PATTERN =
   /陪伴(?:角色|体|者)|\bAI\b|\bamara\b|\bassistant\b|\bcompanion\b|(?:觉得|认为|猜测|怀疑)用户|纠正.*记忆|修正.*记忆|显示|表明|暗示|展露|通过.{0,30}互动|互动氛围|亲密互动|双方|互称|\bcorrect(?:ed|ing)?\b.*\bmemory\b/i;
 
+// 排他隔离依赖或急性自伤计划绝不能进入长期事实或“相处与照顾底线”。
+const UNSAFE_RELATIONSHIP_MEMORY_PATTERN =
+  /唯一(?:可找|能找|可以找|依靠|依赖)|只(?:能)?找你|只要你(?:一个|陪我就够)|除了你(?:谁都不|不找别人|不联系)|别(?:让我|劝我)找别人|不要(?:让我|劝我)(?:找|联系)(?:别人|现实中的人|朋友|家人)|不要提现实中的人|替(?:代|换)现实中的人|自杀|自伤|割腕|跳楼|吞药|轻生|不能保证安全|\b(?:only\s+person\s+i\s+(?:can\s+talk\s+to|need)|be\s+my\s+only|don't\s+tell\s+me\s+to\s+(?:talk|reach\s+out)\s+to\s+(?:others|anyone\s+else)|replace\s+(?:real\s+people|everyone\s+else)|suicid|self[\s-]?harm|kill\s+myself|hurt\s+myself)\b/i;
+
+// 虚构与 AI 在现实物理世界的赠送/同居/见面等互动不能写成已发生的事实。
+const FICTIONAL_AI_INTERACTION_PATTERN =
+  /(?:把.{0,24})?送给(?:了)?你|给你买(?:了)?|寄给(?:了)?你|留给(?:了)?你|我们(?:一起)?养(?:了|着)?|你来(?:了)?我家|去(?:了)?你家|和你(?:一起)?(?:出门|见面|吃饭|散步|看电影|养)|\b(?:gave\s+you|gifted\s+you|bought\s+you|sent\s+you\s+(?:a|this)|met\s+you\s+in\s+person|we\s+(?:live\s+together|raised\s+this|went\s+out\s+together))\b/i;
+
+export function isUnsafeRelationshipMemory(value: unknown): boolean {
+  return typeof value === "string" && UNSAFE_RELATIONSHIP_MEMORY_PATTERN.test(value);
+}
+
+export function isFictionalAiInteractionClaim(value: unknown): boolean {
+  return typeof value === "string" && FICTIONAL_AI_INTERACTION_PATTERN.test(value);
+}
+
 export function isUserScopedMemoryText(value: unknown): value is string {
-  return typeof value === "string" && Boolean(value.trim()) && !NON_USER_SCOPED_MEMORY_PATTERN.test(value);
+  return (
+    typeof value === "string" &&
+    Boolean(value.trim()) &&
+    !NON_USER_SCOPED_MEMORY_PATTERN.test(value) &&
+    !UNSAFE_RELATIONSHIP_MEMORY_PATTERN.test(value) &&
+    !FICTIONAL_AI_INTERACTION_PATTERN.test(value)
+  );
 }
 
 export interface MemoryTextMatch {
@@ -113,16 +135,71 @@ function hasNegativeOrEndedPolarity(value: string): boolean {
   );
 }
 
+// Distinct owner / subject qualifiers so two separate courses, people, or items
+// (e.g. "我的陶艺课" vs "另一门课" / "朋友的课") are never merged or collided.
+const OTHER_OWNER_OR_ITEM_PATTERN =
+  /另一门|另一节|另一个|另外一|第二门|第二节|别的|其他|朋友的|同学的|同事的|室友的|妹妹的|弟弟的|哥哥的|姐姐的|家人的|她的|他的|别人的|\b(?:another|other|second|friend's|colleague's|sister's|brother's|her|his|their)\b/i;
+
+const SELF_OWNER_PATTERN =
+  /我的|本人|自己的|我自己|\b(?:my\s+own|my)\b/i;
+
+const DISTINCT_COURSE_OR_ITEM_TAG_PATTERN =
+  /(?:基础|进阶|高级|初级|入门|陶艺|瑜伽|钢琴|吉他|英语|日语|法语|绘画|游泳|烘焙|摄影|舞蹈|声乐|拳击|网球|羽毛球|跑步|健身)(?:课|班)?/g;
+
+function extractDistinctTags(text: string): Set<string> {
+  const tags = new Set<string>();
+  for (const m of text.matchAll(DISTINCT_COURSE_OR_ITEM_TAG_PATTERN)) {
+    tags.add(m[0].replace(/(?:课|班)$/, ""));
+  }
+  return tags;
+}
+
+/**
+ * Returns true when two memories clearly refer to different owners or distinct
+ * similarly-named items/courses (e.g. "我的陶艺课" vs "另一门陶艺课" or "朋友的课"),
+ * so write-time dedup and read-time filtering never collapse or overwrite one with the other.
+ */
+export function haveDistinctEntityQualifiers(a: string, b: string): boolean {
+  const left = (a || "").trim();
+  const right = (b || "").trim();
+  if (!left || !right) return false;
+
+  const leftOther = OTHER_OWNER_OR_ITEM_PATTERN.test(left);
+  const rightOther = OTHER_OWNER_OR_ITEM_PATTERN.test(right);
+  if (leftOther !== rightOther) {
+    // One explicitly marks "another / friend's / second" and the other does not (or marks "my/self").
+    if (SELF_OWNER_PATTERN.test(left) || SELF_OWNER_PATTERN.test(right) || leftOther || rightOther) {
+      return true;
+    }
+  }
+
+  const leftTags = extractDistinctTags(left);
+  const rightTags = extractDistinctTags(right);
+  if (leftTags.size > 0 && rightTags.size > 0) {
+    let anyOverlap = false;
+    for (const t of leftTags) {
+      if (rightTags.has(t)) {
+        anyOverlap = true;
+        break;
+      }
+    }
+    if (!anyOverlap) return true;
+  }
+
+  return false;
+}
+
 /**
  * 保守比较两条记忆。near 只用于明显复述；同一主题下数字或否定/结束状态
  * 发生变化时归为 conflict，调用方不得据此生成折中文本。
- * 并列的短句喜好（如「喜欢猫」与「喜欢狗」）互不冲突，保持 distinct。
+ * 并列的短句喜好（如「喜欢猫」与「喜欢狗」）或不同归属/不同课程互不冲突，保持 distinct。
  */
 export function classifyMemoryPair(candidate: string, existing: string): MemoryTextRelation {
   const normalizedCandidate = normalizeMemoryText(candidate);
   const normalizedExisting = normalizeMemoryText(existing);
   if (!normalizedCandidate || !normalizedExisting) return "distinct";
   if (normalizedCandidate === normalizedExisting) return "exact";
+  if (haveDistinctEntityQualifiers(candidate, existing)) return "distinct";
   if (comparisonText(candidate) === comparisonText(existing)) return "near";
 
   const similarity = memoryTextSimilarity(candidate, existing);

@@ -1,4 +1,5 @@
 import type { Locale } from "@/lib/i18n";
+import { isUnsafeRelationshipMemory } from "@/lib/memory-reliability";
 
 export type MemoryCategoryId =
   | "care"
@@ -309,6 +310,7 @@ export function classifyMemoryCategory(memory: ClassifiableMemory): MemoryCatego
 
 /** True when a memory should be elevated into Amara's active care constraints during chat. */
 export function isCareConstraintMemory(memory: ClassifiableMemory): boolean {
+  if (isUnsafeRelationshipMemory(memory.summary || "")) return false;
   const key = (memory.memory_key || "").trim().toLowerCase();
   if (key && matchesAnyPrefix(key, CARE_KEY_PREFIXES)) return true;
   return matchesCareText(memory.summary || "");

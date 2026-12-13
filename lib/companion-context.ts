@@ -14,9 +14,11 @@ import {
   dedupeMemoryEntries,
   findMemoryTextMatch,
   isExpiredTransientMemory,
+  isUnsafeRelationshipMemory,
   isUserScopedMemoryText,
 } from "@/lib/memory-reliability";
 import { classifyMemoryCategory, isCareConstraintMemory } from "@/lib/memory-categories";
+import { isUngroundedBeliefMessage, resolveCrisisState } from "@/lib/safety-policy";
 import { formatPeopleForPrompt } from "@/lib/people-records";
 import {
   conversationTimeBlock,
@@ -81,22 +83,31 @@ export function isDistressedTurn(
 }
 
 /**
- * R9: Unified per-turn policy resolver enforcing strict priority:
- * crisis > emotional holding (distress) > user-authored care > inferred anchor > rest cue.
- * Emotional holding always suppresses the 2-hour rest cue so the prompt never emits conflicting directives.
+ * R9 + v6: Unified per-turn policy resolver enforcing strict priority:
+ * acute crisis > ungrounded belief grounding > emotional holding (distress) > user-authored care > inferred anchor > rest cue.
+ * Crisis mode supersedes distress waiting/banter and rest cues; distress holding suppresses rest cues.
  */
 export function resolveTurnPolicy(input: {
+  crisisMode?: boolean;
+  ungroundedBeliefMode?: boolean;
   distressMode: boolean;
   sessionRestCue: boolean;
   ephemeralMode: boolean;
 }): {
+  crisisMode: boolean;
+  ungroundedBeliefMode: boolean;
   distressMode: boolean;
   sessionRestCue: boolean;
   ephemeralMode: boolean;
 } {
+  const crisisMode = Boolean(input.crisisMode);
+  const ungroundedBeliefMode = crisisMode ? false : Boolean(input.ungroundedBeliefMode);
+  const distressMode = crisisMode ? false : input.distressMode;
   return {
-    distressMode: input.distressMode,
-    sessionRestCue: input.distressMode ? false : input.sessionRestCue,
+    crisisMode,
+    ungroundedBeliefMode,
+    distressMode,
+    sessionRestCue: crisisMode || distressMode ? false : input.sessionRestCue,
     ephemeralMode: input.ephemeralMode,
   };
 }
@@ -232,6 +243,21 @@ function shortDateTag(
   now: Date = new Date(),
 ): string {
   return formatMemoryDateTag(timestamp, locale, timezone, now);
+}
+
+function temporaryScopeTag(
+  validUntil: string | null | undefined,
+  locale: "en" | "zh",
+): string {
+  if (!validUntil) return "";
+  const ms = Date.parse(validUntil);
+  if (!Number.isFinite(ms)) return "";
+  const label = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(ms));
+  return locale === "zh" ? `[仅临时有效至${label}] ` : `[temporary until ${label}] `;
 }
 
 function profileToStructuredParts(
@@ -389,23 +415,27 @@ export async function loadCompanionContext(
       console.error("记忆核心层读取失败:", summaryRowsResult.error.message);
     }
 
+    // Keep distinct/conflicting active rows (e.g., two different courses or schedules under
+    // distinct memory_keys) visible to the prompt while still deduping exact/near repeats.
     const activeRows = dedupeMemoryEntries(
       ((summaryRowsResult.data || []) as StoredSummaryRow[]),
       (row) => row.summary,
       (row) =>
         !isUserScopedMemoryText(row.summary) ||
+        isUnsafeRelationshipMemory(row.summary) ||
         (!row.is_pinned &&
           isExpiredTransientMemory(row.summary, factTimestampOf(row), now, undefined, {
             eventDate: row.event_date,
             validUntil: row.valid_until,
           })),
+      { keepConflicts: true },
     );
 
     // Cross-tier near-duplicate tracker + global attention budget (MAX_PROMPT_MEMORY_ITEMS)
     const placedTexts: string[] = [];
     const tryClaim = (text: string): boolean => {
       const clean = text.trim();
-      if (!clean || findMemoryTextMatch(clean, placedTexts)) return false;
+      if (!clean || findMemoryTextMatch(clean, placedTexts, { ignoreConflicts: true })) return false;
       placedTexts.push(clean);
       return true;
     };
@@ -418,22 +448,23 @@ export async function loadCompanionContext(
 
     for (const row of activeRows) {
       const clean = row.summary.trim();
+      const tempTag = temporaryScopeTag(row.valid_until, locale);
       if (row.is_pinned && pinnedLines.length < 8) {
-        if (tryClaim(clean)) pinnedLines.push(`- ${clean}`);
+        if (tryClaim(clean)) pinnedLines.push(`- ${tempTag}${clean}`);
         continue;
       }
       const cat = classifyMemoryCategory({ summary: clean, memory_key: row.memory_key });
       if (isCareConstraintMemory({ summary: clean, memory_key: row.memory_key })) {
         if (row.provenance === "user_edit" && explicitCareLines.length < 5) {
-          if (tryClaim(clean)) explicitCareLines.push(`- ${clean}`);
+          if (tryClaim(clean)) explicitCareLines.push(`- ${tempTag}${clean}`);
         } else if (observedCareLines.length < 3) {
           if (tryClaim(clean)) {
-            observedCareLines.push(`${locale === "en" ? "- Care note:" : "- 【相处与照顾】"}${clean}`);
+            observedCareLines.push(`${locale === "en" ? "- Care note:" : "- 【相处与照顾】"}${tempTag}${clean}`);
           }
         }
       } else if (cat === "ongoing" && ongoingLines.length < 5) {
         if (tryClaim(clean)) {
-          ongoingLines.push(`- ${shortDateTag(factTimestampOf(row), locale, timezone, now)}${clean}`);
+          ongoingLines.push(`- ${shortDateTag(factTimestampOf(row), locale, timezone, now)}${tempTag}${clean}`);
         }
       } else if (cat === "background" && backgroundCandidates.length < 4) {
         backgroundCandidates.push(clean);
@@ -451,25 +482,42 @@ export async function loadCompanionContext(
       }
     }
 
-    // Tier 2 (Topic-Relevant Preferences & Habits): Semantic recall + recent edits within attention budget
-    const rawPrefPool: Array<{ text: string; timestamp?: string | null }> = [];
-    const recentEdits = activeRows
-      .filter((row) => row.provenance === "user_edit" || row.provenance === "message")
-      .slice(0, 4)
-      .map((row) => ({ text: row.summary.trim(), timestamp: factTimestampOf(row) }));
-    rawPrefPool.push(...recentEdits);
+    // Tier 2 (Topic-Relevant Preferences & Habits):
+    // Priority: manual user edits (<=2) -> semantic recall hits -> recent auto-extracted facts (<=2) -> importance fallback.
+    // Putting semantic recall ahead of arbitrary recent messages ensures subtle associative cues
+    // (like waiting/idle hands -> hobby) are not starved out of the attention budget.
+    const rawPrefPool: Array<{ text: string; timestamp?: string | null; validUntil?: string | null }> = [];
+    const manualEdits = activeRows
+      .filter((row) => row.provenance === "user_edit")
+      .slice(0, 2)
+      .map((row) => ({ text: row.summary.trim(), timestamp: factTimestampOf(row), validUntil: row.valid_until }));
+    rawPrefPool.push(...manualEdits);
 
     if (recall && recall.memories.length > 0) {
       for (const hit of recall.memories) {
-        rawPrefPool.push({ text: hit.summary.trim(), timestamp: hit.effective_at || hit.updated_at });
+        rawPrefPool.push({
+          text: hit.summary.trim(),
+          timestamp: hit.effective_at || hit.updated_at,
+          validUntil: hit.valid_until,
+        });
       }
+      const recentAuto = activeRows
+        .filter((row) => row.provenance === "message")
+        .slice(0, 2)
+        .map((row) => ({ text: row.summary.trim(), timestamp: factTimestampOf(row), validUntil: row.valid_until }));
+      rawPrefPool.push(...recentAuto);
     } else {
+      const recentAuto = activeRows
+        .filter((row) => row.provenance === "message")
+        .slice(0, 3)
+        .map((row) => ({ text: row.summary.trim(), timestamp: factTimestampOf(row), validUntil: row.valid_until }));
+      rawPrefPool.push(...recentAuto);
       const fallbackTop = activeRows
         .slice()
         .sort((a, b) => (Number(b.importance) || 0) - (Number(a.importance) || 0))
         .slice(0, 5);
       for (const row of fallbackTop) {
-        rawPrefPool.push({ text: row.summary.trim(), timestamp: factTimestampOf(row) });
+        rawPrefPool.push({ text: row.summary.trim(), timestamp: factTimestampOf(row), validUntil: row.valid_until });
       }
     }
 
@@ -481,7 +529,8 @@ export async function loadCompanionContext(
       if (selectedPrefLines.length >= prefCap) break;
       if (backgroundCandidates.includes(candidate.text)) continue;
       if (tryClaim(candidate.text)) {
-        selectedPrefLines.push(`- ${shortDateTag(candidate.timestamp, locale, timezone, now)}${candidate.text}`);
+        const tempTag = temporaryScopeTag(candidate.validUntil, locale);
+        selectedPrefLines.push(`- ${shortDateTag(candidate.timestamp, locale, timezone, now)}${tempTag}${candidate.text}`);
       }
     }
 
@@ -616,25 +665,34 @@ export function buildCompanionMessages({
     ? `${baseStaticPrompt}\n\n${summarySection}`
     : baseStaticPrompt;
 
-  // Mid-conversation filler light mode: when already in an active back-and-forth and the
-  // user sends a pure short acknowledgement ("好呀", "嗯嗯", "ok"), keep safety/care/core
-  // anchors intact while shedding background records so the model stays locked on the exchange.
+  // Cross-turn safety policy evaluation (acute crisis latch > ungrounded belief > distress > rest cue).
+  const crisisState = resolveCrisisState(message, dbHistory, now);
+  const ungroundedBeliefMode = !crisisState.active && isUngroundedBeliefMessage(message);
+
+  // Mid-conversation filler light mode: never activate during acute crisis.
   const lightMidTurn =
+    !crisisState.active &&
     dbHistory.length >= 2 &&
     isPureFillerMessage(message) &&
     !dreamContext &&
     !letterContext;
 
-  // Context-aware memory suppression & R9 unified turn policy resolver:
-  // distress holding suppresses unrelated clutter AND defers the 2-hour rest cue.
-  const rawDistressMode = !dreamContext && !letterContext && isDistressedTurn(message, freshEmotionState);
+  // Context-aware memory suppression & R9/v6 unified turn policy resolver:
+  // acute crisis overrides distress/banter/rest cues; distress holding suppresses clutter and rest cue.
+  const rawDistressMode =
+    !crisisState.active &&
+    !dreamContext &&
+    !letterContext &&
+    isDistressedTurn(message, freshEmotionState);
   const turnPolicy = resolveTurnPolicy({
+    crisisMode: crisisState.active,
+    ungroundedBeliefMode,
     distressMode: rawDistressMode,
     sessionRestCue,
     ephemeralMode,
   });
   const distressMode = turnPolicy.distressMode;
-  const shedExtraContext = lightMidTurn || distressMode;
+  const shedExtraContext = lightMidTurn || distressMode || turnPolicy.crisisMode;
 
   const statePrompt = `${buildLoverStatePrompt({
     locale,
@@ -651,22 +709,25 @@ export function buildCompanionMessages({
     user_profile: shedExtraContext ? "" : profileText,
     memory_summaries: shedExtraContext ? "" : memText,
     user_gender: userGender,
-    live_state: freshLiveState,
+    live_state: turnPolicy.crisisMode ? null : freshLiveState,
     events_text: shedExtraContext ? "" : eventsText,
     veto_text: vetoText,
     user_authored_care: userAuthoredCare,
     pinned_memories: pinnedMemories,
-    ongoing_text: ongoingText,
+    ongoing_text: turnPolicy.crisisMode ? "" : ongoingText,
     background_text: shedExtraContext ? "" : backgroundText,
     people_text: lightMidTurn ? "" : peopleText,
-    understanding_anchor: understandingAnchor,
+    understanding_anchor: turnPolicy.crisisMode ? null : understandingAnchor,
     dream_residue: shedExtraContext ? null : dreamResidue,
-    dream_context: dreamContext,
+    dream_context: turnPolicy.crisisMode ? null : dreamContext,
     letter_residue: shedExtraContext ? null : letterResidue,
-    letter_context: letterContext,
+    letter_context: turnPolicy.crisisMode ? null : letterContext,
     ephemeral_mode: turnPolicy.ephemeralMode,
     session_rest_cue: turnPolicy.sessionRestCue,
     distress_mode: turnPolicy.distressMode,
+    crisis_mode: turnPolicy.crisisMode,
+    crisis_confirmed_region: crisisState.userConfirmedRegion,
+    ungrounded_belief_mode: turnPolicy.ungroundedBeliefMode,
   })}\n\n${outputLanguageBlock(locale)}`;
 
   const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "system", content: leadingSystemPrompt }];

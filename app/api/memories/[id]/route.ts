@@ -8,6 +8,13 @@ import {
 } from "@/lib/memory-records";
 import { embedText } from "@/lib/embedding";
 import { invalidateCompanionSuggestionCache } from "@/lib/suggestion-cache-invalidation";
+import {
+  buildRetractionHashes,
+  extractDistinctiveEntityTokens,
+  findSiblingDerivativeMemories,
+  hashRetractionToken,
+} from "@/lib/memory-retraction";
+import { normalizeMemoryText } from "@/lib/memory-reliability";
 
 export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<{ id: string }> };
@@ -102,13 +109,25 @@ async function change(req: Request, { params }: RouteContext, forget: boolean) {
   ) {
     return NextResponse.json({ error: "Missing version" }, { status: 400 });
   }
-  // Resolve ownership before a forget operation can remove the source row.
-  const suggestionCompanionId = profile?.companionId || (await db
-    .from("memory_summaries")
-    .select("companion_id,companions!inner(user_id)")
-    .eq("id", id)
-    .eq("companions.user_id", user.id)
-    .maybeSingle()).data?.companion_id as string | undefined;
+  // Resolve ownership & snapshot summary/key BEFORE forget removes the source row.
+  let suggestionCompanionId: string | undefined = profile?.companionId;
+  let forgottenSummary = "";
+  let forgottenKey: string | null = null;
+  if (!profile) {
+    const { data: targetRow } = await db
+      .from("memory_summaries")
+      .select("companion_id, summary, memory_key, companions!inner(user_id)")
+      .eq("id", id)
+      .eq("companions.user_id", user.id)
+      .maybeSingle();
+    suggestionCompanionId = targetRow?.companion_id as string | undefined;
+    if (forget && typeof targetRow?.summary === "string") {
+      forgottenSummary = targetRow.summary.trim();
+      forgottenKey = typeof targetRow.memory_key === "string" ? targetRow.memory_key : null;
+    }
+  } else if (forget && typeof body?.expectedValue === "string") {
+    forgottenSummary = body.expectedValue.trim();
+  }
   const result = profile
     ? await db.rpc("edit_profile_fact", {
         p_user: user.id,
@@ -174,6 +193,92 @@ async function change(req: Request, { params }: RouteContext, forget: boolean) {
       }
     } catch {
       // Silent fallback per CLAUDE.md rule 4: embedding failures never block edits.
+    }
+  }
+
+  // Entity-linked forget cleanup (P1-03): record privacy-preserving hashed retraction
+  // tombstones, remove sibling derivative cards sharing the forgotten entity, exclude
+  // pre-deletion turns mentioning the distinctive entity, and clear rolling compaction summary.
+  if (forget && suggestionCompanionId && forgottenSummary) {
+    try {
+      const entityHashes = buildRetractionHashes(forgottenSummary);
+      const keyHash = forgottenKey ? hashRetractionToken(forgottenKey) : null;
+      if (entityHashes.length > 0) {
+        await db
+          .from("memory_retractions")
+          .insert({
+            companion_id: suggestionCompanionId,
+            memory_key_hash: keyHash,
+            entity_hashes: entityHashes,
+          })
+          .then(() => undefined, () => undefined);
+      }
+
+      const { data: siblingRows } = await db
+        .from("memory_summaries")
+        .select("id, summary, revision")
+        .eq("companion_id", suggestionCompanionId)
+        .limit(120);
+      if (Array.isArray(siblingRows) && siblingRows.length > 0) {
+        const siblings = findSiblingDerivativeMemories(
+          forgottenSummary,
+          siblingRows as Array<{ id: string; summary: string; revision: number }>,
+          id,
+        );
+        for (const sibling of siblings) {
+          await db.rpc("edit_trusted_memory", {
+            p_user: user.id,
+            p_memory: sibling.id,
+            p_revision: null,
+            p_text: null,
+          });
+        }
+      }
+
+      // Exclude recent pre-deletion turns mentioning distinctive entity tokens (length >= 3)
+      // so manually-created cards (source_message_id IS NULL) cannot leak back via turn_history
+      // or delayed background extraction.
+      const distinctiveTokens = extractDistinctiveEntityTokens(forgottenSummary).filter((t) => t.length >= 3);
+      if (distinctiveTokens.length > 0) {
+        const { data: recentTurns } = await db
+          .from("chat_turns")
+          .select("id, user_message_id")
+          .eq("companion_id", suggestionCompanionId)
+          .eq("excluded", false)
+          .order("created_at", { ascending: false })
+          .limit(60);
+        const messageIds = (recentTurns || [])
+          .map((t: any) => t.user_message_id)
+          .filter((mid: unknown): mid is string => typeof mid === "string");
+        if (messageIds.length > 0) {
+          const { data: userMsgs } = await db
+            .from("chat_messages")
+            .select("id, content")
+            .in("id", messageIds);
+          const matchedTurnIds = new Set<string>();
+          for (const msg of (userMsgs || []) as Array<{ id: string; content: string }>) {
+            const norm = normalizeMemoryText(msg.content || "");
+            if (distinctiveTokens.some((tok) => norm.includes(tok))) {
+              const turn = (recentTurns || []).find((t: any) => t.user_message_id === msg.id);
+              if (turn?.id) matchedTurnIds.add(turn.id);
+            }
+          }
+          if (matchedTurnIds.size > 0) {
+            await db
+              .from("chat_turns")
+              .update({ excluded: true })
+              .in("id", Array.from(matchedTurnIds));
+          }
+        }
+      }
+
+      await db
+        .from("chat_session_summaries")
+        .delete()
+        .eq("companion_id", suggestionCompanionId)
+        .then(() => undefined, () => undefined);
+    } catch {
+      // Non-fatal: primary deletion already succeeded atomically.
     }
   }
 

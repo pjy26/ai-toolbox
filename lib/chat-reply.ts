@@ -33,12 +33,12 @@ function extractEnglishPhrases(text: string): Set<string> {
     .split(/\s+/)
     .filter(Boolean);
   const phrases = new Set<string>();
-  for (const n of [4, 3]) {
+  for (const n of [5, 4]) {
     for (let i = 0; i <= tokens.length - n; i += 1) {
       const slice = tokens.slice(i, i + n);
       const contentCount = slice.filter((w) => !EN_STOP_WORDS.has(w) && w.length >= 2).length;
       const joined = slice.join(" ");
-      if (contentCount >= 2 && joined.length >= 10) {
+      if (contentCount >= 3 && joined.length >= 14) {
         phrases.add(joined);
       }
     }
@@ -46,28 +46,52 @@ function extractEnglishPhrases(text: string): Set<string> {
   return phrases;
 }
 
+const ZH_COMMON_PHRASE_STOP_PATTERN =
+  /^(?:今天晚上|昨天晚上|明天晚上|今天下午|今天早上|我在这边|我也觉得|其实我也|你的感受|不用着急|慢慢来吧|没关系的|你可以先|现在怎么|什么时候|如果觉得|有没有想|不是故意|确实挺|我能理解|听起来挺|先别着急|我一直都|就在这边)$/;
+
 function extractChinesePhrases(text: string): Set<string> {
+  // Catch 6–8 char repeated clauses plus specific 4–5 char non-generic catchphrase loops
+  // (like "快去睡吧"), while ignoring everyday 4-char conversational connectors.
   const segments = text.match(/[\u4e00-\u9fff]{4,}/g) || [];
   const phrases = new Set<string>();
   for (const seg of segments) {
-    for (const n of [5, 4]) {
+    for (const n of [8, 7, 6, 5, 4]) {
       for (let i = 0; i <= seg.length - n; i += 1) {
-        phrases.add(seg.slice(i, i + n));
+        const sub = seg.slice(i, i + n);
+        if (n <= 5 && ZH_COMMON_PHRASE_STOP_PATTERN.test(sub)) continue;
+        phrases.add(sub);
       }
     }
   }
   return phrases;
 }
 
+function overlapsUserTopic(phrase: string, userTopicLower: string, locale: "en" | "zh"): boolean {
+  if (!userTopicLower) return false;
+  const lower = phrase.toLowerCase();
+  if (userTopicLower.includes(lower)) return true;
+  if (locale === "zh" && lower.length >= 4) {
+    const coreLen = lower.length >= 5 ? 4 : 3;
+    for (let i = 0; i <= lower.length - coreLen; i += 1) {
+      if (userTopicLower.includes(lower.slice(i, i + coreLen))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
- * Detects phrase-level repetition loops across recent assistant turns (e.g., repeating
+ * Detects genuine phrase-level repetition loops across recent assistant turns (e.g., repeating
  * the same catchphrase or send-off across 3+ turns even when surrounding wording varies).
- * Returns the repeated phrase if found in >= 2 recent assistant replies, else null.
+ * Ignores topic terms echoed from the current user message so multi-turn focus on the same
+ * subject does not false-trigger.
  */
 export function findRepeatedPhraseInRecentReplies(
   candidate: string,
   recentAssistantReplies: string[],
   locale: "en" | "zh",
+  currentUserMessage = "",
 ): string | null {
   const cleanCandidate = (candidate || "").trim();
   const window = recentAssistantReplies
@@ -80,11 +104,13 @@ export function findRepeatedPhraseInRecentReplies(
   const candidatePhrases = extract(cleanCandidate);
   if (candidatePhrases.size === 0) return null;
 
+  const userTopicLower = (currentUserMessage || "").toLowerCase();
   const historySets = window.map((reply) => extract(reply));
   let bestPhrase: string | null = null;
   let bestHits = 0;
 
   for (const phrase of candidatePhrases) {
+    if (overlapsUserTopic(phrase, userTopicLower, locale)) continue;
     let hits = 0;
     for (const set of historySets) {
       if (set.has(phrase)) hits += 1;
@@ -145,6 +171,7 @@ export interface TurnBubblePolicyInput {
   persona?: string | null;
   bubbleSplit?: "single" | "natural" | null;
   previousAssistantReply?: string | null;
+  crisisMode?: boolean;
   distressMode?: boolean;
   ephemeralMode?: boolean;
   isPureFiller?: boolean;
@@ -153,12 +180,12 @@ export interface TurnBubblePolicyInput {
 /**
  * Decides the maximum bubble count for an assistant turn.
  * Enforces single-bubble replies for quiet persona, calibrated single-bubble rhythm,
- * distress/ephemeral/filler turns, and prevents back-to-back multi-bubble streaks.
+ * crisis/distress/ephemeral/filler turns, and prevents back-to-back multi-bubble streaks.
  */
 export function resolveTurnMaxBubbles(input: TurnBubblePolicyInput): 1 | 2 {
   if (input.persona === "quiet") return 1;
   if (input.bubbleSplit === "single") return 1;
-  if (input.distressMode || input.ephemeralMode || input.isPureFiller) return 1;
+  if (input.crisisMode || input.distressMode || input.ephemeralMode || input.isPureFiller) return 1;
   if (
     input.previousAssistantReply &&
     splitChatReply(input.previousAssistantReply).length > 1

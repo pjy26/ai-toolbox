@@ -8,6 +8,9 @@
 - Waffo Pancake 订阅支付（Plus / Premium）
 - Vercel 部署
 
+## 先读文档
+改对话、提示词、记忆或关系阶段的逻辑之前，先读 `docs/chat-memory-architecture.md`，改完同步更新。
+
 ## 构建与测试命令
 ```bash
 npm run build   # Vercel 用的生产构建；语法/类型/导入错误会直接导致部署失败
@@ -78,6 +81,7 @@ v4-pro/v4-flash 的思考（reasoning）token 与正文共享 `max_tokens` 额�
 - 模型：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`
 - 语义检索：`EMBEDDING_API_KEY`、`EMBEDDING_BASE_URL`（模型锁死在代码里，不读 `EMBEDDING_MODEL`）
 - 支付：`WAFFO_MERCHANT_ID`、`WAFFO_STORE_ID`、`WAFFO_ENVIRONMENT`、`WAFFO_PRIVATE_KEY` 或 `WAFFO_PRIVATE_KEY_BASE64`、`WAFFO_PRODUCT_PLUS_TRIAL` / `WAFFO_PRODUCT_PLUS_MONTHLY` / `WAFFO_PRODUCT_PLUS_YEARLY` / `WAFFO_PRODUCT_PREMIUM_MONTHLY` / `WAFFO_PRODUCT_PREMIUM_YEARLY`
+- 调试（可选，默认关闭）：`COMPANION_PROMPT_DEBUG`（`1` 只记录指定账号 / `all` 仅开发环境记录所有人）、`COMPANION_PROMPT_DEBUG_USER_IDS`（不填就用 `ADMIN_USER_IDS`）。记录写入 `companion_prompt_debug`，在 `/admin/prompt-debug` 查看，见 `docs/chat-memory-architecture.md` 第 14 节。
 - 定时任务：`CRON_SECRET`（GitHub Actions 调用 `/api/jobs/nightly`）、`NIGHTLY_JOB_TOKEN`（备用令牌）、`LETTER_GENERATION_TOKEN`、`LETTER_AUTO_GENERATE`
 
 ## 修改代码后验证

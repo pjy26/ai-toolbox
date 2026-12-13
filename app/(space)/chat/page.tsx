@@ -9,6 +9,7 @@ import { formatDate, type Dream } from "@/components/amara-ui";
 import { type LetterDetail } from "@/lib/letter";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { normalizeChatReply, readSavedReply, replyBubbleDelay, splitChatReply } from "@/lib/chat-reply";
+import { recoverPersistedReply } from "@/lib/chat-recovery";
 import {
   appendToUserBurst,
   joinUserBurst,
@@ -115,6 +116,7 @@ function ChatInner() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [amaraTyping, setAmaraTyping] = useState(false);
+  const [slowReplyHint, setSlowReplyHint] = useState<"none" | "slow" | "recovering">("none");
   const [initLoading, setInitLoading] = useState(true);
   const [quota, setQuota] = useState<Quota | null>(null);
   const [showPaywall, setShowPaywall] = useState(false);
@@ -296,6 +298,7 @@ function ChatInner() {
     setSessionId(null);
     setLoading(false);
     setAmaraTyping(false);
+    setSlowReplyHint("none");
     setHistoryLoading(false);
     setHasMore(false);
     setNextBefore(null);
@@ -657,8 +660,51 @@ function ChatInner() {
     const controller = new AbortController();
     activeSendAbortRef.current = controller;
     const timeout = setTimeout(() => controller.abort(), 35000);
+    const slowTimer = setTimeout(() => {
+      if (isCurrentCompanion(runId, companionId)) {
+        setSlowReplyHint((prev) => (prev === "none" ? "slow" : prev));
+      }
+    }, 12000);
     const userKey = draft.localId;
     let replyKey = "";
+    let requestPayload = "";
+    let turnId = "";
+    let requestDispatched = false;
+    let recoverableTransportError = false;
+    let rememberTurn: ((sid: string) => void) | null = null;
+
+    const deliverSavedReply = (
+      savedReply: string,
+      meta: { sessionId?: string | null; userMessageId?: string; replyId?: string },
+    ) => {
+      if (meta.sessionId) {
+        setSessionId(meta.sessionId);
+        sessionIdRef.current = meta.sessionId;
+        rememberTurn?.(meta.sessionId);
+      }
+      const replyIso = new Date().toISOString();
+      setMessages((current) => {
+        let foundUser = false;
+        let foundReply = false;
+        const confirmed = current.map((message) => {
+          if (message.localId === userKey) {
+            foundUser = true;
+            return { ...message, id: meta.userMessageId, content: text };
+          }
+          if (message.localId === replyKey) {
+            foundReply = true;
+            return { ...message, id: meta.replyId, created_at: replyIso };
+          }
+          return message;
+        });
+        if (!foundUser) confirmed.push({ id: meta.userMessageId, localId: userKey, role: "user", content: text, created_at: draft.createdAt, animate: true });
+        if (!foundReply) confirmed.push({ id: meta.replyId, localId: replyKey, role: "assistant", content: "", created_at: replyIso, animate: true, typing: true });
+        return confirmed;
+      });
+      revealReplyBubbles(savedReply, { id: meta.replyId, created_at: replyIso }, runId, replyKey);
+      if (pendingRef.current?.id === turnId) pendingRef.current = null;
+      try { sessionStorage.removeItem(key); } catch { /* private browsing */ }
+    };
 
     try {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -672,12 +718,12 @@ function ChatInner() {
         && pending.letter_id === activeLetterId
         && Boolean(pending.ephemeral) === activeEphemeral
         && pending.locale === requestLocale);
-      const id = retry && pending ? pending.id : crypto.randomUUID();
-      replyKey = `turn:${id}:assistant`;
+      turnId = retry && pending ? pending.id : crypto.randomUUID();
+      replyKey = `turn:${turnId}:assistant`;
       const remember = (sid: string) => {
         pendingRef.current = {
           fingerprint,
-          id,
+          id: turnId,
           session: sid,
           dream_id: activeDreamId,
           letter_id: activeLetterId,
@@ -686,6 +732,7 @@ function ChatInner() {
         };
         try { sessionStorage.setItem(key, JSON.stringify(pendingRef.current)); } catch { /* use in-memory identity */ }
       };
+      rememberTurn = remember;
       remember(activeSessionId);
       if (!isCurrentCompanion(runId, companionId)) return;
 
@@ -715,14 +762,14 @@ function ChatInner() {
         ];
       });
 
-      const requestPayload = JSON.stringify({
+      requestPayload = JSON.stringify({
         message: text,
         companion_id: companionId,
         session_id: activeSessionId,
         dream_id: activeDreamId || undefined,
         letter_id: activeLetterId || undefined,
         ephemeral: activeEphemeral || undefined,
-        client_turn_id: id,
+        client_turn_id: turnId,
         locale: requestLocale,
         timezone: browserTimeZone(),
       });
@@ -743,6 +790,8 @@ function ChatInner() {
         return problem.error || c.errorGeneric;
       };
 
+      requestDispatched = true;
+      recoverableTransportError = true;
       let response = await fetch("/api/companion", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -755,6 +804,7 @@ function ChatInner() {
       while (response.status === 409 && busyPollAttempts < 4) {
         const problem = await response.json().catch(() => ({})) as { code?: string; error?: string };
         if (problem.code !== "busy") {
+          recoverableTransportError = false;
           throw Error(localizeServerError(problem, 409));
         }
         busyPollAttempts += 1;
@@ -769,6 +819,7 @@ function ChatInner() {
       }
       if (!isCurrentCompanion(runId, companionId)) return;
       if (!response.ok || !response.body) {
+        recoverableTransportError = response.status === 409 || response.status >= 500;
         const problem = await response.json().catch(() => ({})) as { code?: string; error?: string };
         throw Error(localizeServerError(problem, response.status));
       }
@@ -783,32 +834,35 @@ function ChatInner() {
       const savedReply = await readSavedReply(response, chatCopy[requestLocale].networkError);
       if (!isCurrentCompanion(runId, companionId)) return;
 
-      const userMessageId = response.headers.get("x-user-message-id") || undefined;
-      const replyId = response.headers.get("x-reply-message-id") || undefined;
-      const replyIso = new Date().toISOString();
-      setMessages((current) => {
-        let foundUser = false;
-        let foundReply = false;
-        const confirmed = current.map((message) => {
-          if (message.localId === userKey) {
-            foundUser = true;
-            return { ...message, id: userMessageId, content: text };
-          }
-          if (message.localId === replyKey) {
-            foundReply = true;
-            return { ...message, id: replyId, created_at: replyIso };
-          }
-          return message;
-        });
-        if (!foundUser) confirmed.push({ id: userMessageId, localId: userKey, role: "user", content: text, created_at: draft.createdAt, animate: true });
-        if (!foundReply) confirmed.push({ id: replyId, localId: replyKey, role: "assistant", content: "", created_at: replyIso, animate: true, typing: true });
-        return confirmed;
+      deliverSavedReply(savedReply, {
+        sessionId: sid,
+        userMessageId: response.headers.get("x-user-message-id") || undefined,
+        replyId: response.headers.get("x-reply-message-id") || undefined,
       });
-      revealReplyBubbles(savedReply, { id: replyId, created_at: replyIso }, runId, replyKey);
-      if (pendingRef.current?.id === id) pendingRef.current = null;
-      try { sessionStorage.removeItem(key); } catch { /* private browsing */ }
     } catch (error) {
       if (!isCurrentCompanion(runId, companionId)) return;
+      const isTimeoutOrStreamDrop =
+        recoverableTransportError &&
+        requestDispatched &&
+        Boolean(requestPayload) &&
+        ((error instanceof Error && error.name === "AbortError") ||
+          (error instanceof Error && error.message === chatCopy[requestLocale].networkError) ||
+          (error instanceof TypeError));
+      if (isTimeoutOrStreamDrop) {
+        setSlowReplyHint("recovering");
+        const recovered = await recoverPersistedReply({
+          fetchImpl: fetch,
+          requestPayload,
+          networkError: chatCopy[requestLocale].networkError,
+          isCancelled: () => !isCurrentCompanion(runId, companionId),
+        });
+        if (recovered && isCurrentCompanion(runId, companionId)) {
+          deliverSavedReply(recovered.reply, recovered);
+          return;
+        }
+      }
+      if (!isCurrentCompanion(runId, companionId)) return;
+      setAmaraTyping(false);
       setMessages((current) => current.filter((message) => message.localId !== userKey && message.localId !== replyKey));
       // R3: Preserve the exact `\n\n` burst delimiter on restore so retrying keeps the same SHA-256 fingerprint & client_turn_id.
       setInput((current) => (current.trim() ? current : joinUserBurst(draft.parts)));
@@ -823,10 +877,13 @@ function ChatInner() {
         : chatCopy[requestLocale].networkError);
     } finally {
       clearTimeout(timeout);
+      clearTimeout(slowTimer);
       if (activeSendAbortRef.current === controller) activeSendAbortRef.current = null;
       if (isCurrentCompanion(runId, companionId)) {
         sendingRef.current = false;
         setLoading(false);
+        setSlowReplyHint("none");
+        if (!revealRef.current) setAmaraTyping(false);
         if (draftBurstRef.current && !revealRef.current) {
           scheduleBurstFlushRef.current(false);
         }
@@ -1005,7 +1062,13 @@ function ChatInner() {
             <div className="min-w-0">
               <div className="text-sm font-medium leading-tight" style={{ letterSpacing: 2.5, color: "#282621" }}>Amara</div>
               <div className="mt-1 truncate text-[11px] font-light leading-tight transition-colors" style={{ letterSpacing: 1, color: (loading || amaraTyping) ? "#A34F3D" : "#756F66" }}>
-                {(loading || amaraTyping) ? copy.typing : copy.loverTagline}
+                {(loading || amaraTyping)
+                  ? (slowReplyHint === "recovering"
+                      ? copy.recoveringReply
+                      : slowReplyHint === "slow"
+                        ? copy.slowThinking
+                        : copy.typing)
+                  : copy.loverTagline}
               </div>
             </div>
           </div>
