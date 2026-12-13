@@ -5,6 +5,7 @@
 
 export type ArchMode = "v2" | "legacy";
 export type InteractionLearningMode = "v1" | "off";
+export type CuriosityGuidanceMode = "v1" | "off";
 export type FastThinkingMode = "disabled" | "low" | "auto";
 export type SlowThinkingMode = "disabled" | "low" | "enabled";
 
@@ -186,4 +187,19 @@ export function getInteractionLearningMode(): InteractionLearningMode {
 
 export function getInteractionReadTimeoutMs(): number {
   return Math.round(readNumEnv(["AMARA_INTERACTION_READ_TIMEOUT_MS"], 500, 50, 3000));
+}
+
+/**
+ * Rollback switch for Phase 2 natural curiosity & self-disclosure guidance:
+ * - "v1" (default): lightweight zero-LLM conversation guidance (detail curiosity,
+ *   reciprocal self-disclosure, contrast reflection, memory continuation, leaving space,
+ *   anti-interview question pacing, and per-topic familiarity/boundary isolation).
+ * - "off": instant zero-downtime rollback to Phase 1 behavior.
+ */
+export function getCuriosityGuidanceMode(): CuriosityGuidanceMode {
+  const raw = process.env.AMARA_CURIOSITY_GUIDANCE_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "0" || raw === "false" || raw === "disabled") {
+    return "off";
+  }
+  return "v1";
 }

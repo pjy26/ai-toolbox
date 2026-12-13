@@ -24,7 +24,7 @@ export type InteractionOp =
   | "resume"
   | "erase";
 
-export type InteractionPreferenceValue = "listen" | "start" | "celebrate" | "noProbe";
+export type InteractionPreferenceValue = "listen" | "start" | "celebrate" | "noProbe" | "shareView";
 export type InteractionTurnMode = "share" | "request" | "leave" | "unclear";
 export type InteractionTrace =
   | "current"
@@ -102,6 +102,7 @@ export const TRUSTED_INTERACTION_HINTS: Record<
     start: "帮对方找到一个能动手的小起点。",
     celebrate: "陪对方高兴一下，说到这儿就好。",
     noProbe: "顺着对方刚说的细节回应，把是否展开留给对方。",
+    shareView: "先自然分享一点你自己的审美、看法或画面感，再留给对方接话，不必用提问推动。",
     repair: "先别开玩笑，留给对方自己说这件事意味着什么。",
     optional: "这是对方用过的说法，顺口才用。给这次的情况留点余地。",
   },
@@ -110,13 +111,20 @@ export const TRUSTED_INTERACTION_HINTS: Record<
     start: "Help them find one small, concrete first step.",
     celebrate: "Share the excitement with them and leave it right there.",
     noProbe: "Respond to the detail they just shared and leave it up to them whether to open up further.",
+    shareView: "Share a brief, genuine view or taste of your own first so they get to know you too—no need to drive the turn with a question.",
     repair: "Skip joking about this and let them define what it means on their own terms.",
     optional: "This is a phrase they have used before—only echo it if it fits naturally, and leave room for today's context.",
   },
 };
 
 export function isTrustedPreferenceValue(value: unknown): value is InteractionPreferenceValue {
-  return value === "listen" || value === "start" || value === "celebrate" || value === "noProbe";
+  return (
+    value === "listen" ||
+    value === "start" ||
+    value === "celebrate" ||
+    value === "noProbe" ||
+    value === "shareView"
+  );
 }
 
 function sameScope(e: InteractionEvent, t: InteractionTurnContext): boolean {

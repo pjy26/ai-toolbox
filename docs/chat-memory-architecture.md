@@ -38,8 +38,9 @@
 | 语义检索与自然调用 | `lib/memory-retrieval.ts`、`lib/embedding.ts` |
 | 四层记忆与代谢引擎 | `lib/memory-metabolism.ts`、`migrations/memory_architecture_v7.sql` |
 | 互动反馈学习与检索/输入分离 | `lib/interaction-policy.ts`、`lib/interaction-extraction.ts`、`migrations/interaction_memory_v1.sql` |
+| 自然好奇心与自我披露引导 | `lib/curiosity-guidance.ts`、`migrations/curiosity_guidance_v1.sql`（7 种内部行为、反连环追问、按话题独立熟悉度与边界） |
 | 记忆提取与撤回 | `lib/memory-worker.ts`、`lib/memory-retraction.ts`、`app/api/jobs/memory/route.ts` |
-| 体验评测与单变量对比 | `lib/experience-evaluation.ts`、`scripts/experience-eval.ts`、`scripts/interaction-eval.ts` |
+| 体验评测与单变量对比 | `lib/experience-evaluation.ts`、`scripts/experience-eval.ts`、`scripts/interaction-eval.ts`、`scripts/curiosity-eval.ts` |
 | 提取提示词与校验 | `lib/trusted-extraction.ts` |
 | 会话压缩 | `lib/session-compaction.ts` |
 | 人格节奏校准 | `lib/persona-matching.ts` |
@@ -355,6 +356,7 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 | `AMARA_MEMORY_MODE` | `lib/amara-config.ts` | `v2`（0/3/5 条 & `<=400` tokens `<background_context>`） | 设为 `legacy` 回滚全量截面 |
 | `AMARA_INTERACTION_LEARNING_MODE` | `lib/amara-config.ts` | `v1`（从已校验的互动反馈学习回应方式与检索/输入分离） | 设为 `off` 一键回滚至改前行为 |
 | `AMARA_INTERACTION_READ_TIMEOUT_MS` | `lib/amara-config.ts` | `500`（互动记录读取超时，超时静默零提示降级） | `50`–`3000` ms |
+| `AMARA_CURIOSITY_GUIDANCE_MODE` | `lib/amara-config.ts` | `v1`（细节好奇、互惠披露、反差承接、记忆延续、留白、反连环提问与按话题边界） | 设为 `off` 一键回滚至一阶段行为 |
 | `RETRIEVAL_PARAMS` | `lib/memory-retrieval.ts` | 高频 0–2 / 默认 3 / 硬上限 5 / 400 tokens | 代码常量可调 |
 | `DISTRESS_MESSAGE_PATTERN` | `lib/companion-context.ts` | 收窄至明确崩溃/求安慰（不再误伤“好累”） | 防止误伤正常玩笑与闲聊 |
 | `SESSION_COMPACT_TRIGGER` / `KEEP_RECENT` | `lib/session-compaction.ts` | `24` / `14` | L1 工作记忆与摘要触发边界 |

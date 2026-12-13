@@ -489,6 +489,7 @@ export async function runCompanionTurn({
         interactionMatchedScope,
         interactionSuppressedCount,
         interactionTimedOut,
+        curiosityDecision,
       } = await loadCompanionContext(
         supabase,
         companion_id,
@@ -606,6 +607,7 @@ export async function runCompanionTurn({
         interactionHint,
         interactionDecision,
         interactionMatchedScope,
+        curiosityDecision,
         understandingAnchor: understandingAnchor || null,
         dreamResidue: dreamResidue || null,
         dreamContext,
@@ -745,6 +747,17 @@ export async function runCompanionTurn({
                       : null,
                   suppressed_cues: interactionSuppressedCount,
                   timed_out: interactionTimedOut,
+                }
+              : null,
+            curiosity_decision: curiosityDecision
+              ? {
+                  action: curiosityDecision.action,
+                  trace: curiosityDecision.trace,
+                  topic_domain: curiosityDecision.signal.topicDomain,
+                  topic_familiarity: curiosityDecision.familiarity,
+                  interesting_detail: curiosityDecision.signal.interestingDetail,
+                  consecutive_questions: curiosityDecision.signal.consecutiveAssistantQuestions,
+                  has_hint: Boolean(curiosityDecision.hint),
                 }
               : null,
           },

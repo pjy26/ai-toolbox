@@ -16,10 +16,12 @@ import {
   semanticRecall,
 } from "@/lib/memory-retrieval";
 import {
+  getCuriosityGuidanceMode,
   getInteractionLearningMode,
   getInteractionReadTimeoutMs,
   getMemoryRetrievalConfig,
   type ArchMode,
+  type CuriosityGuidanceMode,
   type InteractionLearningMode,
 } from "@/lib/amara-config";
 import {
@@ -28,8 +30,13 @@ import {
   matchInteractionTopicScope,
   separateBackgroundFromInteractionDecision,
   type InteractionDecision,
+  type InteractionEvent,
   type MatchedScopeResult,
 } from "@/lib/interaction-policy";
+import {
+  decideCuriosityGuidance,
+  type CuriosityDecision,
+} from "@/lib/curiosity-guidance";
 import { loadCompanionInteractionEvents } from "@/lib/interaction-extraction";
 import { isMemoryEnabled } from "@/lib/user-settings";
 import {
@@ -531,6 +538,7 @@ export async function loadCompanionContext(
     lastActiveAt?: string | null;
     memoryMode?: ArchMode;
     interactionMode?: InteractionLearningMode;
+    curiosityMode?: CuriosityGuidanceMode;
     sessionId?: string | null;
     turnSeq?: number | null;
     ephemeralMode?: boolean;
@@ -555,6 +563,10 @@ export async function loadCompanionContext(
   let interactionMatchedScope: MatchedScopeResult | null = null;
   let interactionSuppressedCount = 0;
   let interactionTimedOut = false;
+  let curiosityDecision: CuriosityDecision | null = null;
+  let loadedInteractionEvents: InteractionEvent[] = [];
+  let loadedActiveRows: StoredSummaryRow[] = [];
+  let resolvedEffectiveSeq = typeof options?.turnSeq === "number" && Number.isSafeInteger(options.turnSeq) && options.turnSeq > 0 ? options.turnSeq : 1;
 
   const [userProfileResult, memoryEnabled] = await Promise.all([
     supabase.from("profiles").select("gender").eq("id", userId).maybeSingle(),
@@ -564,6 +576,7 @@ export async function loadCompanionContext(
 
   const memoryMode = options?.memoryMode ?? getMemoryRetrievalConfig().mode;
   const interactionMode = options?.interactionMode ?? getInteractionLearningMode();
+  const curiosityMode = options?.curiosityMode ?? getCuriosityGuidanceMode();
   const adaptiveBudget = computeAdaptiveMemoryBudget({
     lastActiveAt: options?.lastActiveAt,
     historyCount: recentHistory.length,
@@ -657,6 +670,7 @@ export async function loadCompanionContext(
           })),
       { keepConflicts: true },
     );
+    loadedActiveRows = activeRows;
 
     // Cross-tier near-duplicate tracker + global attention budget (MAX_PROMPT_MEMORY_ITEMS)
     const placedTexts: string[] = [];
@@ -911,6 +925,7 @@ export async function loadCompanionContext(
     // Interaction-feedback decision & retrieval/prompt input separation (v1, rollback via AMARA_INTERACTION_LEARNING_MODE=off).
     if (interactionMode !== "off") {
       interactionTimedOut = interactionLoad.timedOut;
+      loadedInteractionEvents = interactionLoad.events;
       const turnClass = classifyInteractionTurn({
         message,
         ephemeralMode: options?.ephemeralMode,
@@ -927,6 +942,7 @@ export async function loadCompanionContext(
         typeof options?.turnSeq === "number" && Number.isSafeInteger(options.turnSeq) && options.turnSeq > 0
           ? options.turnSeq
           : maxSeq + 1;
+      resolvedEffectiveSeq = effectiveSeq;
       const recentAssistantText = recentHistory
         .filter((m) => m.role === "assistant" && typeof m.content === "string")
         .slice(-2)
@@ -1002,6 +1018,27 @@ export async function loadCompanionContext(
     }
   }
 
+  // Phase 2: Natural Curiosity & Self-Disclosure Guidance (zero extra LLM calls, rollback via AMARA_CURIOSITY_GUIDANCE_MODE=off).
+  // Runs cleanly even when memoryEnabled=false (with empty history/events) so anti-interview pacing,
+  // topic-shift following, and current-turn boundary respect always work.
+  if (curiosityMode !== "off") {
+    curiosityDecision = decideCuriosityGuidance({
+      message,
+      recentHistory,
+      interactionDecision,
+      interactionEvents: memoryEnabled ? loadedInteractionEvents : [],
+      activeMemorySummaries: memoryEnabled ? loadedActiveRows : [],
+      hasRelevantSharedMemory: Boolean(memoryEnabled && backgroundContextCues.trim()),
+      ephemeralMode: options?.ephemeralMode,
+      turnSeq: resolvedEffectiveSeq,
+      nowMs: now.getTime(),
+      locale,
+    });
+    if (!interactionHint && curiosityDecision.hint) {
+      interactionHint = curiosityDecision.hint;
+    }
+  }
+
   return {
     memoryEnabled,
     userGender,
@@ -1023,6 +1060,7 @@ export async function loadCompanionContext(
     interactionMatchedScope,
     interactionSuppressedCount,
     interactionTimedOut,
+    curiosityDecision,
   };
 }
 
@@ -1042,6 +1080,7 @@ export function buildCompanionMessages({
   interactionHint,
   interactionDecision,
   interactionMatchedScope,
+  curiosityDecision,
   promptMode,
   memoryMode,
   understandingAnchor,
@@ -1077,6 +1116,7 @@ export function buildCompanionMessages({
   interactionHint?: string | null;
   interactionDecision?: InteractionDecision | null;
   interactionMatchedScope?: MatchedScopeResult | null;
+  curiosityDecision?: CuriosityDecision | null;
   promptMode?: ArchMode;
   memoryMode?: ArchMode;
   understandingAnchor?: string | null;
@@ -1308,7 +1348,9 @@ export function buildCompanionMessages({
     ungrounded_belief_mode: turnPolicy.ungroundedBeliefMode,
     background_context_cues: resolvedBackgroundCues,
     interaction_hint:
-      turnPolicy.crisisMode || (turnPolicy.distressMode && interactionDecision?.trace === "optional")
+      turnPolicy.crisisMode ||
+      (turnPolicy.distressMode &&
+        (interactionDecision?.trace === "optional" || curiosityDecision?.action === "ask_detail"))
         ? null
         : (interactionHint ?? null),
     prompt_mode: promptMode,

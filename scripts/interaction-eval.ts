@@ -630,6 +630,7 @@ async function runVariant(
       sessionId: `sess-new-${fixture.id}`,
       turnSeq: 30,
       interactionMode,
+      curiosityMode: "off",
     },
   );
 

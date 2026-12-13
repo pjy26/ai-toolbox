@@ -31,5 +31,6 @@
   "migrations/prompt_debug_v1.sql",
   "migrations/safety_memory_v6.sql",
   "migrations/memory_architecture_v7.sql",
-  "migrations/interaction_memory_v1.sql"
+  "migrations/interaction_memory_v1.sql",
+  "migrations/curiosity_guidance_v1.sql"
 ]

@@ -86,7 +86,26 @@ test("interaction_memory_v1 SQL invariants: monotonic turn_seq, idempotent dedup
     assert.equal(afterErase[2].op, "erase");
     assert.equal(afterErase[2].literal, null, "Erase tombstone itself must be contentless");
 
-    // 4) RLS: authenticated & anon cannot access interaction_events directly
+    // 4) Phase 2 curiosity_guidance_v1: preference_value accepts 'shareView' and rejects unknown values
+    const t3 = randomUUID(), l3 = randomUUID();
+    await db.query("select begin_companion_turn($1,$2,$3,null,'以后聊电影多说说你怎么想','zh',$4,'Asia/Shanghai',false)", [t3, u, c, l3]);
+    await db.query("select finish_companion_turn($1,$2,'好呀，那我以后先亮观点。')", [t3, l3]);
+    const turn3 = await one("select user_message_id, turn_seq from chat_turns where id=$1", [t3]);
+    await db.query(
+      `insert into interaction_events(user_id, companion_id, seq, topic_key, scene_key, topic_label, scope_owner, scope_keywords, op, source_message_id, source_role, preference_value, explicit_future, verified)
+       values($1,$2,$3,'movies','taste-chat','聊电影偏好','self',array['电影'],'preference',$4,'user','shareView',true,true)`,
+      [u, c, Number(turn3.turn_seq), turn3.user_message_id],
+    );
+    await assert.rejects(
+      db.query(
+        `insert into interaction_events(user_id, companion_id, seq, topic_key, scene_key, op, source_message_id, source_role, preference_value, explicit_future, verified)
+         values($1,$2,$3,'movies','taste-chat','preference',$4,'user','invalidStyle',true,true)`,
+        [u, c, Number(turn3.turn_seq) + 1, randomUUID()],
+      ),
+      /check constraint/i,
+    );
+
+    // 5) RLS: authenticated & anon cannot access interaction_events directly
     await db.exec("set role authenticated");
     await assert.rejects(
       db.query("select * from interaction_events"),

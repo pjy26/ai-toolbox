@@ -36,14 +36,16 @@ Each item {topicKey, sceneKey, topicLabel, scopeOwner, scopeKeywords, op, priorR
 - originMessageId: exact message id from recentContext where the shared phrase originated (REQUIRED for "adopt"; for an explicit rename to a brand-new phrase in this turn, use "CURRENT").
 - evidenceKind:
   * for "adopt": "named" (user explicitly names/renames the phrase) or "usedInContext" (user actively uses the phrase in context or explicitly affirms a specific shared reference with context—NEVER plain "哈哈"/"嗯" or a phrase belonging to someone else).
-  * for "repair": "specificReaction" (user explicitly states a specific prior joke/reply felt uncomfortable, dismissive, or off).
-  * for "preference": "explicitPreference" (user explicitly states how to respond in future similar situations; explicitFuture MUST be true).
+  * for "repair": "specificReaction" (user explicitly states a specific prior joke, question style, or reply felt uncomfortable, interrogative, dismissive, or off).
+  * for "preference": "explicitPreference" (user explicitly states how to respond in future similar situations, or states a clear ongoing topic boundary such as not wanting to discuss a topic, or welcomes Amara sharing her own views; explicitFuture MUST be true).
   * for "retire": "completion" or "correction" (the wait ended, phrase retired, or phrase belongs to someone else).
   * for "resetStyle": "correction" (cancels a prior style preference).
   * for "pause": "temporaryPause" (temporary scope like "today/tonight/this time don't ask...").
   * for "resume": "resume" (user explicitly lifts a prior temporary pause).
 - literal (ONLY for "adopt", <= 32 chars) & meaning (ONLY for "adopt", <= 120 chars, neutral data meaning without private wounds).
-- preferenceValue (ONLY for "preference"): strictly one of "listen" | "start" | "celebrate" | "noProbe".
+- preferenceValue (ONLY for "preference"): strictly one of "listen" | "start" | "celebrate" | "noProbe" | "shareView".
+  * Use "noProbe" for explicit topic boundaries ("不愿聊感情/别问家庭/别追问") as well as non-probing preferences.
+  * Use "shareView" when the user explicitly welcomes Amara sharing her own opinions, tastes, or perspective.
 - duration: "local" (short-term, e.g. repair), "today" (expires end of local day, e.g. today-only pause), "session", or "ongoing" (explicit future preference / adopted phrase).`;
 
 export interface PriorMessageRef {
@@ -115,7 +117,7 @@ const THIRD_PARTY_DISCLAIMER_PATTERN =
   /(?:不是我的|不是我(?:自己)?的|是(?:我)?(?:同事|朋友|同学|别人|她|他)(?:给|起|用)?的|\bnot\s+mine\b|\bbelongs?\s+to\s+my\s+(?:colleague|friend)\b)/i;
 
 const FUTURE_SCOPE_CUE_PATTERN =
-  /(?:以后|下次|下回|每次|往后|今后|碰到.{0,12}先|遇到.{0,12}先|还是这样就行|也这样就行|\b(?:next\s+time|in\s+the\s+future|from\s+now\s+on|whenever|always\s+(?:let|start|just))\b)/i;
+  /(?:以后|下次|下回|每次|往后|今后|一直|平时|不喜欢被问|不想聊|不愿(?:意)?(?:聊|讨论|提)|别总问|多(?:聊聊|说说|讲讲)你的|碰到.{0,12}先|遇到.{0,12}先|还是这样就行|也这样就行|\b(?:next\s+time|in\s+the\s+future|from\s+now\s+on|whenever|always\s+(?:let|start|just)|don't\s+want\s+to\s+talk\s+about|prefer\s+hearing\s+your\s+(?:view|thoughts|take))\b)/i;
 
 const TEMPORARY_ONLY_CUE_PATTERN =
   /(?:今天先|今晚先|仅今天|只今天|这次先|就今天|今天一天|今天别|今晚别|\b(?:just\s+today|only\s+today|for\s+today|just\s+tonight|just\s+this\s+once)\b)/i;
