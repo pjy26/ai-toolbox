@@ -246,6 +246,298 @@
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
+/* Amara Motion Kit login page */
+.amara-login {
+  --login-bg: #F8F5EF;
+  --login-text: #211d19;
+  --login-ink: #9e4323;
+  --login-soft: #756c63;
+  --login-field: #fefcf8;
+  --login-line: #d8d1c6;
+  --login-focus: #ebd9cd;
+  position: relative;
+  display: flex;
+  min-height: 100svh;
+  flex-direction: column;
+  background: var(--login-bg);
+  color: var(--login-text);
+  font: 15px/1.45 var(--font-inter), "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.amara-login-main {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 595px;
+  flex: 1;
+  isolation: isolate;
+  padding: 64px 0 36px;
+}
+
+.amara-login-sheet {
+  max-width: 404px;
+  width: calc(100% - 48px);
+  text-align: center;
+  position: relative;
+}
+
+.amara-login-logo {
+  width: min(80%, 316px);
+  margin: 0 auto 51px;
+  display: block;
+  transition: none;
+  overflow: visible;
+  position: relative;
+  z-index: 3;
+  transform-origin: 50% 50%;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.amara-login-logo:focus-visible {
+  outline: 2px solid var(--login-ink);
+  outline-offset: 5px;
+}
+
+.amara-login-logo:active {
+  opacity: 0.8;
+}
+
+.amara-login-logo svg {
+  overflow: visible;
+}
+
+.amara-login-body {
+  width: 100%;
+  position: relative;
+  will-change: opacity, transform;
+}
+
+.amara-login-sheet h1 {
+  font: 400 44px/1.16 var(--font-newsreader), "Noto Serif SC", "Songti SC", SimSun, serif;
+  letter-spacing: -1px;
+  margin: 0 0 38px;
+  white-space: nowrap;
+  color: var(--login-text);
+}
+
+.amara-login-sheet h1 em {
+  position: relative;
+  color: var(--login-ink);
+  display: inline-block;
+  font-weight: 400;
+}
+
+.amara-login-sheet h1 svg {
+  position: absolute;
+  width: 108%;
+  height: 12px;
+  left: -3%;
+  bottom: -1px;
+  color: var(--login-ink);
+  overflow: visible;
+}
+
+.amara-login-sheet.en h1 em {
+  font-style: italic;
+}
+
+.amara-login-sheet.cn h1 {
+  font-size: 36px;
+  line-height: 1.4;
+  letter-spacing: 0.025em;
+  padding-left: 0.48em;
+}
+
+.amara-login-sheet.cn h1 em {
+  font-style: normal;
+}
+
+.amara-login-sheet.cn h1 svg {
+  bottom: -7px;
+  width: calc(100% - 0.85em);
+}
+
+.amara-login-field {
+  width: 100%;
+  background: var(--login-field);
+  border: 1px solid var(--login-line);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+  padding: 0 19px;
+  min-height: 58px;
+  margin: 0 0 14px;
+  cursor: text;
+  transition: border-color 180ms ease-out, box-shadow 180ms ease-out;
+}
+
+.amara-login-field:focus-within {
+  border-color: #b55d3a;
+  box-shadow: 0 0 0 3px var(--login-focus);
+}
+
+.amara-login-field svg {
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+  stroke: var(--login-soft);
+  stroke-width: 1.55;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 180ms ease-out;
+}
+
+.amara-login-field:focus-within svg {
+  stroke: var(--login-ink);
+}
+
+.amara-login-field input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--login-text);
+  font: inherit;
+  padding: 14px 0;
+}
+
+.amara-login-field input:focus-visible {
+  outline: none;
+}
+
+.amara-login-field input::placeholder {
+  color: var(--login-soft);
+  opacity: 1;
+}
+
+.amara-login-field input:-webkit-autofill,
+.amara-login-field input:-webkit-autofill:hover,
+.amara-login-field input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--login-text);
+  box-shadow: 0 0 0 1000px var(--login-field) inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+.amara-login-action {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  gap: 12px;
+  height: 58px;
+  border-radius: 14px;
+  background: var(--login-ink);
+  color: #fffaf5;
+  margin-top: 23px;
+  font-size: 16px;
+  border: 0;
+  cursor: pointer;
+  transition: background-color 180ms ease-out, transform 150ms ease-out, opacity 150ms ease-out;
+}
+
+.amara-login-action:hover:not(:disabled) {
+  background: #89391e;
+}
+
+.amara-login-action:active:not(:disabled) {
+  opacity: 0.88;
+  transform: scale(0.985);
+}
+
+.amara-login-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.amara-login-action svg {
+  height: 19px;
+  width: 19px;
+  transition: transform 0.24s;
+}
+
+.amara-login-action:hover:not(:disabled) svg {
+  transform: translateX(4px);
+}
+
+.amara-login-change {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.48em;
+  font-size: 14px;
+  color: var(--login-soft);
+  margin-top: 28px;
+  min-height: 25px;
+}
+
+.amara-login-change button {
+  color: var(--login-ink);
+  border-bottom: 1px solid #cea694;
+  background: none;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.amara-login-done {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.amara-login-done p {
+  font: 400 italic 42px var(--font-newsreader), "Noto Serif SC", serif;
+  color: var(--login-text);
+}
+
+.amara-login-sheet.cn .amara-login-done p {
+  font-style: normal;
+  font-size: 34px;
+}
+
+.amara-login-sheet.en .amara-login-done p {
+  font-size: clamp(24px, 8vw, 36px);
+}
+
+@media (max-width: 540px) {
+  .amara-login-sheet {
+    max-width: 366px;
+  }
+  .amara-login-main {
+    min-height: 544px;
+  }
+  .amara-login-sheet h1 {
+    font-size: 39px;
+  }
+  .amara-login-sheet.cn h1 {
+    font-size: 31px;
+  }
+  .amara-login-logo {
+    margin-bottom: 40px;
+  }
+  .amara-login-field {
+    min-height: 54px;
+  }
+  .amara-login-action {
+    height: 54px;
+  }
+  .amara-login-change {
+    font-size: 13px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 
@@ -256,6 +548,20 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .amara-login-body,
+  .amara-login-chrome {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .amara-login-logo {
+    transform: none !important;
+  }
+
+  .amara-login-flourish {
+    stroke-dashoffset: 0 !important;
   }
 
   .micro-lift:hover:not(:disabled),

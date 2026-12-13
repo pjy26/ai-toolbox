@@ -21,6 +21,8 @@ interface AmaraMotionLogoProps {
   clickableReplay?: boolean;
   replayLabel?: string;
   className?: string;
+  onReady?: () => void;
+  onReplay?: () => void;
 }
 
 export const AmaraMotionLogo = forwardRef<AmaraMotionLogoHandle, AmaraMotionLogoProps>(
@@ -32,6 +34,8 @@ export const AmaraMotionLogo = forwardRef<AmaraMotionLogoHandle, AmaraMotionLogo
       clickableReplay = true,
       replayLabel = "Amara",
       className = "",
+      onReady,
+      onReplay,
     },
     ref,
   ) {
@@ -39,6 +43,8 @@ export const AmaraMotionLogo = forwardRef<AmaraMotionLogoHandle, AmaraMotionLogo
     const handleRef = useRef<AmaraMotionHandle | null>(null);
     const initialThemeRef = useRef(theme);
     const initialAutoplayRef = useRef(autoplay);
+    const onReadyRef = useRef(onReady);
+    onReadyRef.current = onReady;
 
     useEffect(() => {
       const host = hostRef.current;
@@ -49,6 +55,7 @@ export const AmaraMotionLogo = forwardRef<AmaraMotionLogoHandle, AmaraMotionLogo
         symbolOnly,
       });
       handleRef.current = instance;
+      onReadyRef.current?.();
       return () => {
         instance.destroy();
         handleRef.current = null;
@@ -81,7 +88,10 @@ export const AmaraMotionLogo = forwardRef<AmaraMotionLogoHandle, AmaraMotionLogo
       return (
         <button
           type="button"
-          onClick={() => handleRef.current?.replay()}
+          onClick={() => {
+            handleRef.current?.replay();
+            onReplay?.();
+          }}
           aria-label={replayLabel}
           className={`inline-block cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#9E4323] ${aspectClass} ${className}`.trim()}
         >

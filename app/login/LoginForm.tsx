@@ -4,12 +4,59 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClientComponentClient } from "@supabase/auth-helpers-nextjs";
-import { Mail, Lock, ArrowRight, User } from "lucide-react";
-import { AmaraLogo } from "@/components/amara-brand";
+import { AmaraSymbol } from "@/components/amara-brand";
 import { AmaraMotionLogo, type AmaraMotionLogoHandle } from "@/components/amara-motion-logo";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 
 const DEFAULT_DESTINATION = "/app";
+
+const MOTION_COPY = {
+  zh: {
+    signIn: {
+      opening: "嗨，",
+      ending: "又见面了。",
+      submit: "登录",
+      prompt: "第一次来？",
+      toggle: "创建账号",
+      passwordPlaceholder: "密码",
+      done: "我们接着聊。",
+    },
+    signUp: {
+      opening: "你好，",
+      ending: "初次见面。",
+      submit: "注册",
+      prompt: "已有账号？",
+      toggle: "登录",
+      passwordPlaceholder: "设置密码",
+      done: "从今天开始。",
+    },
+  },
+  en: {
+    signIn: {
+      opening: "Welcome ",
+      ending: "back.",
+      submit: "Sign in",
+      prompt: "New to Amara?",
+      toggle: "Create an account",
+      passwordPlaceholder: "Password",
+      done: "Right where we left off.",
+    },
+    signUp: {
+      opening: "Nice to ",
+      ending: "meet you.",
+      submit: "Create account",
+      prompt: "Already have an account?",
+      toggle: "Sign in",
+      passwordPlaceholder: "Create a password",
+      done: "Let’s begin.",
+    },
+  },
+} as const;
+
+function curve(t: number): number {
+  const v = Math.max(0, Math.min(1, t));
+  return v * v * v * (10 - 15 * v + 6 * v * v);
+}
 
 function getSafeRedirect(value: string | null): string {
   if (!value) return DEFAULT_DESTINATION;
@@ -42,22 +89,69 @@ const toLegacyAuthEmail = (value: string) => {
   return isLegacyPhone(trimmed) ? `${trimmed}@phone.pjytoolbox.xyz` : trimmed;
 };
 
+function MailIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="2.6" y="4.6" width="18.8" height="14.8" rx="3" />
+      <path d="M3.4 6.1L10 11.6Q12 13.1 14 11.6L20.6 6.1" />
+    </svg>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4.5" y="10" width="15" height="11" rx="2.6" />
+      <path d="M7.7 10V7.35a4.3 4.3 0 1 1 8.6 0V10M12 14.4v2.1" />
+    </svg>
+  );
+}
+
+function ArrowIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M3 12H20M14 5L21 12L14 19"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export default function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [nickname, setNickname] = useState("");
   const [isSignUp, setIsSignUp] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
   const [accountCreated, setAccountCreated] = useState(false);
+  const [authDone, setAuthDone] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const router = useRouter();
   const searchParams = useSearchParams();
   const [supabase] = useState(() => createClientComponentClient());
   const { t, locale } = useLocale();
+  const isZh = locale === "zh";
+  const copy = MOTION_COPY[isZh ? "zh" : "en"][isSignUp ? "signUp" : "signIn"];
+
   const motionRef = useRef<AmaraMotionLogoHandle>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const sheetRef = useRef<HTMLElement>(null);
+  const logoBtnRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const flourishRef = useRef<SVGPathElement>(null);
+  const chromeLeftRef = useRef<HTMLAnchorElement>(null);
+  const chromeRightRef = useRef<HTMLDivElement>(null);
+  const doneTextRef = useRef<HTMLParagraphElement>(null);
+
+  const playingRef = useRef<number>(0);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const arrivedRef = useRef(false);
 
   const clearIdleTimer = useCallback(() => {
     if (idleTimerRef.current !== null) {
@@ -66,7 +160,119 @@ export default function LoginForm() {
     }
   }, []);
 
-  useEffect(() => clearIdleTimer, [clearIdleTimer]);
+  const arrive = useCallback((elapsedMs: number) => {
+    const btn = logoBtnRef.current;
+    const body = bodyRef.current;
+    const screen = mainRef.current;
+    const sheet = sheetRef.current;
+    if (!btn || !body || !screen || !sheet) return;
+
+    const btnWidth = btn.offsetWidth || 280;
+    const maxScale = Math.max(1, Math.min(2.45, (screen.clientWidth - 42) / btnWidth));
+    const sheetRect = sheet.getBoundingClientRect();
+    const screenRect = screen.getBoundingClientRect();
+    const offset = screenRect.top + screen.clientHeight / 2 - sheetRect.top - btn.offsetHeight / 2;
+
+    const s = 1 - curve((elapsedMs - 2890) / 1140);
+    btn.style.transform = s ? `translateY(${s * offset}px) scale(${1 + s * (maxScale - 1)})` : "";
+
+    const p = curve((elapsedMs - 3330) / 810);
+    body.style.opacity = String(p);
+    body.style.transform = p === 1 ? "" : `translateY(${(1 - p) * 22}px)`;
+    (body as HTMLDivElement & { inert?: boolean }).inert = p < 0.92;
+
+    if (chromeLeftRef.current) chromeLeftRef.current.style.opacity = String(p);
+    if (chromeRightRef.current) chromeRightRef.current.style.opacity = String(p);
+
+    if (flourishRef.current) {
+      flourishRef.current.style.strokeDashoffset = String(1 - curve((elapsedMs - 3890) / 650));
+    }
+  }, []);
+
+  const play = useCallback(() => {
+    cancelAnimationFrame(playingRef.current);
+    bodyRef.current?.getAnimations?.({ subtree: true }).forEach((anim) => anim.cancel());
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      motionRef.current?.setState("idle");
+      arrive(6000);
+      arrivedRef.current = true;
+      return;
+    }
+
+    arrivedRef.current = false;
+    motionRef.current?.replay();
+    const started = performance.now();
+    arrive(0);
+
+    const step = (now: number) => {
+      const elapsed = now - started;
+      arrive(elapsed);
+      if (elapsed < 4580) {
+        playingRef.current = requestAnimationFrame(step);
+      } else {
+        arrive(4580);
+        arrivedRef.current = true;
+        playingRef.current = 0;
+      }
+    };
+    playingRef.current = requestAnimationFrame(step);
+  }, [arrive]);
+
+  const handleLogoReady = useCallback(() => {
+    play();
+  }, [play]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onReducedChange = () => play();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      cancelAnimationFrame(playingRef.current);
+      playingRef.current = 0;
+      motionRef.current?.setState("idle");
+      arrive(6000);
+      arrivedRef.current = true;
+    };
+
+    media.addEventListener("change", onReducedChange);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      cancelAnimationFrame(playingRef.current);
+      clearIdleTimer();
+      media.removeEventListener("change", onReducedChange);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [arrive, clearIdleTimer, play]);
+
+  useEffect(() => {
+    if (!forgotMode && !accountCreated && arrivedRef.current && flourishRef.current) {
+      flourishRef.current.style.strokeDashoffset = "0";
+    }
+  }, [forgotMode, accountCreated]);
+
+  const goToDestination = useCallback(() => {
+    router.replace(getSafeRedirect(searchParams.get("redirectTo") || searchParams.get("redirect")));
+    router.refresh();
+  }, [router, searchParams]);
+
+  useEffect(() => {
+    if (!authDone) return;
+    motionRef.current?.setState("welcome");
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      doneTextRef.current?.animate(
+        [
+          { opacity: 0, transform: "translateY(8px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 500, easing: "ease-out" },
+      );
+    }
+    const redirectTimer = setTimeout(() => {
+      goToDestination();
+    }, 900);
+    return () => clearTimeout(redirectTimer);
+  }, [authDone, goToDestination]);
 
   const pulseState = useCallback((state: "hello" | "welcome", resetDelayMs: number) => {
     clearIdleTimer();
@@ -77,11 +283,11 @@ export default function LoginForm() {
     }, resetDelayMs);
   }, [clearIdleTimer]);
 
-  const lookAtInput = useCallback((input: HTMLInputElement) => {
+  const lookAtInput = useCallback((input: HTMLInputElement, initialFocus = false) => {
     clearIdleTimer();
     const pos = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length;
     const ratio = Math.min(1, Math.max(0, pos / 24));
-    motionRef.current?.setState("email", ratio);
+    motionRef.current?.setState("email", ratio, initialFocus ? 230 : 110);
   }, [clearIdleTimer]);
 
   const handlePasswordFocus = useCallback(() => {
@@ -94,6 +300,41 @@ export default function LoginForm() {
     motionRef.current?.setState("idle");
   }, [clearIdleTimer]);
 
+  const handleLogoClick = useCallback(() => {
+    if (!email && !password && !forgotMode && !accountCreated && !authDone) {
+      play();
+      return;
+    }
+    motionRef.current?.replay();
+  }, [accountCreated, authDone, email, forgotMode, password, play]);
+
+  const handleToggleMode = useCallback(() => {
+    cancelAnimationFrame(playingRef.current);
+    playingRef.current = 0;
+    if (!arrivedRef.current) {
+      arrive(6000);
+      arrivedRef.current = true;
+    }
+
+    setIsSignUp((prev) => !prev);
+    setError("");
+
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      bodyRef.current?.animate(
+        [
+          { opacity: 0.05, transform: "translateY(8px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 470, easing: "ease-out" },
+      );
+      flourishRef.current?.animate(
+        [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }],
+        { duration: 550, delay: 200, fill: "backwards" },
+      );
+      pulseState("hello", 650);
+    }
+  }, [arrive, pulseState]);
+
   const translateError = (message: string) => {
     const normalized = message.toLowerCase();
     if (normalized.includes("already registered") || normalized.includes("already been registered")) {
@@ -103,11 +344,6 @@ export default function LoginForm() {
     if (normalized.includes("password")) return t.login.passwordRequirements;
     if (normalized.includes("email")) return t.login.invalidEmail;
     return message;
-  };
-
-  const goToDestination = () => {
-    router.replace(getSafeRedirect(searchParams.get("redirectTo") || searchParams.get("redirect")));
-    router.refresh();
   };
 
   const handleForgot = async (event: React.FormEvent) => {
@@ -146,7 +382,7 @@ export default function LoginForm() {
         email: authEmail,
         password,
         options: {
-          data: { username: nickname.trim() || authEmail.split("@")[0] },
+          data: { username: authEmail.split("@")[0] },
         },
       });
 
@@ -157,8 +393,7 @@ export default function LoginForm() {
       }
 
       if (data.session) {
-        motionRef.current?.setState("welcome");
-        goToDestination();
+        setAuthDone(true);
       } else {
         setAccountCreated(true);
         setLoading(false);
@@ -186,8 +421,7 @@ export default function LoginForm() {
       return;
     }
 
-    motionRef.current?.setState("welcome");
-    goToDestination();
+    setAuthDone(true);
   };
 
   const returnToSignIn = () => {
@@ -202,236 +436,227 @@ export default function LoginForm() {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-[#f8f5ef] px-5 py-24 text-[#282621]">
-      <Link href="/" className="absolute left-5 top-6 inline-flex min-h-11 items-center sm:left-8" aria-label="Amara home">
-        <AmaraLogo height={24} decorative />
+    <div className="amara-login">
+      <Link
+        ref={chromeLeftRef}
+        href="/"
+        className="amara-login-chrome absolute left-5 top-5 z-20 inline-flex min-h-11 items-center sm:left-8"
+        style={{ opacity: 0 }}
+        aria-label="Amara home"
+      >
+        <AmaraSymbol size={24} decorative />
       </Link>
-      <LocaleToggle className="absolute right-5 top-4 !min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d] sm:right-8" />
-      <div className="w-full max-w-md border border-[#d8cfc2] bg-[#fffdf8] p-6 shadow-[10px_10px_0_#e9e1d6] sm:p-8">
-        <div className="mb-6 flex justify-center">
-          <AmaraMotionLogo
-            ref={motionRef}
-            theme="day"
-            autoplay
-            replayLabel={locale === "zh" ? "重播 Amara 动效" : "Replay Amara animation"}
-            className="w-[216px] sm:w-[244px]"
-          />
-        </div>
-        {accountCreated ? (
-          <div className="text-center">
-            <Mail className="mx-auto mb-4 h-9 w-9 text-[#a34f3d]" strokeWidth={1.5} />
-            <h1 className="font-serif text-3xl font-semibold">{t.login.confirmationTitle}</h1>
-            <p className="mt-4 text-sm leading-7 text-[#6e685f]">{t.login.confirmationMessage}</p>
-            <p className="mt-3 break-all text-sm font-medium text-[#923f30]">{email}</p>
-            <button
-              type="button"
-              onClick={returnToSignIn}
-              className="mt-6 min-h-12 w-full bg-[#a34f3d] px-4 py-3 font-semibold text-white hover:bg-[#893f31]"
-            >
-              {t.login.backToSignIn}
-            </button>
-          </div>
-        ) : forgotMode ? (
-          <>
-            <div className="mb-8 text-center">
-              <h1 className="font-serif text-3xl font-semibold">{forgotSent ? t.login.resetSentTitle : t.login.resetTitle}</h1>
-              {!forgotSent && <p className="mt-3 text-sm leading-6 text-[#6e685f]">{t.login.resetSubtitle}</p>}
-            </div>
+      <div
+        ref={chromeRightRef}
+        className="amara-login-chrome absolute right-5 top-4 z-20 sm:right-8"
+        style={{ opacity: 0 }}
+      >
+        <LocaleToggle />
+      </div>
 
-            {forgotSent ? (
-              <div className="space-y-4">
-                <p className="text-center text-sm leading-7 text-[#6e685f]">
-                  {t.login.resetSent} <span className="break-all font-medium text-[#923f30]">{email}</span>.
-                  <br />
-                  {t.login.resetExpiry}
-                </p>
+      <main ref={mainRef} className="amara-login-main">
+        <section ref={sheetRef} className={`amara-login-sheet ${isZh ? "cn" : "en"}`}>
+          <button
+            ref={logoBtnRef}
+            type="button"
+            onClick={handleLogoClick}
+            aria-label={isZh ? "重播 Amara 动效" : "Replay Amara"}
+            className="amara-login-logo"
+          >
+            <AmaraMotionLogo
+              ref={motionRef}
+              theme="day"
+              autoplay={false}
+              clickableReplay={false}
+              onReady={handleLogoReady}
+              className="w-full"
+            />
+          </button>
+
+          <div ref={bodyRef} className="amara-login-body" style={{ opacity: 0 }}>
+            {accountCreated ? (
+              <div>
+                <h1>{t.login.confirmationTitle}</h1>
+                <p className="text-sm leading-7 text-[#756c63]">{t.login.confirmationMessage}</p>
+                <p className="mt-3 break-all text-sm font-medium text-[#9e4323]">{email}</p>
                 <button
                   type="button"
                   onClick={returnToSignIn}
-                  className="min-h-12 w-full bg-[#a34f3d] px-4 py-3 font-semibold text-white hover:bg-[#893f31]"
+                  className="amara-login-action"
                 >
-                  {t.login.backToSignIn}
+                  <span>{t.login.backToSignIn}</span>
+                  <ArrowIcon />
                 </button>
               </div>
-            ) : (
-              <form onSubmit={handleForgot} className="space-y-4">
-                <div className="relative">
-                  <Mail className="absolute left-3 top-4 h-4 w-4 text-[#817a70]" />
-                  <input
-                    type="text"
-                    aria-label={t.login.email}
-                    placeholder={t.login.email}
-                    value={email}
-                    onFocus={(event) => lookAtInput(event.currentTarget)}
-                    onClick={(event) => lookAtInput(event.currentTarget)}
-                    onKeyUp={(event) => lookAtInput(event.currentTarget)}
-                    onChange={(event) => {
-                      setEmail(event.target.value);
-                      lookAtInput(event.currentTarget);
-                    }}
-                    onBlur={handleFieldBlur}
-                    required
-                    autoComplete="email"
-                    className="min-h-12 w-full border border-[#cfc5b7] bg-[#f8f5ef] py-3 pl-10 pr-4 text-[#282621] placeholder-[#817a70] focus:border-[#a34f3d] focus:outline-none focus:ring-2 focus:ring-[#a34f3d]/15"
-                  />
-                </div>
-
-                {error && <p role="alert" className="text-sm text-[#923f30]">{error}</p>}
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex min-h-12 w-full items-center justify-center gap-2 bg-[#a34f3d] px-4 py-3 font-semibold text-white hover:bg-[#893f31] disabled:opacity-50"
-                >
-                  {loading ? t.login.sending : t.login.sendReset}
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-
-                <p className="text-center text-sm text-[#6e685f]">
-                  {t.login.rememberedPassword}
-                  <button type="button" onClick={returnToSignIn} className="ml-1 font-medium text-[#923f30] hover:underline">
-                    {t.login.backToSignIn}
-                  </button>
-                </p>
-              </form>
-            )}
-          </>
-        ) : (
-          <>
-            <div className="mb-8 text-center">
-              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-[#a34f3d]">{t.login.companionTagline}</p>
-              <h1 className="font-serif text-3xl font-semibold tracking-[-0.02em]">{isSignUp ? t.login.createAccount : t.login.welcomeBack}</h1>
-              <p className="mt-3 text-sm leading-6 text-[#6e685f]">
-                {isSignUp ? t.login.signUpSubtitle : t.login.signInSubtitle}
-              </p>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {isSignUp && (
-                <div className="relative">
-                  <User className="absolute left-3 top-4 h-4 w-4 text-[#817a70]" />
-                  <input
-                    type="text"
-                    aria-label={t.login.nickname}
-                    placeholder={t.login.nickname}
-                    value={nickname}
-                    onFocus={(event) => lookAtInput(event.currentTarget)}
-                    onClick={(event) => lookAtInput(event.currentTarget)}
-                    onKeyUp={(event) => lookAtInput(event.currentTarget)}
-                    onChange={(event) => {
-                      setNickname(event.target.value);
-                      lookAtInput(event.currentTarget);
-                    }}
-                    onBlur={handleFieldBlur}
-                    maxLength={20}
-                    autoComplete="nickname"
-                    className="min-h-12 w-full border border-[#cfc5b7] bg-[#f8f5ef] py-3 pl-10 pr-4 text-[#282621] placeholder-[#817a70] focus:border-[#a34f3d] focus:outline-none focus:ring-2 focus:ring-[#a34f3d]/15"
-                  />
-                </div>
-              )}
-              <div>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-4 h-4 w-4 text-[#817a70]" />
-                  <input
-                    type={isSignUp ? "email" : "text"}
-                    aria-label={t.login.email}
-                    placeholder={isSignUp ? t.login.email : t.login.emailOrLegacyPhone}
-                    value={email}
-                    onFocus={(event) => lookAtInput(event.currentTarget)}
-                    onClick={(event) => lookAtInput(event.currentTarget)}
-                    onKeyUp={(event) => lookAtInput(event.currentTarget)}
-                    onChange={(event) => {
-                      setEmail(event.target.value);
-                      lookAtInput(event.currentTarget);
-                    }}
-                    onBlur={handleFieldBlur}
-                    required
-                    autoComplete="username"
-                    className="min-h-12 w-full border border-[#cfc5b7] bg-[#f8f5ef] py-3 pl-10 pr-4 text-[#282621] placeholder-[#817a70] focus:border-[#a34f3d] focus:outline-none focus:ring-2 focus:ring-[#a34f3d]/15"
-                  />
-                </div>
-                {!isSignUp && <p className="mt-2 text-xs leading-5 text-[#817a70]">{t.login.legacyPhoneHint}</p>}
-              </div>
-              <div className="relative">
-                <Lock className="absolute left-3 top-4 h-4 w-4 text-[#817a70]" />
-                <input
-                  type="password"
-                  aria-label={t.login.password}
-                  placeholder={t.login.password}
-                  value={password}
-                  onFocus={handlePasswordFocus}
-                  onChange={(event) => setPassword(event.target.value)}
-                  onBlur={handleFieldBlur}
-                  required
-                  minLength={6}
-                  autoComplete={isSignUp ? "new-password" : "current-password"}
-                  className="min-h-12 w-full border border-[#cfc5b7] bg-[#f8f5ef] py-3 pl-10 pr-4 text-[#282621] placeholder-[#817a70] focus:border-[#a34f3d] focus:outline-none focus:ring-2 focus:ring-[#a34f3d]/15"
-                />
-              </div>
-
-              {error && <p role="alert" className="text-sm text-[#923f30]">{error}</p>}
-
-              {!isSignUp && (
-                <p className="text-right text-sm">
+            ) : forgotMode ? (
+              forgotSent ? (
+                <div>
+                  <h1>{t.login.resetSentTitle}</h1>
+                  <p className="text-sm leading-7 text-[#756c63]">
+                    {t.login.resetSent}{" "}
+                    <span className="break-all font-medium text-[#9e4323]">{email}</span>.
+                    <br />
+                    {t.login.resetExpiry}
+                  </p>
                   <button
                     type="button"
-                    onClick={() => {
-                      clearIdleTimer();
-                      motionRef.current?.setState("idle");
-                      setForgotMode(true);
-                      setError("");
-                    }}
-                    className="min-h-11 text-[#6e685f] hover:text-[#923f30]"
+                    onClick={returnToSignIn}
+                    className="amara-login-action"
                   >
-                    {t.login.forgotPassword}
+                    <span>{t.login.backToSignIn}</span>
+                    <ArrowIcon />
                   </button>
-                </p>
-              )}
+                </div>
+              ) : (
+                <form onSubmit={handleForgot}>
+                  <h1>{t.login.resetTitle}</h1>
+                  <label className="amara-login-field">
+                    <MailIcon />
+                    <input
+                      type="text"
+                      aria-label={t.login.email}
+                      placeholder={t.login.email}
+                      value={email}
+                      onFocus={(event) => lookAtInput(event.currentTarget, true)}
+                      onClick={(event) => lookAtInput(event.currentTarget)}
+                      onKeyUp={(event) => lookAtInput(event.currentTarget)}
+                      onChange={(event) => {
+                        setEmail(event.target.value);
+                        lookAtInput(event.currentTarget);
+                      }}
+                      onBlur={handleFieldBlur}
+                      required
+                      autoComplete="email"
+                    />
+                  </label>
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="flex min-h-12 w-full items-center justify-center gap-2 bg-[#a34f3d] px-4 py-3 font-semibold text-white hover:bg-[#893f31] disabled:opacity-50"
-              >
-                {loading
-                  ? (isSignUp ? t.login.creatingAccount : t.login.signingIn)
-                  : (isSignUp ? t.login.createAccountButton : t.login.signIn)}
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </form>
+                  {error && <p role="alert" className="mt-2 text-left text-sm text-[#9e4323]">{error}</p>}
 
-            <p className="mt-6 text-center text-sm text-[#6e685f]">
-              {isSignUp ? t.login.alreadyHaveAccount : t.login.newHere}
-              <button
-                type="button"
-                onClick={() => {
-                  const nextSignUp = !isSignUp;
-                  setIsSignUp(nextSignUp);
-                  setError("");
-                  if (nextSignUp) {
-                    pulseState("hello", 600);
-                  } else {
-                    clearIdleTimer();
-                    motionRef.current?.setState("idle");
-                  }
-                }}
-                className="ml-1 min-h-11 font-medium text-[#923f30] hover:underline"
-              >
-                {isSignUp ? t.login.signIn : t.login.signUp}
-              </button>
-            </p>
+                  <button type="submit" disabled={loading} className="amara-login-action">
+                    <span>{loading ? t.login.sending : t.login.sendReset}</span>
+                    <ArrowIcon />
+                  </button>
 
-            {isSignUp && (
-              <p className="mt-5 text-center text-xs leading-6 text-[#817a70]">
-                {t.login.ageAndTerms}{" "}
-                <Link href="/terms" className="text-[#923f30] underline underline-offset-4">{t.login.terms}</Link>
-                {" "}{t.login.and}{" "}
-                <Link href="/content-policy" className="text-[#923f30] underline underline-offset-4">{t.login.contentPolicy}</Link>.
-              </p>
+                  <div className="amara-login-change">
+                    <button type="button" onClick={returnToSignIn}>
+                      {t.login.backToSignIn}
+                    </button>
+                  </div>
+                </form>
+              )
+            ) : (
+              <>
+                <h1 style={authDone ? { visibility: "hidden" } : undefined}>
+                  <span>{copy.opening}</span>
+                  <em>
+                    <span>{copy.ending}</span>
+                    <svg viewBox="0 0 104 12" preserveAspectRatio="none" aria-hidden="true">
+                      <path
+                        ref={flourishRef}
+                        className="amara-login-flourish"
+                        d="M2 9C20 1.8 75 .7 101 5.9"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeWidth="1.7"
+                        pathLength={1}
+                        strokeDasharray="1 1"
+                        strokeDashoffset={1}
+                      />
+                    </svg>
+                  </em>
+                </h1>
+
+                <form
+                  onSubmit={handleSubmit}
+                  style={authDone ? { visibility: "hidden" } : undefined}
+                >
+                  <label className="amara-login-field">
+                    <MailIcon />
+                    <input
+                      type={isSignUp ? "email" : "text"}
+                      aria-label={t.login.email}
+                      placeholder={t.login.email}
+                      value={email}
+                      onFocus={(event) => lookAtInput(event.currentTarget, true)}
+                      onClick={(event) => lookAtInput(event.currentTarget)}
+                      onKeyUp={(event) => lookAtInput(event.currentTarget)}
+                      onChange={(event) => {
+                        setEmail(event.target.value);
+                        lookAtInput(event.currentTarget);
+                      }}
+                      onBlur={handleFieldBlur}
+                      required
+                      autoComplete="username"
+                    />
+                  </label>
+
+                  <label className="amara-login-field">
+                    <LockIcon />
+                    <input
+                      type="password"
+                      aria-label={copy.passwordPlaceholder}
+                      placeholder={copy.passwordPlaceholder}
+                      value={password}
+                      onFocus={handlePasswordFocus}
+                      onChange={(event) => setPassword(event.target.value)}
+                      onBlur={handleFieldBlur}
+                      required
+                      minLength={6}
+                      autoComplete={isSignUp ? "new-password" : "current-password"}
+                    />
+                  </label>
+
+                  {error && <p role="alert" className="mt-2 text-left text-sm text-[#9e4323]">{error}</p>}
+
+                  <button type="submit" disabled={loading} className="amara-login-action">
+                    <span>{loading ? (isSignUp ? t.login.creatingAccount : t.login.signingIn) : copy.submit}</span>
+                    <ArrowIcon />
+                  </button>
+
+                  <div className="amara-login-change">
+                    <span>{copy.prompt}</span>
+                    <button type="button" onClick={handleToggleMode}>
+                      {copy.toggle}
+                    </button>
+                  </div>
+
+                  {!isSignUp ? (
+                    <div className="mt-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearIdleTimer();
+                          motionRef.current?.setState("idle");
+                          setForgotMode(true);
+                          setError("");
+                        }}
+                        className="inline-flex min-h-9 items-center text-xs text-[#756c63]/80 transition-colors hover:text-[#9e4323]"
+                      >
+                        {t.login.forgotPassword}
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="mt-4 text-center text-[11px] leading-5 text-[#756c63]/80">
+                      {t.login.ageAndTerms}{" "}
+                      <Link href="/terms" className="text-[#9e4323] underline underline-offset-4">{t.login.terms}</Link>
+                      {" "}{t.login.and}{" "}
+                      <Link href="/content-policy" className="text-[#9e4323] underline underline-offset-4">{t.login.contentPolicy}</Link>
+                      {isZh ? "。" : "."}
+                    </p>
+                  )}
+                </form>
+
+                {authDone && (
+                  <div className="amara-login-done">
+                    <p ref={doneTextRef}>{copy.done}</p>
+                  </div>
+                )}
+              </>
             )}
-          </>
-        )}
-      </div>
+          </div>
+        </section>
+      </main>
     </div>
   );
 }
