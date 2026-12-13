@@ -9,6 +9,7 @@ import { formatDate, type Dream } from "@/components/amara-ui";
 import { type LetterDetail } from "@/lib/letter";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { normalizeChatReply, readSavedReply, replyBubbleDelay, splitChatReply } from "@/lib/chat-reply";
+import { computeInitialReplyPauseMs, planMidReplyInterruption } from "@/lib/chat-rhythm";
 import { recoverPersistedReply } from "@/lib/chat-recovery";
 import {
   appendToUserBurst,
@@ -145,7 +146,22 @@ function ChatInner() {
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initRunRef = useRef(0);
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const revealRef = useRef<{ localId: string; fullText: string; runId: number } | null>(null);
+  const revealRef = useRef<{
+    localId: string;
+    turnId?: string;
+    fullText: string;
+    bubbles: string[];
+    revealedCount: number;
+    runId: number;
+  } | null>(null);
+  const inFlightTurnRef = useRef<{
+    turnId: string;
+    userKey: string;
+    userText: string;
+    startedAt: number;
+    references: SendReferences;
+  } | null>(null);
+  const supersededTurnIdRef = useRef<string | null>(null);
   const flushBurstRef = useRef<() => Promise<void>>(async () => {});
   const scheduleBurstFlushRef = useRef<(immediate?: boolean) => void>(() => {});
   const companionRef = useRef<Companion | null>(null);
@@ -252,16 +268,30 @@ function ChatInner() {
     initRunRef.current === runId && companionRef.current?.id === companionId
   ), []);
 
-  const finishPendingReveal = useCallback(() => {
+  /**
+   * Stops an in-progress bubble reveal cleanly when the user sends a follow-up mid-reply:
+   * - If still in initial pause (0 bubbles shown), removes the obsolete typing placeholder and returns
+   *   its turnId so the server can exclude the superseded turn.
+   * - If >=1 bubble was already shown, freezes on the shown bubbles without dumping remaining stale ones.
+   */
+  const interruptPendingReveal = useCallback((): string | null => {
     const active = revealRef.current;
     if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
     revealTimerRef.current = null;
     revealRef.current = null;
     setAmaraTyping(false);
-    if (!active || active.runId !== initRunRef.current) return;
+    if (!active || active.runId !== initRunRef.current) return null;
+    if (active.revealedCount <= 0) {
+      setMessages((current) => current.filter((message) => message.localId !== active.localId));
+      return active.turnId || null;
+    }
+    const frozenText = active.bubbles.slice(0, active.revealedCount).join("\n\n");
     setMessages((current) => current.map((message) => (
-      message.localId === active.localId ? { ...message, content: active.fullText, typing: false } : message
+      message.localId === active.localId
+        ? { ...message, content: frozenText || message.content, typing: false }
+        : message
     )));
+    return null;
   }, []);
 
   const clearBurstTimer = useCallback(() => {
@@ -477,10 +507,13 @@ function ChatInner() {
   // Async suggestions change the viewport height after the first history paint.
   }, [messages, suggestions.length, suggestionLatch.latched]);
 
-  /** Reveal companion replies bubble-by-bubble like WeChat instead of a character typewriter. */
+  /**
+   * Reveal companion replies bubble-by-bubble with a configurable 800-2500ms initial
+   * typing pause (minus elapsed network time) and content-length dynamic pauses.
+   */
   function revealReplyBubbles(
     text: string,
-    server: { id?: string; created_at: string },
+    server: { id?: string; turnId?: string; created_at: string; elapsedMs?: number },
     runId: number,
     existingLocalId?: string,
   ) {
@@ -489,7 +522,7 @@ function ChatInner() {
     revealTimerRef.current = null;
     revealRef.current = null;
 
-    const fullText = normalizeChatReply(text);
+    const fullText = normalizeChatReply(text, 4);
     const bubbles = splitChatReply(fullText);
     const localId = existingLocalId || (server.id ? `server:${server.id}` : `greeting:${runId}`);
     const reduceMotion = typeof window.matchMedia === "function"
@@ -515,7 +548,7 @@ function ChatInner() {
       });
     };
 
-    if (reduceMotion || bubbles.length <= 1) {
+    if (reduceMotion || bubbles.length === 0) {
       upsert(fullText, false);
       setAmaraTyping(false);
       if (draftBurstRef.current && !sendingRef.current) {
@@ -524,37 +557,81 @@ function ChatInner() {
       return;
     }
 
-    // Pop bubble 0 whole immediately, then pause with a typing bubble before each next bubble.
-    upsert(bubbles[0], true);
-    setAmaraTyping(true);
-    revealRef.current = { localId, fullText, runId };
+    const initialDelay = computeInitialReplyPauseMs(bubbles[0], {
+      elapsedMs: server.elapsedMs ?? 0,
+    });
 
-    let nextIndex = 1;
-    const scheduleNext = () => {
-      const nextBubble = bubbles[nextIndex];
-      revealTimerRef.current = setTimeout(() => {
-        if (runId !== initRunRef.current || revealRef.current?.localId !== localId) return;
-        const shown = bubbles.slice(0, nextIndex + 1).join("\n\n");
-        const hasMoreBubbles = nextIndex + 1 < bubbles.length;
-        setMessages((current) => current.map((item) => (
-          item.localId === localId
-            ? { ...item, content: hasMoreBubbles ? shown : fullText, typing: hasMoreBubbles }
-            : item
-        )));
-        nextIndex += 1;
-        if (hasMoreBubbles) {
-          scheduleNext();
-          return;
-        }
+    const startBubbleSequence = () => {
+      if (runId !== initRunRef.current) return;
+      if (bubbles.length <= 1) {
         revealTimerRef.current = null;
         revealRef.current = null;
+        upsert(fullText, false);
         setAmaraTyping(false);
         if (draftBurstRef.current && !sendingRef.current) {
           scheduleBurstFlushRef.current(false);
         }
-      }, replyBubbleDelay(nextBubble));
+        return;
+      }
+
+      upsert(bubbles[0], true);
+      setAmaraTyping(true);
+      revealRef.current = {
+        localId,
+        turnId: server.turnId,
+        fullText,
+        bubbles,
+        revealedCount: 1,
+        runId,
+      };
+
+      let nextIndex = 1;
+      const scheduleNext = () => {
+        const nextBubble = bubbles[nextIndex];
+        revealTimerRef.current = setTimeout(() => {
+          if (runId !== initRunRef.current || revealRef.current?.localId !== localId) return;
+          const shown = bubbles.slice(0, nextIndex + 1).join("\n\n");
+          const hasMoreBubbles = nextIndex + 1 < bubbles.length;
+          if (revealRef.current) {
+            revealRef.current.revealedCount = nextIndex + 1;
+          }
+          setMessages((current) => current.map((item) => (
+            item.localId === localId
+              ? { ...item, content: hasMoreBubbles ? shown : fullText, typing: hasMoreBubbles }
+              : item
+          )));
+          nextIndex += 1;
+          if (hasMoreBubbles) {
+            scheduleNext();
+            return;
+          }
+          revealTimerRef.current = null;
+          revealRef.current = null;
+          setAmaraTyping(false);
+          if (draftBurstRef.current && !sendingRef.current) {
+            scheduleBurstFlushRef.current(false);
+          }
+        }, replyBubbleDelay(nextBubble));
+      };
+      scheduleNext();
     };
-    scheduleNext();
+
+    if (initialDelay > 0) {
+      upsert("", true);
+      setAmaraTyping(true);
+      revealRef.current = {
+        localId,
+        turnId: server.turnId,
+        fullText,
+        bubbles,
+        revealedCount: 0,
+        runId,
+      };
+      revealTimerRef.current = setTimeout(startBubbleSequence, initialDelay);
+      return;
+    }
+
+    startBubbleSequence();
   }
 
   const loadEarlier = useCallback(async () => {
@@ -647,11 +724,14 @@ function ChatInner() {
 
     const runId = initRunRef.current;
     const requestLocale = localeRef.current;
-    finishPendingReveal();
+    interruptPendingReveal();
     followBottomRef.current = true;
     sendingRef.current = true;
     setLoading(true);
     setSendError("");
+    const requestStartedAt = Date.now();
+    const supersedeTurnId = supersededTurnIdRef.current;
+    supersededTurnIdRef.current = null;
 
     const activeDreamId = draft.references.dream_id;
     const activeLetterId = draft.references.letter_id;
@@ -701,7 +781,18 @@ function ChatInner() {
         if (!foundReply) confirmed.push({ id: meta.replyId, localId: replyKey, role: "assistant", content: "", created_at: replyIso, animate: true, typing: true });
         return confirmed;
       });
-      revealReplyBubbles(savedReply, { id: meta.replyId, created_at: replyIso }, runId, replyKey);
+      revealReplyBubbles(
+        savedReply,
+        {
+          id: meta.replyId,
+          turnId,
+          created_at: replyIso,
+          elapsedMs: Date.now() - requestStartedAt,
+        },
+        runId,
+        replyKey,
+      );
+      if (inFlightTurnRef.current?.turnId === turnId) inFlightTurnRef.current = null;
       if (pendingRef.current?.id === turnId) pendingRef.current = null;
       try { sessionStorage.removeItem(key); } catch { /* private browsing */ }
     };
@@ -770,9 +861,21 @@ function ChatInner() {
         letter_id: activeLetterId || undefined,
         ephemeral: activeEphemeral || undefined,
         client_turn_id: turnId,
+        supersede_turn_id: supersedeTurnId || undefined,
         locale: requestLocale,
         timezone: browserTimeZone(),
       });
+      inFlightTurnRef.current = {
+        turnId,
+        userKey,
+        userText: text,
+        startedAt: requestStartedAt,
+        references: {
+          dream_id: activeDreamId,
+          letter_id: activeLetterId,
+          ephemeral: activeEphemeral || undefined,
+        },
+      };
 
       const localizeServerError = (problem: { code?: string; error?: string }, status: number) => {
         const c = chatCopy[requestLocale];
@@ -841,6 +944,10 @@ function ChatInner() {
       });
     } catch (error) {
       if (!isCurrentCompanion(runId, companionId)) return;
+      if (controller.signal.aborted && inFlightTurnRef.current?.turnId !== turnId) {
+        // Intentionally aborted by mid-reply user follow-up; do not surface error or restore stale input.
+        return;
+      }
       const isTimeoutOrStreamDrop =
         recoverableTransportError &&
         requestDispatched &&
@@ -879,6 +986,7 @@ function ChatInner() {
       clearTimeout(timeout);
       clearTimeout(slowTimer);
       if (activeSendAbortRef.current === controller) activeSendAbortRef.current = null;
+      if (inFlightTurnRef.current?.turnId === turnId) inFlightTurnRef.current = null;
       if (isCurrentCompanion(runId, companionId)) {
         sendingRef.current = false;
         setLoading(false);
@@ -889,7 +997,7 @@ function ChatInner() {
         }
       }
     }
-  }, [clearBurstTimer, finishPendingReveal, isCurrentCompanion]);
+  }, [clearBurstTimer, interruptPendingReveal, isCurrentCompanion]);
 
   const scheduleBurstFlush = useCallback((immediate = false) => {
     clearBurstTimer();
@@ -965,6 +1073,44 @@ function ChatInner() {
 
     if (!references) setInput("");
 
+    // Mid-reply interruption: if Amara is still generating, waiting in initial pause,
+    // or revealing bubbles, abort/freeze the outdated reply cleanly and merge any
+    // un-answered in-flight message with the user's new follow-up.
+    const inFlight = inFlightTurnRef.current;
+    const plan = planMidReplyInterruption({
+      inFlightTurnId: inFlight?.turnId || null,
+      inFlightUserText: inFlight?.userText || null,
+      pendingRevealReplyId: revealRef.current?.turnId || revealRef.current?.localId || null,
+      revealedBubbleCount: revealRef.current?.revealedCount ?? 0,
+      totalRevealBubbles: revealRef.current?.bubbles.length ?? 0,
+    });
+    if (plan.abortInFlightRequest && inFlight) {
+      inFlightTurnRef.current = null;
+      supersededTurnIdRef.current = plan.supersedeTurnId;
+      activeSendAbortRef.current?.abort();
+      activeSendAbortRef.current = null;
+      sendingRef.current = false;
+      setLoading(false);
+      setAmaraTyping(false);
+      setSlowReplyHint("none");
+      const staleReplyKey = `turn:${inFlight.turnId}:assistant`;
+      setMessages((current) => current.filter((m) => m.localId !== staleReplyKey && m.localId !== inFlight.userKey));
+      if (inFlight.userText && !draftBurstRef.current) {
+        draftBurstRef.current = appendToUserBurst(null, {
+          text: inFlight.userText,
+          nowMs: inFlight.startedAt,
+          nowIso: new Date(inFlight.startedAt).toISOString(),
+          createLocalId: () => inFlight.userKey,
+          references: inFlight.references,
+        });
+      }
+    } else if (plan.cancelPendingReveal) {
+      const discardedTurnId = interruptPendingReveal();
+      if (discardedTurnId) {
+        supersededTurnIdRef.current = discardedTurnId;
+      }
+    }
+
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const isNewBurst = !draftBurstRef.current;
@@ -1006,7 +1152,7 @@ function ChatInner() {
     if (!sendingRef.current) {
       scheduleBurstFlush(Boolean(options?.immediate));
     }
-  }, [dreamContext, letterContext, ephemeralMode, latchSuggestions, scheduleBurstFlush]);
+  }, [dreamContext, letterContext, ephemeralMode, interruptPendingReveal, latchSuggestions, scheduleBurstFlush]);
 
   function handleSend() {
     sendMessage(input);
@@ -1446,6 +1592,15 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
               </div>
             </div>
           </div>
+          <Link
+            href="/memories"
+            onClick={onClose}
+            className="flex min-h-11 w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm text-[#49453E] transition hover:bg-[#F1ECE4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/10 active:scale-[0.98] motion-reduce:transform-none"
+            style={{ letterSpacing: 1 }}
+          >
+            {locale === "zh" ? "长期记忆管理" : "Long-term Memories"}
+            <ChevronRight style={{ width: 16, height: 16, opacity: 0.55 }} />
+          </Link>
           {!quota?.isMember && (
             <>
               <p className="mb-3 text-xs leading-5 text-[#756F66]">{copy.freePlanNote}</p>
@@ -1507,6 +1662,15 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
 
         {/* 菜单项 */}
         <div className="space-y-1 px-4 pb-[max(16px,env(safe-area-inset-bottom))]">
+          <Link
+            href="/memories"
+            onClick={onClose}
+            className="flex min-h-11 w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm text-[#49453E] transition hover:bg-[#F1ECE4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/10 active:scale-[0.98] motion-reduce:transform-none"
+            style={{ letterSpacing: 1 }}
+          >
+            {locale === "zh" ? "长期记忆管理" : "Long-term Memories"}
+            <ChevronRight style={{ width: 16, height: 16, opacity: 0.55 }} />
+          </Link>
           {!quota?.isMember && (
             <button type="button" onClick={onShowPaywall} className="flex min-h-11 w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm text-[#49453E] transition hover:bg-[#F1ECE4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/10 active:scale-[0.98] motion-reduce:transform-none" style={{ letterSpacing: 1 }}>
               {copy.viewPlans}

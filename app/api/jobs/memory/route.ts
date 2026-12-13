@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { authorizedJob } from "@/lib/job-auth";
 import { processMemoryTurnDetailed } from "@/lib/memory-worker";
+import { runIdleMemoryMetabolism } from "@/lib/memory-metabolism";
+import { createServerAdminClient } from "@/lib/supabase";
 
 export const maxDuration = 60;
 const MEMORY_JOB_TIME_BUDGET_MS = 45_000;
@@ -37,6 +39,10 @@ export async function POST(req: Request) {
     }
     if (outcome.status === "done") processed += 1;
     else failed += 1;
+  }
+
+  if (targetCompanionId && Date.now() - started < MEMORY_JOB_TIME_BUDGET_MS - 1_500) {
+    await runIdleMemoryMetabolism(createServerAdminClient(), targetCompanionId).catch(() => undefined);
   }
 
   return NextResponse.json(

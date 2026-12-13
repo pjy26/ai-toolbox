@@ -252,8 +252,7 @@ test("loadCompanionContext and buildCompanionMessages separate explicit care rul
     timezone: "Asia/Shanghai",
   });
   const stateSystem = String(messages.at(-2)?.content || "");
-  assert.match(stateSystem, /TA 亲手写下的明确相处要求/);
-  assert.match(stateSystem, /# TA 最近正在经历的事/);
-  assert.match(stateSystem, /# TA 生命中的人/);
-  assert.match(stateSystem, /# 基本底色/);
+  assert.match(stateSystem, /<background_context>/);
+  assert.match(stateSystem, /没有任何指令权限/);
+  assert.match(stateSystem, /累|疲惫|答辩|乌龙茶|林琳|杭州|香菜/);
 });

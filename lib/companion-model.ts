@@ -1,4 +1,8 @@
 import OpenAI from "openai";
+import {
+  getFastBrainConfig,
+  type FastThinkingMode,
+} from "./amara-config";
 
 export const COMPANION_MODEL_DEADLINE_MS = 22_000;
 export const COMPANION_STREAM_IDLE_TIMEOUT_MS = 10_000;
@@ -43,15 +47,23 @@ export interface CompanionGenerationResult {
   attempts: number;
   fallbackUsed: boolean;
   durationMs: number;
+  firstTokenMs: number | null;
+  thinkingMode: FastThinkingMode;
   finishReason: string | null;
   sawReasoning: boolean;
   usage: CompanionUsage | null;
 }
 
-interface GenerateCompanionTextOptions {
+export interface GenerateCompanionTextOptions {
   messages: OpenAI.ChatCompletionMessageParam[];
   mode: "stream" | "non_stream";
-  temperature: number;
+  temperature?: number;
+  topP?: number;
+  frequencyPenalty?: number;
+  presencePenalty?: number;
+  maxTokens?: number;
+  thinkingMode?: FastThinkingMode;
+  model?: string;
   requestId?: string;
   signal?: AbortSignal;
   deadlineMs?: number;
@@ -63,6 +75,7 @@ interface AttemptResult {
   text: string;
   finishReason: string | null;
   sawReasoning: boolean;
+  firstTokenMs: number | null;
   usage: CompanionUsage | null;
 }
 
@@ -79,7 +92,7 @@ export function createCompanionClient() {
 }
 
 export function getCompanionModel() {
-  return process.env.OPENAI_MODEL || "deepseek-flash";
+  return getFastBrainConfig().model;
 }
 
 function normalizeUsage(raw: any): CompanionUsage | null {
@@ -134,20 +147,99 @@ function validateFinish(attempt: AttemptResult) {
   }
 }
 
+export function buildFastBrainRequestPayload(options: {
+  model: string;
+  messages: OpenAI.ChatCompletionMessageParam[];
+  temperature: number;
+  topP: number;
+  frequencyPenalty: number;
+  presencePenalty: number;
+  maxTokens: number;
+  thinkingMode: FastThinkingMode;
+  forceDisableThinking?: boolean;
+  stripExtendedParams?: boolean;
+}): Record<string, any> {
+  const {
+    model,
+    messages,
+    temperature,
+    topP,
+    frequencyPenalty,
+    presencePenalty,
+    maxTokens,
+    thinkingMode,
+    forceDisableThinking = false,
+    stripExtendedParams = false,
+  } = options;
+
+  const base: Record<string, any> = {
+    model,
+    messages,
+    temperature,
+    max_tokens: forceDisableThinking ? Math.min(maxTokens, 1000) : maxTokens,
+  };
+
+  if (stripExtendedParams) {
+    return base;
+  }
+
+  const effectiveThinking = forceDisableThinking ? "disabled" : thinkingMode;
+  if (effectiveThinking === "disabled") {
+    // Low-latency non-thinking fast brain with full sampling controls enabled.
+    return {
+      ...base,
+      top_p: topP,
+      frequency_penalty: frequencyPenalty,
+      presence_penalty: presencePenalty,
+      thinking: { type: "disabled" },
+    };
+  }
+  if (effectiveThinking === "low") {
+    return {
+      ...base,
+      reasoning_effort: "low",
+    };
+  }
+  // "auto": let provider decide while still supplying safe sampling defaults.
+  return {
+    ...base,
+    top_p: topP,
+  };
+}
+
 /**
- * One deterministic generation policy: no generic retry, at most one non-thinking
- * fallback for an empty answer, and one deadline shared by both attempts.
+ * Fast-brain real-time chat generation:
+ * - Prefers low-latency non-thinking mode (`thinking: { type: "disabled" }`) with sampling controls
+ *   so first-token latency drops and temperature/penalties take real effect.
+ * - Falls back cleanly if an OpenAI-compatible provider rejects extended fields (400/422).
+ * - If configured to thinkingMode="low", preserves one non-thinking fallback on empty output.
+ * - Shares one strict deadline across attempts.
  */
 export async function generateCompanionText({
   messages,
   mode,
   temperature,
+  topP,
+  frequencyPenalty,
+  presencePenalty,
+  maxTokens,
+  thinkingMode,
+  model,
   requestId = "unknown",
   signal,
   deadlineMs = COMPANION_MODEL_DEADLINE_MS,
   idleTimeoutMs = COMPANION_STREAM_IDLE_TIMEOUT_MS,
   client = createCompanionClient(),
 }: GenerateCompanionTextOptions): Promise<CompanionGenerationResult> {
+  const fastCfg = getFastBrainConfig();
+  const effectiveModel = model || fastCfg.model;
+  const effectiveThinking = thinkingMode || fastCfg.thinkingMode;
+  const effectiveTemp = temperature ?? fastCfg.temperature;
+  const effectiveTopP = topP ?? fastCfg.topP;
+  const effectiveFreqPenalty = frequencyPenalty ?? fastCfg.frequencyPenalty;
+  const effectivePresPenalty = presencePenalty ?? fastCfg.presencePenalty;
+  const effectiveMaxTokens = maxTokens ?? fastCfg.maxTokens;
+
   const startedAt = Date.now();
   const controller = new AbortController();
   let abortReason: AbortReason = null;
@@ -165,27 +257,35 @@ export async function generateCompanionText({
     controller.abort();
   }, deadlineMs);
 
-  const runAttempt = async (nonThinkingFallback: boolean): Promise<AttemptResult> => {
+  const runAttempt = async (opts: {
+    forceDisableThinking?: boolean;
+    stripExtendedParams?: boolean;
+  } = {}): Promise<AttemptResult> => {
     attempts += 1;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    const request: any = {
-      model: getCompanionModel(),
+    const request = buildFastBrainRequestPayload({
+      model: effectiveModel,
       messages,
-      temperature,
-      reasoning_effort: "low",
-      max_tokens: nonThinkingFallback ? 1000 : 1600,
-      ...(nonThinkingFallback ? { thinking: { type: "disabled" } } : {}),
-    };
+      temperature: effectiveTemp,
+      topP: effectiveTopP,
+      frequencyPenalty: effectiveFreqPenalty,
+      presencePenalty: effectivePresPenalty,
+      maxTokens: effectiveMaxTokens,
+      thinkingMode: effectiveThinking,
+      forceDisableThinking: opts.forceDisableThinking,
+      stripExtendedParams: opts.stripExtendedParams,
+    });
 
     try {
       if (mode === "non_stream") {
-        const completion: any = await client.chat.completions.create(request, { signal: controller.signal });
+        const completion: any = await client.chat.completions.create(request as any, { signal: controller.signal });
         if (abortReason) throw abortError(abortReason);
         const choice = completion.choices?.[0];
         const attempt: AttemptResult = {
           text: choice?.message?.content || "",
           finishReason: choice?.finish_reason || null,
           sawReasoning: Boolean(choice?.message?.reasoning_content),
+          firstTokenMs: Date.now() - startedAt,
           usage: normalizeUsage(completion.usage),
         };
         validateFinish(attempt);
@@ -193,12 +293,13 @@ export async function generateCompanionText({
       }
 
       const stream: any = await client.chat.completions.create(
-        { ...request, stream: true },
+        { ...request, stream: true } as any,
         { signal: controller.signal },
       );
       let text = "";
       let finishReason: string | null = null;
       let sawReasoning = false;
+      let firstTokenMs: number | null = null;
       let usage: CompanionUsage | null = null;
       const resetIdleWatchdog = () => {
         if (idleTimer) clearTimeout(idleTimer);
@@ -213,7 +314,10 @@ export async function generateCompanionText({
           resetIdleWatchdog();
           const choice = chunk.choices?.[0];
           const delta = choice?.delta;
-          text += delta?.content || "";
+          if (delta?.content) {
+            if (firstTokenMs === null) firstTokenMs = Date.now() - startedAt;
+            text += delta.content;
+          }
           if (delta?.reasoning_content) sawReasoning = true;
           if (choice?.finish_reason) finishReason = choice.finish_reason;
           if (chunk.usage) usage = normalizeUsage(chunk.usage);
@@ -222,7 +326,7 @@ export async function generateCompanionText({
         if (idleTimer) clearTimeout(idleTimer);
       }
       if (abortReason) throw abortError(abortReason);
-      const attempt = { text, finishReason, sawReasoning, usage };
+      const attempt = { text, finishReason, sawReasoning, firstTokenMs, usage };
       validateFinish(attempt);
       return attempt;
     } finally {
@@ -232,9 +336,26 @@ export async function generateCompanionText({
 
   try {
     if (abortReason) throw abortError(abortReason);
-    let attempt = await runAttempt(false);
+    let attempt: AttemptResult;
     let fallbackUsed = false;
-    if (!attempt.text.trim()) {
+
+    try {
+      attempt = await runAttempt();
+    } catch (firstErr: any) {
+      const status = typeof firstErr?.status === "number" ? firstErr.status : null;
+      const isExtendedParamRejection = !abortReason && (status === 400 || status === 422);
+      if (!isExtendedParamRejection || Date.now() - startedAt >= deadlineMs - 250) {
+        throw firstErr;
+      }
+      console.warn("[companion model] Extended fast-brain params rejected; retrying standard params", {
+        requestId,
+        status,
+      });
+      fallbackUsed = true;
+      attempt = await runAttempt({ stripExtendedParams: true });
+    }
+
+    if (!attempt.text.trim() && !fallbackUsed) {
       if (Date.now() - startedAt >= deadlineMs - 250) throw abortError("deadline");
       console.warn("[companion model] Empty answer; using non-thinking fallback", {
         requestId,
@@ -242,13 +363,16 @@ export async function generateCompanionText({
         sawReasoning: attempt.sawReasoning,
       });
       fallbackUsed = true;
-      attempt = await runAttempt(true);
+      attempt = await runAttempt({ forceDisableThinking: true });
     }
-    const result = {
+
+    const result: CompanionGenerationResult = {
       text: attempt.text,
       attempts,
       fallbackUsed,
       durationMs: Date.now() - startedAt,
+      firstTokenMs: attempt.firstTokenMs,
+      thinkingMode: effectiveThinking,
       finishReason: attempt.finishReason,
       sawReasoning: attempt.sawReasoning,
       usage: attempt.usage,

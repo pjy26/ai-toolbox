@@ -8,7 +8,7 @@
  * - Optional heterogeneous judge model via RELATIONSHIP_JUDGE_MODEL (defaults to companion model).
  */
 
-import { createCompanionClient, getCompanionModel } from "./companion-model";
+import { getSlowBrainModel, runSlowBrainCompletion } from "./slow-brain";
 import type { DisclosureLevel, KnappRubricResult, RubricVerdict } from "./knapp-relationship";
 
 export const KNAPP_RUBRIC_SYSTEM_PROMPT = `You are a strictly calibrated relationship-signal judge for a romantic AI companion.
@@ -89,7 +89,7 @@ export function shouldRunKnappRubric(input: {
 
 export function getRelationshipJudgeModel(): string {
   const configured = process.env.RELATIONSHIP_JUDGE_MODEL?.trim();
-  return configured || getCompanionModel();
+  return configured || getSlowBrainModel();
 }
 
 export async function evaluateKnappRubricTurn({
@@ -122,17 +122,12 @@ export async function evaluateKnappRubricTurn({
 
   const rawText = generate
     ? await generate(messages)
-    : await (async () => {
-        const completion = await createCompanionClient().chat.completions.create({
-          model: getRelationshipJudgeModel(),
-          temperature: 0.1,
-          max_tokens: 900,
-          response_format: { type: "json_object" },
-          messages,
-        });
-        if (completion.choices[0]?.finish_reason !== "stop") return "";
-        return completion.choices[0]?.message?.content || "";
-      })();
+    : await runSlowBrainCompletion({
+        messages,
+        temperature: 0.1,
+        maxTokens: 900,
+        jsonMode: true,
+      }).catch(() => "");
 
   if (!rawText || !rawText.trim()) return null;
   try {

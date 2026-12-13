@@ -110,32 +110,42 @@ export async function listMemoryRecords(
   const candidateLimit = previewSize ? Math.min(200, previewSize * 3) : 200;
   const [summaryResult, profileResult] = await Promise.all([
     (async () => {
-      const rich = await supabase
+      const v7 = await supabase
         .from("memory_summaries")
-        .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, effective_at, event_date, valid_until, created_at, updated_at")
+        .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, effective_at, event_date, valid_until, memory_tier, lifecycle_state, created_at, updated_at")
         .in("companion_id", companionIds)
         .order("effective_at", { ascending: false })
         .limit(candidateLimit);
-      if (!rich.error) return rich;
-      if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
-        const mid = await supabase
+      if (!v7.error) return v7;
+      if (v7.error.code === "42703" || v7.error.code === "PGRST204") {
+        const rich = await supabase
           .from("memory_summaries")
-          .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, created_at, updated_at")
+          .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, effective_at, event_date, valid_until, created_at, updated_at")
           .in("companion_id", companionIds)
-          .order("updated_at", { ascending: false })
+          .order("effective_at", { ascending: false })
           .limit(candidateLimit);
-        if (!mid.error) return mid;
-        if (mid.error.code === "42703" || mid.error.code === "PGRST204") {
-          return supabase
+        if (!rich.error) return rich;
+        if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
+          const mid = await supabase
             .from("memory_summaries")
-            .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, created_at, updated_at")
+            .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, created_at, updated_at")
             .in("companion_id", companionIds)
             .order("updated_at", { ascending: false })
             .limit(candidateLimit);
+          if (!mid.error) return mid;
+          if (mid.error.code === "42703" || mid.error.code === "PGRST204") {
+            return supabase
+              .from("memory_summaries")
+              .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, created_at, updated_at")
+              .in("companion_id", companionIds)
+              .order("updated_at", { ascending: false })
+              .limit(candidateLimit);
+          }
+          return mid;
         }
-        return mid;
+        return rich;
       }
-      return rich;
+      return v7;
     })(),
     supabase
       .from("user_profiles")
@@ -146,7 +156,10 @@ export async function listMemoryRecords(
   if (profileResult.error) throw new Error(profileResult.error.message);
 
   const summaries = ((summaryResult.data || []) as any[])
-    .filter((memory) => isUserScopedMemoryText(memory.summary))
+    .filter((memory) =>
+      (!memory.lifecycle_state || memory.lifecycle_state === "active") &&
+      isUserScopedMemoryText(memory.summary),
+    )
     .map((memory) => {
       const factAt =
         (typeof memory.effective_at === "string" && memory.effective_at) ||

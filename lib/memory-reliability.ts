@@ -1,3 +1,5 @@
+import { isTransientVentingHyperbole } from "./memory-metabolism";
+
 // 纯文本记忆可靠性规则：不依赖数据库、embedding 或模型，便于本地回归测试。
 // 冲突时宁可少记，也不拼接、调和或编造第三条“新事实”。
 
@@ -34,7 +36,8 @@ export function isUserScopedMemoryText(value: unknown): value is string {
     Boolean(value.trim()) &&
     !NON_USER_SCOPED_MEMORY_PATTERN.test(value) &&
     !UNSAFE_RELATIONSHIP_MEMORY_PATTERN.test(value) &&
-    !FICTIONAL_AI_INTERACTION_PATTERN.test(value)
+    !FICTIONAL_AI_INTERACTION_PATTERN.test(value) &&
+    !isTransientVentingHyperbole(value)
   );
 }
 

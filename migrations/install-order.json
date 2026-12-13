@@ -29,5 +29,6 @@
   "migrations/memory_reliability_v4.sql",
   "migrations/memory_reliability_v5.sql",
   "migrations/prompt_debug_v1.sql",
-  "migrations/safety_memory_v6.sql"
+  "migrations/safety_memory_v6.sql",
+  "migrations/memory_architecture_v7.sql"
 ]

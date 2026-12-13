@@ -1,11 +1,15 @@
 import { memoryTextSimilarity, normalizeMemoryText } from "./memory-reliability";
+import { getChatRhythmConfig, type ArchMode } from "./amara-config";
+import {
+  computeInterBubblePauseMs,
+  hasProtectedCopyableContent,
+  splitChatReplyProtected,
+  splitLongProseIntoBubbles,
+} from "./chat-rhythm";
 
-/** Blank lines separate companion bubbles in storage and in model history. */
+/** Blank lines separate companion bubbles while preserving protected code/quotes/links/drafts. */
 export function splitChatReply(text: string): string[] {
-  return text
-    .split(/\r?\n\s*\r?\n+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
+  return splitChatReplyProtected(text);
 }
 
 /** Conservative repetition detection: changed numbers always remain distinct. */
@@ -123,9 +127,9 @@ export function findRepeatedPhraseInRecentReplies(
   return bestPhrase;
 }
 
-/** Remove empty/repeated bubbles and cap a reply without increasing its length. */
+/** Remove empty/repeated bubbles and cap a reply without splitting protected blocks. */
 export function normalizeChatReply(text: string, maxBubbles = 3): string {
-  const limit = Math.max(1, Math.min(3, Math.floor(maxBubbles)));
+  const limit = Math.max(1, Math.min(4, Math.floor(maxBubbles)));
   const kept: string[] = [];
   for (const part of splitChatReply(text)) {
     if (kept.some((existing) => isNearDuplicateReply(part, existing))) continue;
@@ -148,6 +152,10 @@ export function joinBubblesIntoOne(bubbles: string[], locale: "en" | "zh"): stri
   const cleaned = bubbles.map((part) => part.trim()).filter(Boolean);
   if (cleaned.length === 0) return "";
   if (cleaned.length === 1) return cleaned[0];
+
+  if (cleaned.some((b) => hasProtectedCopyableContent(b))) {
+    return cleaned.join("\n\n");
+  }
 
   let merged = cleaned[0];
   for (let i = 1; i < cleaned.length; i += 1) {
@@ -175,24 +183,33 @@ export interface TurnBubblePolicyInput {
   distressMode?: boolean;
   ephemeralMode?: boolean;
   isPureFiller?: boolean;
+  rhythmMode?: ArchMode;
 }
 
 /**
- * Decides the maximum bubble count for an assistant turn.
- * Enforces single-bubble replies for quiet persona, calibrated single-bubble rhythm,
- * crisis/distress/ephemeral/filler turns, and prevents back-to-back multi-bubble streaks.
+ * Decides the maximum bubble count for an assistant turn:
+ * - 1 for quiet, single rhythm, crisis, ephemeral, or pure filler.
+ * - Up to 2 during distress or immediately after a multi-bubble (>=3) streak.
+ * - Up to 4 (configurable) for natural v2 multi-beat replies.
  */
-export function resolveTurnMaxBubbles(input: TurnBubblePolicyInput): 1 | 2 {
+export function resolveTurnMaxBubbles(input: TurnBubblePolicyInput): 1 | 2 | 3 | 4 {
+  const cfg = getChatRhythmConfig();
+  const mode = input.rhythmMode ?? cfg.mode;
   if (input.persona === "quiet") return 1;
   if (input.bubbleSplit === "single") return 1;
-  if (input.crisisMode || input.distressMode || input.ephemeralMode || input.isPureFiller) return 1;
-  if (
-    input.previousAssistantReply &&
-    splitChatReply(input.previousAssistantReply).length > 1
-  ) {
-    return 1;
+  if (input.crisisMode || input.ephemeralMode || input.isPureFiller) return 1;
+  if (input.distressMode) return mode === "legacy" ? 1 : 2;
+
+  const prevCount = input.previousAssistantReply
+    ? splitChatReply(input.previousAssistantReply).length
+    : 0;
+
+  if (mode === "legacy") {
+    return prevCount > 1 ? 1 : 2;
   }
-  return 2;
+
+  if (prevCount >= 3) return 2;
+  return cfg.maxBubbles;
 }
 
 function isShortMicroReactionBubble(bubble: string, locale: "en" | "zh"): boolean {
@@ -210,47 +227,84 @@ function isShortMicroReactionBubble(bubble: string, locale: "en" | "zh"): boolea
 
 export interface FormatCompanionReplyOptions {
   locale: "en" | "zh";
-  maxBubbles?: 1 | 2;
+  maxBubbles?: 1 | 2 | 3 | 4;
   persona?: string | null;
+  rhythmMode?: ArchMode;
 }
 
 /**
- * Deduplicates and formats a companion reply so single cohesive bubbles are the default
- * and accidental multi-paragraph LLM outputs collapse cleanly instead of sending
- * disconnected double-bubbles every turn.
+ * Deduplicates and shapes companion bubbles naturally:
+ * - Preserves intact copyable code blocks, quotes, links, and structured drafts.
+ * - Short replies stay 1 bubble.
+ * - Longer casual replies flow naturally into 2-4 semantic bubbles (respecting maxBubbles).
  */
 export function formatCompanionReply(
   text: string,
-  { locale, maxBubbles = 1, persona }: FormatCompanionReplyOptions,
+  { locale, maxBubbles, persona, rhythmMode }: FormatCompanionReplyOptions,
 ): string {
+  const cfg = getChatRhythmConfig();
+  const mode = rhythmMode ?? cfg.mode;
+  const rawLimit = maxBubbles ?? (mode === "legacy" ? 1 : cfg.maxBubbles);
+  const effectiveLimit = (persona === "quiet" ? 1 : Math.max(1, Math.min(4, rawLimit))) as 1 | 2 | 3 | 4;
+
   const kept: string[] = [];
   for (const part of splitChatReply(text)) {
     if (kept.some((existing) => isNearDuplicateReply(part, existing))) continue;
     kept.push(part);
   }
   if (kept.length === 0) return "";
-  if (kept.length === 1) return kept[0];
 
-  const effectiveLimit = persona === "quiet" ? 1 : maxBubbles;
+  const containsProtected = kept.some((part) => hasProtectedCopyableContent(part));
+  if (containsProtected) {
+    // Keep at most 1 conversational lead-in + 1 intact protected artifact bubble (or 1 single bubble).
+    if (kept.length <= 2) return kept.join("\n\n");
+    const firstProtectedIdx = kept.findIndex((p) => hasProtectedCopyableContent(p));
+    if (firstProtectedIdx === 0) {
+      return kept.join("\n\n");
+    }
+    const lead = joinBubblesIntoOne(kept.slice(0, firstProtectedIdx), locale);
+    const body = kept.slice(firstProtectedIdx).join("\n\n");
+    return lead ? `${lead}\n\n${body}` : body;
+  }
+
+  if (mode === "legacy") {
+    if (kept.length === 1) return kept[0];
+    if (effectiveLimit <= 1) return joinBubblesIntoOne(kept, locale);
+    const first = kept[0];
+    const rest = joinBubblesIntoOne(kept.slice(1), locale);
+    if (isShortMicroReactionBubble(first, locale) && rest && !ABRUPT_PIVOT_PREFIX.test(rest)) {
+      return `${first}\n\n${rest}`;
+    }
+    return joinBubblesIntoOne(kept, locale);
+  }
+
+  // v2 natural rhythm
   if (effectiveLimit <= 1) {
     return joinBubblesIntoOne(kept, locale);
   }
 
-  const first = kept[0];
-  const rest = joinBubblesIntoOne(kept.slice(1), locale);
-  if (
-    isShortMicroReactionBubble(first, locale) &&
-    rest &&
-    !ABRUPT_PIVOT_PREFIX.test(rest)
-  ) {
-    return `${first}\n\n${rest}`;
+  if (kept.length === 1) {
+    const split = splitLongProseIntoBubbles(kept[0], locale, effectiveLimit);
+    return split.join("\n\n");
   }
 
-  return joinBubblesIntoOne(kept, locale);
+  // Filter abrupt pivot splits only when merging two tiny disconnected fragments isn't desired;
+  // otherwise keep natural 2..effectiveLimit beats, merging overflow into the last bubble.
+  if (kept.length <= effectiveLimit) {
+    // Merge isolated abrupt-pivot 2nd bubble only if first bubble is long and pivot starts with "对了..."
+    if (kept.length === 2 && ABRUPT_PIVOT_PREFIX.test(kept[1]) && !isShortMicroReactionBubble(kept[0], locale)) {
+      return joinBubblesIntoOne(kept, locale);
+    }
+    return kept.join("\n\n");
+  }
+
+  const head = kept.slice(0, effectiveLimit - 1);
+  const tail = joinBubblesIntoOne(kept.slice(effectiveLimit - 1), locale);
+  return [...head, tail].filter(Boolean).join("\n\n");
 }
 
-export function replyBubbleDelay(nextBubble: string): number {
-  return Math.min(1500, Math.max(600, 600 + nextBubble.trim().length * 24));
+export function replyBubbleDelay(nextBubble: string, options?: { mode?: ArchMode }): number {
+  return computeInterBubblePauseMs(nextBubble, options);
 }
 
 /** A dropped connection before DONE is retryable using the same turn ID. */

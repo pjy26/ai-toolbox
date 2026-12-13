@@ -35,8 +35,14 @@ async function main() {
   assert.equal(result.text, "你好");
   assert.equal(result.attempts, 1);
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].thinking?.type, "disabled", "Fast brain defaults to low-latency non-thinking mode");
+  assert.equal(typeof calls[0].top_p, "number");
+  assert.equal(typeof calls[0].frequency_penalty, "number");
+  assert.equal(typeof calls[0].presence_penalty, "number");
+  assert.equal(result.thinkingMode, "disabled");
+  assert.equal(typeof result.firstTokenMs, "number");
   assert.equal(result.usage?.cacheHitTokens, 6);
-  console.log("✓ Non-empty generation calls the provider once and keeps usage metadata");
+  console.log("✓ Fast brain defaults to non-thinking mode with sampling controls and usage metadata");
 }
 
 {
@@ -45,6 +51,8 @@ async function main() {
     messages,
     mode: "non_stream",
     temperature: 0.7,
+    thinkingMode: "low",
+    maxTokens: 1600,
     client: fakeClient(async (request) => {
       calls.push(request);
       return completion(calls.length === 1 ? "" : "想起来了");
@@ -53,9 +61,34 @@ async function main() {
   assert.equal(result.text, "想起来了");
   assert.equal(result.attempts, 2);
   assert.equal(result.fallbackUsed, true);
+  assert.equal(calls[0].reasoning_effort, "low");
   assert.equal(calls[1].thinking.type, "disabled");
   assert.equal(calls[1].max_tokens, 1000);
-  console.log("✓ Empty content triggers exactly one non-thinking fallback");
+  console.log("✓ Empty content under thinkingMode=low triggers exactly one non-thinking fallback");
+}
+
+{
+  const calls: any[] = [];
+  const result = await generateCompanionText({
+    messages,
+    mode: "non_stream",
+    temperature: 0.85,
+    client: fakeClient(async (request) => {
+      calls.push(request);
+      if (calls.length === 1) {
+        const err: any = new Error("unknown parameter thinking");
+        err.status = 400;
+        throw err;
+      }
+      return completion("兼容回退成功");
+    }),
+  });
+  assert.equal(result.text, "兼容回退成功");
+  assert.equal(result.attempts, 2);
+  assert.equal(result.fallbackUsed, true);
+  assert.equal(calls[1].thinking, undefined);
+  assert.equal(calls[1].frequency_penalty, undefined);
+  console.log("✓ Extended parameter rejection (400/422) falls back cleanly to standard params");
 }
 
 {
@@ -113,8 +146,9 @@ async function main() {
   assert.equal(result.text, "我在");
   assert.equal(result.finishReason, "stop");
   assert.equal(result.sawReasoning, true);
+  assert.equal(typeof result.firstTokenMs, "number");
   assert.equal(result.usage?.totalTokens, 8);
-  console.log("✓ Streaming keeps content separate from reasoning and captures finish metadata");
+  console.log("✓ Streaming keeps content separate from reasoning and records firstTokenMs");
 }
 
 {
@@ -159,7 +193,7 @@ async function main() {
   console.log("✓ The shared deadline cancels a stalled provider request");
 }
 
-console.log("\n8/8 companion model tests passed.");
+console.log("\n9/9 companion model tests passed.");
 }
 
 main().catch((error) => {

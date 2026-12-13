@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { createCompanionClient, getCompanionModel } from "@/lib/companion-model";
+import { runSlowBrainCompletion } from "@/lib/slow-brain";
 import { withGenerationGuard } from "@/lib/generation-guard";
 import { isMemoryEnabled } from "@/lib/user-settings";
 
@@ -189,27 +189,12 @@ export async function loadSessionCompactionState(
 async function defaultSummarizeGenerator(
   messages: OpenAI.ChatCompletionMessageParam[],
 ): Promise<string> {
-  const client = createCompanionClient();
-  const model = getCompanionModel();
-  // DeepSeek v4 shares max_tokens with reasoning_content (CLAUDE.md Rule #3).
-  const first = await client.chat.completions.create({
-    model,
-    temperature: 0.2,
-    max_tokens: 1200,
+  return runSlowBrainCompletion({
     messages,
+    temperature: 0.2,
+    maxTokens: 1200,
+    jsonMode: false,
   });
-  let text = first.choices?.[0]?.message?.content?.trim() || "";
-  if (!text) {
-    const fallback = await client.chat.completions.create({
-      model,
-      temperature: 0.2,
-      max_tokens: 600,
-      messages,
-      ...({ thinking: { type: "disabled" } } as Record<string, unknown>),
-    });
-    text = fallback.choices?.[0]?.message?.content?.trim() || "";
-  }
-  return text;
 }
 
 /**

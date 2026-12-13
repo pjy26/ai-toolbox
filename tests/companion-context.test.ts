@@ -83,6 +83,7 @@ assert.deepEqual(fillerMessages.map((m) => m.role), ["system", "user", "assistan
 assert.match(String(fillerMessages[0]?.content), /过往对话脉络摘要/);
 assert.match(String(fillerMessages[0]?.content), /泡了姜茶/);
 const fillerState = String(fillerMessages.at(-2)?.content);
+assert.match(fillerState, /<background_context>/);
 assert.match(fillerState, /别催我早起/);
 assert.match(fillerState, /橘猫叫团子/);
 assert.doesNotMatch(fillerState, /喜欢独立民谣/, "Filler light mode omits generic preferences");

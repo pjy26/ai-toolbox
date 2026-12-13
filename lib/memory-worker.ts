@@ -1,5 +1,10 @@
 import { createServerAdminClient } from "./supabase";
-import { createCompanionClient, getCompanionModel } from "./companion-model";
+import { runSlowBrainCompletion } from "./slow-brain";
+import {
+  classifyMemoryTier,
+  findContradictedFactKeys,
+  runIdleMemoryMetabolism,
+} from "./memory-metabolism";
 import { withGenerationGuard } from "./generation-guard";
 import { embedText } from "./embedding";
 import {
@@ -303,8 +308,6 @@ export async function processMemoryTurnDetailed(
       const guarded = await withGenerationGuard(
         turn.user_id,
         async () => {
-          const client = createCompanionClient();
-          const model = getCompanionModel();
           const extractionMessages = [
             { role: "system" as const, content: extractionInstructions },
             {
@@ -323,27 +326,13 @@ export async function processMemoryTurnDetailed(
               }),
             },
           ];
-          let completion = await client.chat.completions.create({
-            model,
-            temperature: 0.2,
-            max_tokens: 2400,
-            response_format: { type: "json_object" },
+          const rawJson = await runSlowBrainCompletion({
             messages: extractionMessages,
-          });
-          let rawJson = completion.choices[0]?.message?.content?.trim() || "";
-          if (completion.choices[0]?.finish_reason !== "stop" || !rawJson) {
-            completion = await client.chat.completions.create({
-              model,
-              temperature: 0.2,
-              max_tokens: 1400,
-              response_format: { type: "json_object" },
-              messages: extractionMessages,
-              ...({ thinking: { type: "disabled" } } as Record<string, unknown>),
-            });
-            rawJson = completion.choices[0]?.message?.content?.trim() || "";
-          }
-          if (completion.choices[0]?.finish_reason !== "stop" || !rawJson)
-            throw Error("Incomplete extraction");
+            temperature: 0.2,
+            maxTokens: 2400,
+            jsonMode: true,
+          }).catch(() => "");
+          if (!rawJson) throw Error("Incomplete extraction");
           const extracted = validatedExtraction(
             JSON.parse(rawJson),
             user.content,
@@ -395,9 +384,13 @@ export async function processMemoryTurnDetailed(
               embedding: fact.vec ? JSON.stringify(fact.vec) : null,
             });
           }
-          const supersedeKeys = (extracted.supersede_keys || []).filter(
-            (k) => !claimedKeys.has(k),
+          const deterministicContradictions = findContradictedFactKeys(
+            user.content,
+            existingFactCandidates.map((f) => ({ key: f.key, summary: f.summary })),
           );
+          const supersedeKeys = Array.from(
+            new Set([...(extracted.supersede_keys || []), ...deterministicContradictions]),
+          ).filter((k) => !claimedKeys.has(k));
           appliedFacts = facts.map((f) => ({
             key: f.key,
             quote: f.quote,
@@ -452,21 +445,41 @@ export async function processMemoryTurnDetailed(
     });
     if (saved.error) throw Error("Could not apply memory");
 
-    // Backward-compatible sync when DB is still on v1 apply_turn_memory:
-    // ensures clean `summary` and proper `importance` (instead of default 1) take effect immediately.
+    // Backward-compatible sync when DB is still on v1 apply_turn_memory and v7 tier tracking:
+    // ensures clean `summary`, proper `importance`, and L2/L3 `memory_tier` take effect immediately.
     if (!turn.excluded && pref.data?.memory_enabled !== false && appliedFacts.length > 0) {
       await Promise.allSettled(
-        appliedFacts.map((fact) =>
-          db
+        appliedFacts.map(async (fact) => {
+          const tier = classifyMemoryTier({
+            summary: fact.resolvedSummary,
+            memory_key: fact.key,
+            event_date: fact.event_date ?? null,
+            valid_until: fact.valid_until ?? null,
+            importance: fact.resolvedImportance,
+          });
+          const richUpd = await db
             .from("memory_summaries")
             .update({
               summary: fact.resolvedSummary,
               importance: fact.resolvedImportance,
+              memory_tier: tier,
+              lifecycle_state: "active",
             })
             .eq("companion_id", turn.companion_id)
             .eq("memory_key", fact.key)
-            .eq("source_message_id", turn.user_message_id),
-        ),
+            .eq("source_message_id", turn.user_message_id);
+          if (richUpd.error && (richUpd.error.code === "42703" || richUpd.error.code === "PGRST204")) {
+            await db
+              .from("memory_summaries")
+              .update({
+                summary: fact.resolvedSummary,
+                importance: fact.resolvedImportance,
+              })
+              .eq("companion_id", turn.companion_id)
+              .eq("memory_key", fact.key)
+              .eq("source_message_id", turn.user_message_id);
+          }
+        }),
       );
     }
 
@@ -710,6 +723,11 @@ export async function drainCompanionMemoryTurns(
     lastStatus = status;
     if (status === "idle" || status === "deferred") break;
     processed += 1;
+  }
+
+  // Run Layer-4 idle memory metabolism (expiry, dedup, pruning, promotion) when queue is idle.
+  if (Date.now() - startedAt < timeBudgetMs - 1_000) {
+    await runIdleMemoryMetabolism(createServerAdminClient(), companionId).catch(() => undefined);
   }
 
   return { processed, lastStatus };

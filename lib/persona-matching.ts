@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createCompanionClient, getCompanionModel } from "@/lib/companion-model";
+import { runSlowBrainCompletion } from "@/lib/slow-brain";
 import type { PersonaRhythmProfile } from "@/lib/amara-persona";
 
 /**
@@ -21,17 +21,12 @@ const VALID_BUBBLE_SPLIT = new Set(["single", "natural"]);
 const VALID_PLAYFULNESS = new Set(["soft", "light_tease"]);
 
 async function generateCalibration(prompt: string): Promise<string> {
-  const result = await createCompanionClient().chat.completions.create({
-    model: getCompanionModel(),
-    max_tokens: 900,
+  return runSlowBrainCompletion({
     messages: [{ role: "user", content: prompt }],
     temperature: 0.2,
-    response_format: { type: "json_object" },
+    maxTokens: 900,
+    jsonMode: true,
   });
-  if (result.choices[0]?.finish_reason !== "stop") {
-    throw new Error("Incomplete rhythm calibration response");
-  }
-  return result.choices[0]?.message?.content || "";
 }
 
 export function validateRhythmCalibration(raw: unknown): Omit<PersonaRhythmProfile, "calibrated_at"> | null {

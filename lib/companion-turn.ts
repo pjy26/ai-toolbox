@@ -23,7 +23,13 @@ import {
   type CompanionRow,
 } from "@/lib/companion-context";
 import { isUngroundedBeliefMessage, resolveCrisisState } from "@/lib/safety-policy";
-import { COMPANION_MODEL_DEADLINE_MS, generateCompanionText, getCompanionModel } from "@/lib/companion-model";
+import { getFastBrainConfig } from "@/lib/amara-config";
+import { scheduleBackgroundSlowBrain } from "@/lib/slow-brain";
+import {
+  COMPANION_MODEL_DEADLINE_MS,
+  generateCompanionText,
+  getCompanionModel,
+} from "@/lib/companion-model";
 import {
   countPromptLines,
   createPromptDebugRecorder,
@@ -61,6 +67,7 @@ export interface CompanionTurnInput {
   locale?: string;
   timezone?: string;
   client_turn_id?: string;
+  supersede_turn_id?: string | null;
 }
 
 const COMPANION_ROUTE_MAX_DURATION_MS = 30_000;
@@ -83,7 +90,7 @@ async function dispatchDetachedMemoryDrain(companionId: string): Promise<boolean
   if (!secret || !origin) return false;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3_500);
+    const timer = setTimeout(() => controller.abort(), 1_800);
     try {
       const res = await fetch(
         `${origin}/api/jobs/memory?companion_id=${encodeURIComponent(companionId)}`,
@@ -119,8 +126,6 @@ export async function runCompanionTurn({
 }): Promise<Response> {
   const requestStartedAt = Date.now();
   return withGenerationGuard(userId, async () => {
-    const membership = await getMembershipStatus(userId, supabase);
-    const isMember = membership.isMember;
     const {
       message,
       companion_id,
@@ -133,20 +138,31 @@ export async function runCompanionTurn({
       typeof requestedTimezone === "string" && isValidTimeZone(requestedTimezone)
         ? requestedTimezone
         : null;
-    // R10: Always use the canonical timezone resolver shared with Today, Chronicles, Greeting, and Workers.
-    const tzRes = await supabase
-      .from("user_settings")
-      .select("timezone")
-      .eq("user_id", userId)
-      .maybeSingle();
-    const timezone = resolveEffectiveTimeZone(tzRes.data?.timezone, clientTimezone);
     if (typeof message !== "string" || !message.trim()) {
       return NextResponse.json({ error: "消息不能为空" }, { status: 400 });
     }
     if (!companion_id) {
       return NextResponse.json({ error: "缺少 companion_id" }, { status: 400 });
     }
-    if (!(await scanWaffoContent(message, locale, "input"))) {
+
+    // Parallelize fast foreground pre-checks (membership, timezone, input safety, companion lookup)
+    // to minimize TTFT overhead before model streaming starts.
+    const [membership, tzRes, inputSafe, richCompanion] = await Promise.all([
+      getMembershipStatus(userId, supabase),
+      supabase.from("user_settings").select("timezone").eq("user_id", userId).maybeSingle(),
+      scanWaffoContent(message, locale, "input"),
+      supabase
+        .from("companions")
+        .select(
+          "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, stage_date, stage_day_count, emotion_state, live_state, last_active_at, last_rest_cue_at",
+        )
+        .eq("id", companion_id)
+        .eq("user_id", userId)
+        .single(),
+    ]);
+    const isMember = membership.isMember;
+    const timezone = resolveEffectiveTimeZone(tzRes.data?.timezone, clientTimezone);
+    if (!inputSafe) {
       await recordProductEvent(supabase, userId, "chat_reply_failed", {
         companionId: companion_id,
         locale,
@@ -160,15 +176,6 @@ export async function runCompanionTurn({
         { status: 422 },
       );
     }
-
-    const richCompanion = await supabase
-      .from("companions")
-      .select(
-        "id, user_id, relationship_type, gender, companion_name, user_nickname, persona, persona_locked_at, persona_rhythm, relationship_stage, relationship_state, stage_date, stage_day_count, emotion_state, live_state, last_active_at, last_rest_cue_at",
-      )
-      .eq("id", companion_id)
-      .eq("user_id", userId)
-      .single();
     const { data: companionData, error: compErr } =
       richCompanion.error && (richCompanion.error.code === "42703" || richCompanion.error.code === "PGRST204")
         ? await (async () => {
@@ -210,6 +217,18 @@ export async function runCompanionTurn({
     const turnId = input.client_turn_id || crypto.randomUUID();
     const lease = crypto.randomUUID();
     const ephemeralMode = Boolean(input.ephemeral);
+
+    // If user interrupted an earlier unshown/in-flight turn with a follow-up message,
+    // mark that superseded turn excluded before claiming the new merged turn.
+    if (input.supersede_turn_id && input.supersede_turn_id !== turnId) {
+      await admin
+        .from("chat_turns")
+        .update({ excluded: true, request_until: new Date(0).toISOString() })
+        .eq("id", input.supersede_turn_id)
+        .eq("user_id", userId)
+        .eq("companion_id", companion_id)
+        .then(() => undefined, () => undefined);
+    }
     let usedV6Begin = true;
     let beginResult = await admin.rpc("begin_companion_turn", {
       p_id: turnId,
@@ -451,6 +470,10 @@ export async function runCompanionTurn({
         ongoingText,
         backgroundText,
         peopleText,
+        backgroundContextCues,
+        recalledMemoryIds,
+        memoryTokenCount,
+        memoryWindowType,
       } = await loadCompanionContext(
         supabase,
         companion_id,
@@ -460,6 +483,8 @@ export async function runCompanionTurn({
         locale,
         rawDbHistory.slice(-4),
         timezone,
+        new Date(),
+        { lastActiveAt: companion.last_active_at || null },
       );
       const activeCompaction = memoryEnabled ? compactionState : null;
       const dbHistory = filterUnsummarizedHistory(
@@ -556,6 +581,7 @@ export async function runCompanionTurn({
         ongoingText,
         backgroundText,
         peopleText,
+        backgroundContextCues,
         understandingAnchor: understandingAnchor || null,
         dreamResidue: dreamResidue || null,
         dreamContext,
@@ -597,7 +623,8 @@ export async function runCompanionTurn({
           : (locale === "zh"
               ? "上一次生成的回复与 Amara 上一条消息过于相似。请直接回应当前用户，换用新的表达与内容，不要复述上一条消息。"
               : "The previous generation repeated Amara’s last message. Respond directly to the current user with fresh wording and substance; do not paraphrase that earlier message.");
-        const temperature = repeat ? 0.92 : 0.85;
+        const fastCfg = getFastBrainConfig();
+        const temperature = repeat ? fastCfg.regenerateTemperature : fastCfg.temperature;
         const kind = repeat ? ("regenerate" as const) : ("primary" as const);
         const extraSystem = repeat ? retryInstruction : null;
         return generateCompanionText({
@@ -606,6 +633,12 @@ export async function runCompanionTurn({
             : messages,
           mode: "stream",
           temperature,
+          topP: fastCfg.topP,
+          frequencyPenalty: fastCfg.frequencyPenalty,
+          presencePenalty: fastCfg.presencePenalty,
+          maxTokens: fastCfg.maxTokens,
+          thinkingMode: fastCfg.thinkingMode,
+          model: fastCfg.model,
           requestId,
           signal,
           deadlineMs: remainingMs,
@@ -673,6 +706,9 @@ export async function runCompanionTurn({
               people: countPromptLines(peopleText),
               profile: countPromptLines(profileText),
               events: countPromptLines(eventsText),
+              background_context_cues: countPromptLines(backgroundContextCues),
+              memory_tokens: memoryTokenCount,
+              memory_window: memoryWindowType,
             },
           },
         },
@@ -735,6 +771,27 @@ export async function runCompanionTurn({
             locale,
           });
           await promptDebug.finish("completed", assistantFull);
+          if (recalledMemoryIds.length > 0 && !ephemeralMode) {
+            scheduleBackgroundSlowBrain("recall-stats", async () => {
+              const nowIso = new Date().toISOString();
+              await Promise.allSettled(
+                recalledMemoryIds.map(async (mid) => {
+                  const { data: cur } = await admin
+                    .from("memory_summaries")
+                    .select("recall_count")
+                    .eq("id", mid)
+                    .eq("companion_id", companion_id)
+                    .maybeSingle();
+                  const nextCount = (Number(cur?.recall_count) || 0) + 1;
+                  await admin
+                    .from("memory_summaries")
+                    .update({ last_recalled_at: nowIso, recall_count: nextCount })
+                    .eq("id", mid)
+                    .eq("companion_id", companion_id);
+                }),
+              );
+            });
+          }
         },
       });
 

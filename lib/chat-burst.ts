@@ -1,3 +1,5 @@
+import { getChatRhythmConfig } from "./amara-config";
+
 /**
  * User burst batching helpers for WeChat-like multi-message sending.
  * Users can fire off several short messages in a row without waiting for a reply;
@@ -80,18 +82,25 @@ export function nextUserBurstDelayMs(
     immediate?: boolean;
     hasDraftInput?: boolean;
     maxBubbles?: number;
+    debounceMs?: number;
+    typingExtensionMs?: number;
+    maxWaitMs?: number;
   },
 ): number {
+  const cfg = getChatRhythmConfig();
+  const debounceMs = options.debounceMs ?? cfg.burstDebounceMs;
+  const typingExtensionMs = options.typingExtensionMs ?? cfg.burstTypingExtensionMs;
+  const maxWaitMs = options.maxWaitMs ?? cfg.burstMaxWaitMs;
   const maxBubbles = options.maxBubbles ?? USER_BURST_MAX_BUBBLES;
   if (options.immediate || draft.parts.length >= maxBubbles) return 0;
 
   const elapsed = Math.max(0, options.nowMs - draft.lastAddedAt);
-  if (elapsed >= USER_BURST_MAX_WAIT_MS) return 0;
+  if (elapsed >= maxWaitMs) return 0;
 
   if (options.hasDraftInput) {
-    const remainingCap = USER_BURST_MAX_WAIT_MS - elapsed;
-    return Math.min(USER_BURST_TYPING_EXTENSION_MS, Math.max(0, remainingCap));
+    const remainingCap = maxWaitMs - elapsed;
+    return Math.min(typingExtensionMs, Math.max(0, remainingCap));
   }
 
-  return Math.max(0, USER_BURST_DEBOUNCE_MS - elapsed);
+  return Math.max(0, debounceMs - elapsed);
 }

@@ -1,6 +1,6 @@
 # Amara 对话与记忆系统说明
 
-> 整理日期：2026-12-13（v6 安全与记忆可靠性整体升级）。本文按当前代码写成，改动对话或记忆逻辑前先读这一份。
+> 整理日期：2026-12-13（v7 人格重塑、快慢脑分离、自然聊天节奏与四层记忆架构升级）。本文按当前代码写成，改动对话或记忆逻辑前先读这一份。
 > 代码变了请同步更新本文，尤其是第 10 节的参数表。
 
 ---
@@ -27,15 +27,18 @@
 | 单轮主流程 | `lib/companion-turn.ts` → `runCompanionTurn()` |
 | 跨轮安全与现实锚定 | `lib/safety-policy.ts` → `resolveCrisisState()`、`isUngroundedBeliefMessage()` |
 | 读记忆、拼 messages | `lib/companion-context.ts` → `loadCompanionContext()` / `buildCompanionMessages()` |
-| 提示词正文 | `lib/amara-prompt.ts`（静态和动态两部分） |
+| 提示词、节奏与记忆开关 | `lib/amara-config.ts`、`lib/amara-prompt-legacy.ts`（`legacy` 回滚基线） |
+| 提示词正文 | `lib/amara-prompt.ts`（静态 300–500 汉字核心人设与动态 `<background_context>` 分离） |
 | 人格 / 情绪 / 节奏文案 | `lib/amara-persona.ts` |
 | 关系阶段（Knapp 十阶段） | `lib/knapp-relationship.ts`、`lib/knapp-rubric.ts` |
-| 调用 DeepSeek | `lib/companion-model.ts` → `generateCompanionText()` |
+| 前台快脑 / 后台慢脑 | `lib/companion-model.ts`（快脑）、`lib/slow-brain.ts`（慢脑） |
 | 流式输出、心跳与重生成 | `lib/companion-stream.ts`、`lib/chat-recovery.ts` |
-| 回复去重与合并气泡 | `lib/chat-reply.ts` |
-| 安全审核 | `lib/content-safety.ts`（Waffo，降级时由 DeepSeek 判定） |
-| 语义检索 | `lib/memory-retrieval.ts`、`lib/embedding.ts` |
+| 聊天节奏、合包与中途打断 | `lib/chat-rhythm.ts`、`lib/chat-reply.ts`、`lib/chat-burst.ts`、`app/(space)/chat/page.tsx` |
+| 安全审核 | `lib/content-safety.ts`（Waffo，降级时由慢脑/DeepSeek 判定） |
+| 语义检索与自然调用 | `lib/memory-retrieval.ts`、`lib/embedding.ts` |
+| 四层记忆与代谢引擎 | `lib/memory-metabolism.ts`、`migrations/memory_architecture_v7.sql` |
 | 记忆提取与撤回 | `lib/memory-worker.ts`、`lib/memory-retraction.ts`、`app/api/jobs/memory/route.ts` |
+| 体验评测与单变量对比 | `lib/experience-evaluation.ts`、`scripts/experience-eval.ts` |
 | 提取提示词与校验 | `lib/trusted-extraction.ts` |
 | 会话压缩 | `lib/session-compaction.ts` |
 | 人格节奏校准 | `lib/persona-matching.ts` |
@@ -307,54 +310,52 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 - SSE 期间每 4 秒发送 `: heartbeat` 保活；错误码细分记录（模型超时、流空闲、内容审核、落库失败等）。
 - 前端流断开或超时时，通过 `recoverPersistedReply` 复用同一个 `client_turn_id` 自动幂等拉回已落库回复，无需手动刷新且不重复发消息。
 
-### 8.2 气泡策略
+### 8.2 自然聊天节奏、保护性拆泡与中途打断（v7 升级）
 
-- `resolveTurnMaxBubbles()`：quiet 人格、`bubble_split = single`、情绪托底、无痕模式、纯应声词、上一条已经是多气泡——这些情况一律只发 1 条，其余最多 2 条。
-- `formatCompanionReply()`：超出限制时直接拼接成一条。只有第一段是很短的反应（≤8 字）时才保留 2 条。
+- `lib/chat-burst.ts` + `lib/chat-input.ts`：2000ms 动态合并窗口打包用户连续短消息（`supersede_turn_id` 追踪覆盖过时半截回复）。
+- `app/(space)/chat/page.tsx` + `lib/chat-rhythm.ts`：
+  - 若用户在前台气泡播放中或请求流式过程中继续补充消息，`interruptPendingReveal()` 立即停住尚未发出的气泡，`AbortController` 中止在途旧请求，并将打断前后的语义整合发往新轮次。
+  - 首条气泡前等待可配置初始停顿（`computeInitialReplyPauseMs`：默认 800–2500ms），气泡之间根据长度与语境动态停顿（`computeInterBubblePauseMs`：700–2400ms）。
+- `resolveTurnMaxBubbles()`：危机、情绪托底、无痕、显式帮助/复制成稿保持单泡（`1` 条）；日常较长闲聊支持 `2–4` 个语义气泡；`splitChatReplyProtected()` 保护代码块（```` ``` ````）、成段引语、URL 链接和可复制成稿不被拆碎。
 
-### 8.3 安全审核
+### 8.3 安全审核与独立防护模块
 
-- 输入、输出各审一次：Waffo `scanPrompt`，`semantic: Enforce`。
-- Waffo 降级时由 DeepSeek 判 ALLOW / BLOCK（max_tokens 16，关闭 thinking，8s 超时）。两边都不可用时拦截。
-- 输出不通过 → 用户看到"这次回复未通过安全检查"。
-
----
-
-## 9. 每轮的模型调用次数
-
-| 调用 | 何时 | 参数 |
-|---|---|---|
-| 输入审核 | 每轮 | Waffo（降级时 DeepSeek） |
-| 主回复 | 每轮 | 0.85 / 1600 tokens / thinking low |
-| 空正文回退 | 偶尔 | thinking 关闭 / 1000 |
-| 重复重生成 | 命中重复时 | 0.92 |
-| 输出审核 | 每轮 | Waffo（降级时 DeepSeek） |
-| embedding | 消息够长时 | SiliconFlow bge-large-zh-v1.5 |
-| 记忆提取 | 后台，每轮 | 0.2 / 2400 |
-| Knapp 评判 | 后台，大多数轮 | 0.1 / 900 |
-| 会话压缩 | 后台，满 24 条时 | 0.2 / 1200（另一处 600） |
-| 节奏校准 | 后台，一次性 | 0.2 / 900 |
+- `lib/safety-policy.ts`（`buildIndependentSafetyGuardPrompt`、`buildActiveSafetyTurnDirective`）与静态人格彻底解耦独立运行，危机锁定跨轮生效且保持国家/地区中立，AI 身份诚实与防幻觉逢迎约束始终完整生效。
+- 输入、输出各审一次：Waffo `scanPrompt`，`semantic: Enforce`；Waffo 降级时由 DeepSeek 判 ALLOW / BLOCK。
 
 ---
 
-## 10. 可调参数速查
+## 9. 每轮的模型调用次数（快慢脑分离）
 
-| 参数 | 位置 | 当前值 | 影响 |
+| 调用 | 归属 | 何时 | 参数 |
 |---|---|---|---|
-| `temperature` | `companion-turn.ts` → `generate()` | 0.85 / 重生成 0.92 | 回复的随机性 |
-| `max_tokens` | `companion-model.ts` | 1600 / 1000 | 思考也计入，**不要调低** |
-| `MAX_PROMPT_MEMORY_ITEMS` | `companion-context.ts` | 14 | 每轮最多放几条记忆 |
-| `LIVE_STATE_TTL_MS` / `EMOTION_STATE_TTL_MS` | `companion-context.ts` | 6h / 12h | 状态多久后失效 |
-| `DISTRESS_MESSAGE_PATTERN` | `companion-context.ts` | 正则 | 情绪托底的触发词，含"好累/难受/心累/没用"等 |
-| `RETRIEVAL_PARAMS` | `memory-retrieval.ts` | 0.3/0.5/0.2，半衰期 30 天，top 6/3 | 检索结果的排序 |
-| `SHORT_MESSAGE_THRESHOLD` | `memory-retrieval.ts` | 4（纯应声词跳过） | 短于这个长度不做检索 |
-| `SESSION_COMPACT_TRIGGER` / `KEEP_RECENT` | `session-compaction.ts` | 24 / 14 | 历史原文保留多少 |
-| 回复长度规则 | `amara-prompt.ts` → `continuityAndStyleBlock` | 1–3 句、默认 1 条 | 回复篇幅 |
-| 生活边界 | `amara-prompt.ts` → `everydayLifeBlock` | 禁止现实活动 | Amara 有没有自己的话题 |
-| 阶段指令 | `knapp-relationship.ts` → `knappStageBlock` | 十段文案（危机态压制） | 亲密度和冷热 |
-| 疏离分阈值 | `knapp-relationship.ts` | 0.55 / 0.6 / 0.65 | 多容易进入疏离 |
-| 重复片段长度 | `chat-reply.ts` → `extractChinesePhrases` | 6–8 字，命中 2 次（软降级） | 重生成的频率 |
-| `MATCH_THRESHOLD` | `persona-matching.ts` | 6 | 第几条消息后锁定节奏 |
+| 输入审核 | 前台守门 | 每轮 | Waffo（降级时 16 tokens 非思考） |
+| 主回复 | **前台快脑** | 每轮 | `0.85 / top_p 0.92 / freq 0.25 / pres 0.15 / 800 tokens / thinking disabled` |
+| 空正文回退 | 前台快脑 | 偶尔（`low` 模式下） | `thinking disabled` / 共享 22s deadline |
+| 重复重生成 | 前台快脑 | 命中重复时 | `0.92` |
+| 输出审核 | 前台守门 | 每轮 | Waffo（降级时 16 tokens 非思考） |
+| embedding | 检索门控 | 高频 0-2 / 普通 <=3 / 久别 <=5 | SiliconFlow bge-large-zh-v1.5 |
+| 记忆提取 + 纠错 + 代谢 | **后台慢脑** | 异步队列 | `0.2 / 2400 / thinking low / json_object` |
+| Knapp 评判 | **后台慢脑** | 异步评估 | `0.1 / 900 / thinking low` |
+| 会话压缩 | **后台慢脑** | 满 24 条时异步 | `0.2 / 1200 / thinking low` |
+| 节奏校准 | **后台慢脑** | 第 6 条消息后异步 | `0.2 / 900 / thinking low` |
+
+---
+
+## 10. 可调参数与回滚开关速查
+
+| 参数 / 环境变量 | 位置 / 说明 | 默认值 | 回滚 / 调整方式 |
+|---|---|---|---|
+| `AMARA_PROMPT_MODE` | `lib/amara-config.ts` | `v2`（静态核心人设 300–500 汉字 + 动态状态分离） | 设为 `legacy` 回滚旧提示词 |
+| `COMPANION_FAST_THINKING_MODE` | `lib/amara-config.ts` | `disabled`（快脑低延迟非思考） | 设为 `low` 回滚推理模式 |
+| `COMPANION_SLOW_THINKING_MODE` | `lib/amara-config.ts` | `low`（慢脑后台推理与 JSON 提炼） | 可设 `disabled` |
+| `AMARA_RHYTHM_MODE` | `lib/amara-config.ts` | `v2`（1–4 泡、保护块、打断、动态停顿） | 设为 `legacy` 回滚最多 2 泡 |
+| `AMARA_INITIAL_PAUSE_MIN_MS` / `MAX_MS` | `lib/amara-config.ts` | `800` / `2500` | 按体验要求调整首泡前停顿 |
+| `AMARA_MEMORY_MODE` | `lib/amara-config.ts` | `v2`（0/3/5 条 & `<=400` tokens `<background_context>`） | 设为 `legacy` 回滚全量截面 |
+| `RETRIEVAL_PARAMS` | `lib/memory-retrieval.ts` | 高频 0–2 / 默认 3 / 硬上限 5 / 400 tokens | 代码常量可调 |
+| `DISTRESS_MESSAGE_PATTERN` | `lib/companion-context.ts` | 收窄至明确崩溃/求安慰（不再误伤“好累”） | 防止误伤正常玩笑与闲聊 |
+| `SESSION_COMPACT_TRIGGER` / `KEEP_RECENT` | `lib/session-compaction.ts` | `24` / `14` | L1 工作记忆与摘要触发边界 |
+| `memory_tier` / `lifecycle_state` | `lib/memory-metabolism.ts` | L2 `episodic`（10 天半衰期）/ L3 `semantic`（60 天） | L4 闲时自动衰减、冲突废止与剪枝 |
 
 ---
 
@@ -366,7 +367,7 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 | `chat_sessions` / `chat_messages` | 会话和消息 |
 | `chat_turns` | 每轮的幂等记录，同时是记忆队列：allow_memory、excluded、prev_active_at、timezone |
 | `chat_session_summaries` | 会话压缩摘要 |
-| `memory_summaries` | 事实记忆（带 embedding、key、importance、is_pinned、event_date、valid_until、provenance） |
+| `memory_summaries` | 四层记忆事实表（v7 新增 `memory_tier`、`lifecycle_state`、`last_recalled_at`、`recall_count`、`last_consolidated_at`，及活跃记忆部分索引） |
 | `memory_versions` | 记忆的历史版本（更新、归档、删除） |
 | `memory_evidence` | 记忆对应的原文证据 |
 | `user_profiles` | JSON 档案和重要的人 |

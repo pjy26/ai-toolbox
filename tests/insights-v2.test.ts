@@ -120,7 +120,7 @@ test("Tier 0 pinned memories and <understanding_anchor> inject cleanly into chat
     understanding_anchor: anchor,
   });
 
-  assert.match(prompt, /核心置顶记忆/);
+  assert.match(prompt, /<background_context>/);
   assert.match(prompt, /冰美式/);
   assert.match(prompt, /<understanding_anchor>/);
   assert.match(prompt, /先安静听我说/);

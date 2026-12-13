@@ -51,8 +51,9 @@ export default function ClientForm() { ... }
 - 只有事件订单等于 `profiles.membership_provider_order_id` 时才允许改写会员权益，避免旧订阅的回调覆盖新订阅。
 - `plus_trial` 是 $0.99 一次性体验（不自动续费）；`order.completed` 与 `subscription.payment_succeeded` 两种事件都要按试用支付处理。
 
-### 3. DeepSeek v4 是推理模型：思考 token 计入 max_tokens，上限给足
-v4-pro/v4-flash 的思考（reasoning）token 与正文共享 `max_tokens` 额度：实测 `max_tokens=200` 时额度可被思考全部吃光，正文返回空（用户看到"没有回应"）。**不要关掉 thinking**（思考是 Amara 情绪细腻的核心）。当前 `lib/companion-model.ts` 主调用 `max_tokens: 1600`，空正文的非思考回退 `1000`；greeting 复用同一函数。任何调低 `max_tokens` 的改动都要先想清楚这条。
+### 3. 快慢脑分离架构（v7 默认快脑非思考，保留思考额度安全守卫）
+- **前台快脑（`lib/companion-model.ts`）**：默认走低延迟非思考模式（`COMPANION_FAST_THINKING_MODE=disabled`，`max_tokens: 800`，`temperature: 0.85`，`top_p: 0.92`，`frequency_penalty: 0.25`，`presence_penalty: 0.15`；若端点拒绝扩展采样参数自动 400/422 降级剥离参数重试一次）；`COMPANION_FAST_THINKING_MODE=low` 可一键回滚到推理思考模式（注意 v4 推理模式思考 token 与正文共享 `max_tokens`，仅允许一次 `thinking: disabled` 空正文回退）。
+- **后台慢脑（`lib/slow-brain.ts`）**：记忆提炼、事实冲突判断、Knapp Rubric 评估、会话压缩、人格校准统一走后台慢脑（默认 `thinking: low` / JSON 模式，不阻塞前台回复）。
 
 ### 4. Embedding 走独立环境变量，失败必须静默降级；模型在代码里锁死
 语义检索用 `lib/embedding.ts`（OpenAI 兼容端点，默认硅基流动 SiliconFlow 的 BAAI/bge-large-zh-v1.5，官方无条件免费、1024 维），环境变量是 `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL`，**不要复用 `OPENAI_BASE_URL`**（那个指向 DeepSeek，没有 embedding 能力）。**embedding 模型不写进环境变量，在代码里锁死**（`DEFAULT_MODEL`，不读 `EMBEDDING_MODEL`）：不同模型的向量空间不同，混进同一列检索就报废，换模型必须连数据库 vector 维度一起换并全量回填。embedding 失败/超时一律返回 null 走降级路径（importance 排序），不能让记忆检索拖垮聊天。
@@ -78,7 +79,8 @@ v4-pro/v4-flash 的思考（reasoning）token 与正文共享 `max_tokens` 额�
 - 应用：`NEXT_PUBLIC_SITE_URL`、`NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - 服务端：`SUPABASE_SERVICE_ROLE_KEY`（仅服务端 admin 客户端使用，绝不能进入客户端 bundle）
 - 管理后台：`ADMIN_EMAILS`、`ADMIN_USER_IDS`（逗号分隔的 /admin 白名单）
-- 模型：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`
+- 模型：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`COMPANION_FAST_THINKING_MODE`（默认 `disabled`，可设为 `low` 回滚）、`COMPANION_SLOW_MODEL`、`COMPANION_SLOW_THINKING_MODE`
+- 体验架构配置与回滚（可选，默认均为 `v2`）：`AMARA_PROMPT_MODE`（`v2`/`legacy`）、`AMARA_RHYTHM_MODE`（`v2`/`legacy`）、`AMARA_MEMORY_MODE`（`v2`/`legacy`）、`AMARA_INITIAL_PAUSE_MIN_MS`（默认 `800`）、`AMARA_INITIAL_PAUSE_MAX_MS`（默认 `2500`）
 - 语义检索：`EMBEDDING_API_KEY`、`EMBEDDING_BASE_URL`（模型锁死在代码里，不读 `EMBEDDING_MODEL`）
 - 支付：`WAFFO_MERCHANT_ID`、`WAFFO_STORE_ID`、`WAFFO_ENVIRONMENT`、`WAFFO_PRIVATE_KEY` 或 `WAFFO_PRIVATE_KEY_BASE64`、`WAFFO_PRODUCT_PLUS_TRIAL` / `WAFFO_PRODUCT_PLUS_MONTHLY` / `WAFFO_PRODUCT_PLUS_YEARLY` / `WAFFO_PRODUCT_PREMIUM_MONTHLY` / `WAFFO_PRODUCT_PREMIUM_YEARLY`
 - 调试（可选，默认关闭）：`COMPANION_PROMPT_DEBUG`（`1` 只记录指定账号 / `all` 仅开发环境记录所有人）、`COMPANION_PROMPT_DEBUG_USER_IDS`（不填就用 `ADMIN_USER_IDS`）。记录写入 `companion_prompt_debug`，在 `/admin/prompt-debug` 查看，见 `docs/chat-memory-architecture.md` 第 14 节。

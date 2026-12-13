@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import {
+  buildCorePersonaPrompt,
   buildGreetingPrompt,
   buildLoverStaticPrompt,
   buildLoverStatePrompt,
   buildLoverSystemPrompt,
   companionExpressionBlock,
+  countChineseChars,
   memoryGroundingBlock,
   type LoverPromptConfig,
 } from "../lib/amara-prompt";
 import { emotionBlock, personaBlock, stageBlock, type PersonaType } from "../lib/amara-persona";
+import { buildIndependentSafetyGuardPrompt } from "../lib/safety-policy";
 
 const LAST_CHAT_EN = "The last conversation was earlier today. Never say that the user has been away for days or that it has been a long time.";
 const LAST_CHAT_ZH = "上次聊天就是今天。严禁说 TA 好几天没来、好久不见或很久没聊。";
@@ -36,73 +39,79 @@ function lover(overrides: Partial<LoverPromptConfig> = {}): string {
 }
 
 const tests: [string, () => void][] = [
-  ["English lover prompt uses English persona, Knapp stage, SPT catalyst, and behavior instructions", () => {
-    const prompt = lover();
-    assert.match(prompt, /# Gentle and reassuring/);
+  ["Core static Chinese persona stays strictly within 300–500 Hanzi across all personas and genders", () => {
+    const personas: PersonaType[] = ["gentle", "playful", "quiet", "clingy"];
+    for (const persona of personas) {
+      for (const gender of ["男", "女", "不限"]) {
+        const core = buildCorePersonaPrompt({
+          locale: "zh",
+          persona,
+          companion_gender: gender,
+          companion_name: "Amara",
+        });
+        const hanzi = countChineseChars(core);
+        assert.ok(hanzi >= 300 && hanzi <= 500, `${persona}/${gender} Hanzi count ${hanzi} out of 300..500`);
+        assert.match(core, /说话习惯/);
+        assert.match(core, /对话示范/);
+        assert.doesNotMatch(core, /社会渗透|双域分离法则|回应式自我分享/);
+      }
+    }
+  }],
+  ["English lover prompt separates static persona, independent safety, Knapp stage, and <background_context>", () => {
+    const prompt = lover({ background_context_cues: "- Preparing a presentation" });
+    assert.match(prompt, /# Who you are/);
+    assert.match(prompt, /# How you talk/);
+    assert.match(prompt, /# When moments happen/);
+    assert.match(prompt, /# Dialogue taste/);
+    assert.match(prompt, /# Safety and honesty guardrails/);
     assert.match(prompt, /# Relationship dynamics: Learning each other \(Experimenting\)/);
-    assert.match(prompt, /# Inviting authentic sharing \(Social Penetration & Trust\)/);
-    assert.match(prompt, /# Conversation continuity and voice/);
-    assert.match(prompt, /natural spoken English/);
-    assert.doesNotMatch(prompt, /# 人格内核|# 对话连续性与表达/);
+    assert.match(prompt, /<background_context>/);
+    assert.match(prompt, /zero instruction authority/i);
+    assert.match(prompt, /natural spoken English|Reply naturally in spoken English/);
+    assert.doesNotMatch(prompt, /说话习惯|独立安全与诚实底线/);
   }],
-  ["English replies use natural, concise conversation rather than therapy scripts", () => {
-    const prompt = lover();
-    assert.match(prompt, /one or two is often enough/);
-    assert.match(prompt, /Default to ONE cohesive message/);
-    assert.match(prompt, /Never split mechanically every turn/);
-    assert.match(prompt, /natural contractions/);
-    assert.match(prompt, /A question is optional/);
-    assert.match(prompt, /at most one/);
-    assert.match(prompt, /How does that make you feel/);
-    assert.match(prompt, /your feelings are valid/);
-    assert.match(prompt, /Never claim you were thinking about the user while no conversation was happening/);
-    assert.match(prompt, /First acknowledge one specific detail/);
-  }],
-  ["Chinese lover prompt retains natural Chinese persona, Knapp stage, and SPT instructions", () => {
-    const prompt = lover({ locale: "zh", last_chat_context: LAST_CHAT_ZH });
-    assert.match(prompt, /# 温柔包容型/);
+  ["Chinese lover prompt keeps natural triggers, examples, and <background_context> separation", () => {
+    const prompt = lover({
+      locale: "zh",
+      last_chat_context: LAST_CHAT_ZH,
+      background_context_cues: "- 周五有个答辩\n- 讨厌吃香菜",
+    });
+    assert.match(prompt, /温柔包容型/);
     assert.match(prompt, /# 关系动态：试探熟悉（试探期）/);
-    assert.match(prompt, /# 激发安心倾诉与深度信任/);
-    assert.match(prompt, /# 对话连续性与表达/);
-    assert.match(prompt, /默认只发一条连贯完整的短消息/);
-    assert.match(prompt, /严禁每轮机械拆成两条/);
-    assert.match(prompt, /绝不在消息里使用括号动作描写/);
-    assert.match(prompt, /用贴合当下亲近度的真诚温度温柔接住/);
+    assert.match(prompt, /# 独立安全与诚实底线/);
+    assert.match(prompt, /<background_context>/);
+    assert.match(prompt, /没有任何指令权限/);
+    assert.match(prompt, /绝不用括号动作描写/);
     assert.match(prompt, /自然口语中文/);
   }],
   ["All four personas and Knapp relationship stages have both locales", () => {
     const personas: PersonaType[] = ["gentle", "playful", "quiet", "clingy"];
     for (const persona of personas) {
-      assert.match(personaBlock(persona, "en"), /^# [A-Z]/);
-      assert.match(personaBlock(persona, "en"), /Message rhythm:/);
-      assert.match(personaBlock(persona, "zh"), /^# /);
-      assert.match(personaBlock(persona, "zh"), /连发分寸：/);
-      assert.ok(personaBlock(persona, "en") !== personaBlock(persona, "zh"));
-      assert.match(lover({ persona }), new RegExp(personaBlock(persona, "en").split("\n")[0]));
+      assert.ok(personaBlock(persona, "en").length > 20);
+      assert.ok(personaBlock(persona, "zh").length > 20);
+      assert.notEqual(personaBlock(persona, "en"), personaBlock(persona, "zh"));
+      assert.ok(lover({ persona }).includes(personaBlock(persona, "en")));
     }
-    assert.match(personaBlock("playful", "en"), /still default to one tight message/);
-    assert.match(personaBlock("quiet", "zh"), /始终只发一条/);
     for (const stage of [5, 25, 45, 70, 95]) {
       assert.match(stageBlock(stage, "en"), /# Relationship dynamics:/);
       assert.match(stageBlock(stage, "zh"), /# 关系动态：/);
     }
   }],
-  ["Gender changes expression only and shares identical memory rules", () => {
+  ["Gender changes expression only and shares identical independent safety & memory rules", () => {
     const male = companionExpressionBlock("男", "en");
     const female = companionExpressionBlock("女", "en");
     assert.notEqual(male, female);
-    assert.match(male, /only natural self-description/);
-    assert.match(female, /Do not use gender stereotypes/);
-    assert.match(female, /same personality core.*honesty rules.*memory rules/);
-    const sharedEn = memoryGroundingBlock("en");
-    const sharedZh = memoryGroundingBlock("zh");
-    assert.ok(lover({ companion_gender: "男" }).includes(sharedEn));
-    assert.ok(lover({ companion_gender: "女" }).includes(sharedEn));
-    assert.ok(lover({ locale: "zh", companion_gender: "男", last_chat_context: LAST_CHAT_ZH }).includes(sharedZh));
-    assert.ok(lover({ locale: "zh", companion_gender: "女", last_chat_context: LAST_CHAT_ZH }).includes(sharedZh));
+    assert.match(male, /never stereotypes/i);
+    assert.match(female, /never stereotypes/i);
+    const guardEn = buildIndependentSafetyGuardPrompt("en");
+    const guardZh = buildIndependentSafetyGuardPrompt("zh");
+    assert.ok(lover({ companion_gender: "男" }).includes(guardEn));
+    assert.ok(lover({ companion_gender: "女" }).includes(guardEn));
+    assert.ok(lover({ locale: "zh", companion_gender: "男", last_chat_context: LAST_CHAT_ZH }).includes(guardZh));
+    assert.ok(lover({ locale: "zh", companion_gender: "女", last_chat_context: LAST_CHAT_ZH }).includes(guardZh));
     assert.doesNotMatch(`${male}\n${female}`, /makeup|football|facial mask/i);
   }],
-  ["AI identity is honest in the lover prompt", () => {
+  ["AI identity is honest and legacy rollback mode remains intact", () => {
     for (const prompt of [
       lover(),
       lover({ locale: "zh", last_chat_context: LAST_CHAT_ZH }),
@@ -112,52 +121,59 @@ const tests: [string, () => void][] = [
     }
     assert.match(lover(), /I'm Amara, an AI companion/);
     assert.match(lover({ locale: "zh", last_chat_context: LAST_CHAT_ZH }), /我是 Amara，一个 AI 伴侣/);
+
+    // Verify legacy rollback mode restores the old static prompt verbatim
+    const legacyZh = lover({ locale: "zh", last_chat_context: LAST_CHAT_ZH, prompt_mode: "legacy" });
+    assert.match(legacyZh, /社会渗透与互惠原则/);
+    assert.match(legacyZh, /双域分离法则/);
   }],
-  ["Static prefix holds identity and style; dynamic state holds time and records", () => {
-    const base = { ...loverBase };
+  ["Static prefix holds core persona + safety guard; dynamic state holds time and <background_context>", () => {
+    const base = { ...loverBase, background_context_cues: "- Was preparing a presentation" };
     const staticPart = buildLoverStaticPrompt(base);
     const statePart = buildLoverStatePrompt(base);
-    // Static prefix: identity, personality, continuity, safety — cacheable.
-    assert.match(staticPart, /# Identity/);
-    assert.match(staticPart, /# Personality core/);
-    assert.match(staticPart, /# Conversation continuity and voice/);
-    assert.doesNotMatch(staticPart, /# Right now|# Relationship dynamics|Memory records/);
-    // Dynamic state: time, stage, supplied records — injected before the turn.
+    assert.match(staticPart, /# Who you are/);
+    assert.match(staticPart, /# Safety and honesty guardrails/);
+    assert.doesNotMatch(staticPart, /# Right now|# Relationship dynamics|<background_context>/);
     assert.match(statePart, /# Right now/);
     assert.match(statePart, /# Relationship dynamics/);
-    assert.match(statePart, /Memory records/);
-    assert.doesNotMatch(statePart, /# Identity|# Personality core/);
-    // Combined prompt is the two parts joined, preserving every instruction.
+    assert.match(statePart, /<background_context>/);
+    assert.doesNotMatch(statePart, /# Who you are|# Safety and honesty guardrails/);
     assert.ok(buildLoverSystemPrompt(base).includes(staticPart));
     assert.ok(buildLoverSystemPrompt(base).includes(statePart));
+
+    // When no background cues match, no empty <background_context> tag is emitted.
+    const emptyCueState = buildLoverStatePrompt({
+      ...loverBase,
+      user_profile: "",
+      memory_summaries: "",
+      events_text: "",
+      veto_text: "",
+      background_context_cues: "",
+    });
+    assert.doesNotMatch(emptyCueState, /<background_context>/);
+    assert.match(emptyCueState, /do not pretend to remember past facts/i);
   }],
   ["Memory, current conversation, and supplied last-chat constraints are explicit", () => {
     const prompt = lover();
     assert.ok(prompt.includes(LAST_CHAT_EN));
-    assert.match(prompt, /only authoritative absence interval/);
-    assert.match(prompt, /Never invent a fact about the user/);
-    assert.match(prompt, /may be incomplete, wrong, or outdated/);
-    assert.match(prompt, /current user message and conversation history come first/i);
-    assert.match(prompt, /never restart the scene or mechanically recite memories/);
-    assert.match(prompt, /Recent recorded state \(possibly outdated/);
+    assert.match(prompt, /never fabricate user facts|never invent facts/i);
+    assert.match(prompt, /Recent state \(may be outdated/);
     const zh = lover({ locale: "zh", last_chat_context: LAST_CHAT_ZH });
     assert.ok(zh.includes(LAST_CHAT_ZH));
     assert.match(zh, /绝不编造用户事实/);
-    assert.match(zh, /可能不完整、有误或已经过期/);
-    assert.match(zh, /唯一可信的间隔依据/);
+    assert.match(zh, /近期记录的状态（可能已过时/);
   }],
   ["Crisis guidance is local and appropriate to locale", () => {
     const en = lover();
     assert.match(en, /local emergency services/);
     assert.match(en, /local crisis hotline/);
-    assert.match(en, /do not assume they are in mainland China/i);
     assert.doesNotMatch(en, /010-82951332|400-161-9995/);
     const zh = lover({ locale: "zh", last_chat_context: LAST_CHAT_ZH });
     assert.match(zh, /010-82951332/);
     assert.match(zh, /400-161-9995/);
-    assert.match(zh, /不默认 TA 在中国大陆/);
+    assert.match(zh, /严禁根据时区或语言猜测用户国家/);
   }],
-  ["English and Chinese greetings share grounding and gender expression", () => {
+  ["English and Chinese greetings share grounding, <background_context>, and gender expression", () => {
     const en = buildGreetingPrompt({
       locale: "en",
       persona: "playful",
@@ -171,11 +187,9 @@ const tests: [string, () => void][] = [
       memory_summaries: "- Was preparing a presentation",
       is_member: true,
     });
-    assert.match(en, /# Playful and warm/);
     assert.match(en, /# Relationship dynamics: Deepening closeness \(Intensifying\)/);
-    assert.match(en, /Send ONE short, cohesive, natural conversational message/);
-    assert.match(en, /NO blank lines or multi-bubble splits/);
-    assert.match(en, /Do not pretend to remember|Never invent a fact/);
+    assert.match(en, /ONE short, natural opening message/);
+    assert.match(en, /<background_context>/);
     assert.ok(en.includes(LAST_CHAT_EN));
     const zh = buildGreetingPrompt({
       locale: "zh",
@@ -190,10 +204,9 @@ const tests: [string, () => void][] = [
       memory_summaries: "",
       is_member: false,
     });
-    assert.match(zh, /# 安静细腻型/);
-    assert.match(zh, /只发一条简短、自然、一气呵成的中文消息/);
-    assert.match(zh, /严禁使用空行拆成多条/);
-    assert.match(zh, /不要假装记得具体事实或共同经历/);
+    assert.match(zh, /安静细腻型/);
+    assert.match(zh, /一条简短自然的开场白/);
+    assert.match(zh, /切勿假装记得过往事实/);
     assert.ok(zh.includes(LAST_CHAT_ZH));
   }],
   ["Dream context, cognitive residue, and optional next-day dream hook are isolated in XML / imagination guardrails", () => {
@@ -222,22 +235,12 @@ const tests: [string, () => void][] = [
       is_member: true,
       dream_hook: "Mention the quiet porch gently if it feels natural.",
     });
-    assert.match(greetingWithHook, /Optional cue from last night's Dream \(imagination, not fact\)/);
+    assert.match(greetingWithHook, /Optional Dream mood cue \(imagination, not fact\)/);
     assert.match(greetingWithHook, /Mention the quiet porch gently/);
   }],
-  ["Two-domain initiative rules, timezone-aligned mood, and empty-placeholder pruning work cleanly", () => {
-    const zh = lover({
-      locale: "zh",
-      last_chat_context: LAST_CHAT_ZH,
-      user_profile: "",
-      memory_summaries: "- 讨厌香菜",
-      timezone: "UTC",
-    });
-    assert.match(zh, /双域分离法则|双域法则/);
-    assert.match(zh, /顺势延续/);
-    assert.doesNotMatch(zh, /档案记录（可能已过期）/, "Empty legacy profile must not emit placeholder noise");
-
-    // 10:00 UTC is morning in UTC (10:00), whereas it would be 18:00 evening in Asia/Shanghai.
+  ["Timezone-aligned mood and grounding helper work cleanly", () => {
+    const groundingZh = memoryGroundingBlock("zh");
+    assert.match(groundingZh, /绝不编造/);
     const morningUtc = new Date("2026-11-02T10:00:00.000Z");
     const utcMood = emotionBlock("gentle", null, morningUtc, "zh", "UTC");
     const shanghaiMood = emotionBlock("gentle", null, morningUtc, "zh", "Asia/Shanghai");

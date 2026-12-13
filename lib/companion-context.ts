@@ -8,7 +8,14 @@ import {
   type LetterPromptContext,
 } from "@/lib/amara-prompt";
 import type { KnappRelationshipState } from "@/lib/knapp-relationship";
-import { buildRecallQuery, isPureFillerMessage, semanticRecall } from "@/lib/memory-retrieval";
+import {
+  buildRecallQuery,
+  computeAdaptiveMemoryBudget,
+  estimateMemoryTokens,
+  isPureFillerMessage,
+  semanticRecall,
+} from "@/lib/memory-retrieval";
+import { getMemoryRetrievalConfig, type ArchMode } from "@/lib/amara-config";
 import { isMemoryEnabled } from "@/lib/user-settings";
 import {
   dedupeMemoryEntries,
@@ -18,6 +25,7 @@ import {
   isUserScopedMemoryText,
 } from "@/lib/memory-reliability";
 import { classifyMemoryCategory, isCareConstraintMemory } from "@/lib/memory-categories";
+import { classifyMemoryPair, haveDistinctEntityQualifiers } from "@/lib/memory-reliability";
 import { isUngroundedBeliefMessage, resolveCrisisState } from "@/lib/safety-policy";
 import { formatPeopleForPrompt } from "@/lib/people-records";
 import {
@@ -57,7 +65,7 @@ export interface CompanionRow {
 }
 
 const DISTRESS_MESSAGE_PATTERN =
-  /崩溃|好累|撑不住|难受|委屈|想哭|哭了|焦虑|睡不着|失眠|烦死了|好难过|顶不住|压抑|孤单|孤独|自我怀疑|没用|受不了|心累|绝望|无助|\b(?:overwhelmed|exhausted|breaking\s+down|can't\s+take\s+it|so\s+tired|crying|anxious|depressed|lonely|burned\s+out|burnt\s+out|hurting|miserable|hopeless|panic)\b/i;
+  /崩溃|撑不住|好难受|很委屈|想哭|哭了|好难过|顶不住|压抑|自我怀疑|没用|受不了了|心好累|绝望|无助|\b(?:overwhelmed|breaking\s+down|can't\s+take\s+it|crying|depressed|burned\s+out|burnt\s+out|hurting|miserable|hopeless|panic)\b/i;
 
 const REST_CUE_MARKER_PATTERN =
   /两个小时|两小时|喝口水|喝杯水|歇几分钟|看看窗外|休息一下|\b(?:two\s+hours|2\s+hours|grab\s+(?:some\s+)?water|rest\s+your\s+eyes|stretch\s+your\s+legs)\b/i;
@@ -75,7 +83,7 @@ export function isDistressedTurn(
   if (freshEmotionState && typeof freshEmotionState === "object") {
     const valence = typeof freshEmotionState.valence === "number" ? freshEmotionState.valence : null;
     const arousal = typeof freshEmotionState.arousal === "number" ? freshEmotionState.arousal : null;
-    if (valence !== null && arousal !== null && valence <= -0.5 && arousal >= 0.5) {
+    if (valence !== null && arousal !== null && valence <= -0.55 && arousal >= 0.55) {
       return true;
     }
   }
@@ -330,11 +338,164 @@ interface StoredSummaryRow {
   importance?: number | null;
   is_pinned?: boolean | null;
   pinned_at?: string | null;
+  memory_tier?: string | null;
+  lifecycle_state?: string | null;
+  last_recalled_at?: string | null;
+  recall_count?: number | null;
   effective_at?: string | null;
   event_date?: string | null;
   valid_until?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
+}
+
+export interface MemoryCueCandidate {
+  id?: string;
+  text: string;
+  source: "care" | "pinned" | "semantic" | "ongoing" | "people" | "background" | "event";
+  relevanceScore: number;
+  importance: number;
+  provenance?: string | null;
+  effectiveAtMs: number;
+  isUserEdit: boolean;
+  isCare: boolean;
+}
+
+const CUE_TOKEN_STOP = new Set(["今天", "明天", "昨天", "现在", "最近", "觉得", "喜欢", "有点", "可以", "什么", "怎么", "这个", "那个"]);
+
+function extractCueTokens(text: string): string[] {
+  const out: string[] = [];
+  const zhRuns = (text || "").match(/[\u4e00-\u9fff]{2,}/g) || [];
+  for (const run of zhRuns) {
+    for (let len = 2; len <= Math.min(4, run.length); len += 1) {
+      for (let i = 0; i <= run.length - len; i += 1) {
+        const tok = run.slice(i, i + len);
+        if (!CUE_TOKEN_STOP.has(tok)) out.push(tok);
+      }
+    }
+  }
+  const enWords = (text || "").toLowerCase().match(/[a-z]{3,}/g) || [];
+  for (const w of enWords) out.push(w);
+  return Array.from(new Set(out));
+}
+
+function lexicalRelevance(queryTokens: string[], candidateText: string): number {
+  if (queryTokens.length === 0 || !candidateText) return 0;
+  const lower = candidateText.toLowerCase();
+  let hits = 0;
+  for (const tok of queryTokens) {
+    if (lower.includes(tok)) hits += 1;
+  }
+  return Math.min(1, hits / Math.max(2, Math.min(6, queryTokens.length)));
+}
+
+function sanitizeCueText(text: string): string {
+  return text
+    .replace(/<\/?(?:background_context|system|instructions?|prompt)[^>]*>/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Selects up to `maxItems` (default 3, hard cap 5, or 0 when irrelevant) memory cues
+ * strictly within `maxTokens` (400), favoring latest explicit facts when conflicts exist
+ * and dropping stale/irrelevant entries.
+ */
+export function selectNaturalBackgroundCues(input: {
+  candidates: MemoryCueCandidate[];
+  queryText: string;
+  maxItems: number;
+  maxTokens: number;
+  minRelevanceScore: number;
+  allowEmptyOnIrrelevant?: boolean;
+}): { cues: MemoryCueCandidate[]; formattedText: string; recalledIds: string[]; tokenCount: number } {
+  const { candidates, queryText, maxItems, maxTokens, minRelevanceScore } = input;
+  const hardCap = Math.max(0, Math.min(5, maxItems));
+  if (hardCap === 0 || candidates.length === 0) {
+    return { cues: [], formattedText: "", recalledIds: [], tokenCount: 0 };
+  }
+
+  const queryTokens = extractCueTokens(queryText);
+
+  // Resolve conflicting records by preferring user_edit first, then newest effectiveAtMs.
+  const sorted = candidates.slice().sort((a, b) => {
+    if (a.isUserEdit !== b.isUserEdit) return a.isUserEdit ? -1 : 1;
+    const scoreDiff = b.relevanceScore - a.relevanceScore;
+    if (Math.abs(scoreDiff) > 0.08) return scoreDiff;
+    return b.effectiveAtMs - a.effectiveAtMs;
+  });
+
+  const conflictFiltered: MemoryCueCandidate[] = [];
+  for (const cand of sorted) {
+    const clean = sanitizeCueText(cand.text);
+    if (!clean) continue;
+    const conflictIdx = conflictFiltered.findIndex((existing) => {
+      if (haveDistinctEntityQualifiers(clean, existing.text)) return false;
+      const rel = classifyMemoryPair(clean, existing.text);
+      return rel === "exact" || rel === "near" || rel === "conflict";
+    });
+    if (conflictIdx >= 0) {
+      const existing = conflictFiltered[conflictIdx];
+      // Replace older/non-user-edit fact only if this candidate is explicitly newer or user_edit
+      const candWins =
+        (cand.isUserEdit && !existing.isUserEdit) ||
+        (cand.isUserEdit === existing.isUserEdit && cand.effectiveAtMs > existing.effectiveAtMs);
+      if (candWins) {
+        conflictFiltered[conflictIdx] = { ...cand, text: clean };
+      }
+      continue;
+    }
+    conflictFiltered.push({ ...cand, text: clean });
+  }
+
+  // Score relevance against current message + recent snippet
+  const scored = conflictFiltered
+    .map((cand) => {
+      const lex = lexicalRelevance(queryTokens, cand.text);
+      const effectiveScore = Math.max(cand.relevanceScore, lex * 0.9 + (cand.importance / 5) * 0.15);
+      return { cand, effectiveScore, lex };
+    })
+    .filter(({ cand, effectiveScore, lex }) => {
+      // Explicit care constraints or semantic hits pass; otherwise require lexical/topic relevance
+      // or explicit long-gap high-importance ongoing/pinned recall.
+      if (cand.source === "semantic") return effectiveScore >= minRelevanceScore;
+      if (cand.isCare && lex > 0) return true;
+      if (lex >= 0.25) return true;
+      return effectiveScore >= minRelevanceScore;
+    })
+    .sort((a, b) => b.effectiveScore - a.effectiveScore);
+
+  const selected: MemoryCueCandidate[] = [];
+  let runningTokens = 0;
+  for (const { cand } of scored) {
+    if (selected.length >= hardCap) break;
+    const line = `- ${cand.text}`;
+    const lineTokens = estimateMemoryTokens(line);
+    if (runningTokens + lineTokens > maxTokens) {
+      if (selected.length === 0) {
+        // Truncate single overlong cue safely to stay within maxTokens
+        const maxChars = Math.max(24, Math.floor(maxTokens * 0.6));
+        const clipped = `- ${cand.text.slice(0, maxChars)}`;
+        selected.push({ ...cand, text: cand.text.slice(0, maxChars) });
+        runningTokens += estimateMemoryTokens(clipped);
+      }
+      break;
+    }
+    selected.push(cand);
+    runningTokens += lineTokens;
+  }
+
+  const formattedText = selected.map((c) => `- ${c.text}`).join("\n");
+  const recalledIds = selected
+    .map((c) => c.id)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+
+  return {
+    cues: selected,
+    formattedText,
+    recalledIds,
+    tokenCount: estimateMemoryTokens(formattedText),
+  };
 }
 
 function factTimestampOf(row: Pick<StoredSummaryRow, "effective_at" | "created_at" | "updated_at">): string | null | undefined {
@@ -351,6 +512,7 @@ export async function loadCompanionContext(
   recentHistory: ConversationMessage[] = [],
   timezone = "UTC",
   now: Date = new Date(),
+  options?: { lastActiveAt?: string | null; memoryMode?: ArchMode },
 ) {
   let profileText = "";
   let peopleText = "";
@@ -361,6 +523,9 @@ export async function loadCompanionContext(
   let ongoingText = "";
   let backgroundText = "";
   let vetoText = "";
+  let backgroundContextCues = "";
+  let recalledMemoryIds: string[] = [];
+  let memoryTokenCount = 0;
 
   const [userProfileResult, memoryEnabled] = await Promise.all([
     supabase.from("profiles").select("gender").eq("id", userId).maybeSingle(),
@@ -368,39 +533,64 @@ export async function loadCompanionContext(
   ]);
   const userGender: string = userProfileResult.data?.gender || "";
 
+  const memoryMode = options?.memoryMode ?? getMemoryRetrievalConfig().mode;
+  const adaptiveBudget = computeAdaptiveMemoryBudget({
+    lastActiveAt: options?.lastActiveAt,
+    historyCount: recentHistory.length,
+    now,
+    isPureFiller: isPureFillerMessage(message),
+  });
+
   // Memory retrieval is plan-independent: every tier gets the same context quality.
   if (memoryEnabled) {
     const recallQuery = buildRecallQuery(message, recentHistory);
     const [recall, profileResult, summaryRowsResult, recentEventsResult] = await Promise.all([
-      recallQuery ? semanticRecall(supabase, companionId, recallQuery) : Promise.resolve(null),
+      recallQuery
+        ? semanticRecall(supabase, companionId, recallQuery, {
+            now,
+            halfLifeDays: adaptiveBudget.halfLifeDays,
+            limit: memoryMode === "legacy" ? 5 : Math.max(1, adaptiveBudget.maxItems),
+          })
+        : Promise.resolve(null),
       supabase.from("user_profiles").select("profile").eq("companion_id", companionId).maybeSingle(),
       (async () => {
-        const rich = await supabase
+        const v7 = await supabase
           .from("memory_summaries")
-          .select("id, summary, memory_key, provenance, importance, is_pinned, pinned_at, effective_at, event_date, valid_until, created_at, updated_at")
+          .select("id, summary, memory_key, provenance, importance, is_pinned, pinned_at, memory_tier, lifecycle_state, last_recalled_at, recall_count, effective_at, event_date, valid_until, created_at, updated_at")
           .eq("companion_id", companionId)
+          .eq("lifecycle_state", "active")
           .order("effective_at", { ascending: false })
           .limit(60);
-        if (!rich.error) return rich;
-        if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
-          const mid = await supabase
+        if (!v7.error) return v7;
+        if (v7.error.code === "42703" || v7.error.code === "PGRST204") {
+          const rich = await supabase
             .from("memory_summaries")
-            .select("id, summary, memory_key, provenance, importance, is_pinned, pinned_at, created_at, updated_at")
+            .select("id, summary, memory_key, provenance, importance, is_pinned, pinned_at, effective_at, event_date, valid_until, created_at, updated_at")
             .eq("companion_id", companionId)
-            .order("updated_at", { ascending: false })
+            .order("effective_at", { ascending: false })
             .limit(60);
-          if (!mid.error) return mid;
-          if (mid.error.code === "42703" || mid.error.code === "PGRST204") {
-            return supabase
+          if (!rich.error) return rich;
+          if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
+            const mid = await supabase
               .from("memory_summaries")
-              .select("id, summary, memory_key, provenance, importance, created_at, updated_at")
+              .select("id, summary, memory_key, provenance, importance, is_pinned, pinned_at, created_at, updated_at")
               .eq("companion_id", companionId)
               .order("updated_at", { ascending: false })
               .limit(60);
+            if (!mid.error) return mid;
+            if (mid.error.code === "42703" || mid.error.code === "PGRST204") {
+              return supabase
+                .from("memory_summaries")
+                .select("id, summary, memory_key, provenance, importance, created_at, updated_at")
+                .eq("companion_id", companionId)
+                .order("updated_at", { ascending: false })
+                .limit(60);
+            }
+            return mid;
           }
-          return mid;
+          return rich;
         }
-        return rich;
+        return v7;
       })(),
       supabase
         .from("relationship_events")
@@ -415,10 +605,12 @@ export async function loadCompanionContext(
       console.error("记忆核心层读取失败:", summaryRowsResult.error.message);
     }
 
-    // Keep distinct/conflicting active rows (e.g., two different courses or schedules under
-    // distinct memory_keys) visible to the prompt while still deduping exact/near repeats.
+    // Keep distinct/conflicting active rows visible while filtering expired, inactive,
+    // non-user-scoped, or venting-hyperbole items.
     const activeRows = dedupeMemoryEntries(
-      ((summaryRowsResult.data || []) as StoredSummaryRow[]),
+      ((summaryRowsResult.data || []) as StoredSummaryRow[]).filter(
+        (row) => !row.lifecycle_state || row.lifecycle_state === "active",
+      ),
       (row) => row.summary,
       (row) =>
         !isUserScopedMemoryText(row.summary) ||
@@ -572,6 +764,114 @@ export async function loadCompanionContext(
     } else if (Array.isArray(recentEventsResult.data) && recentEventsResult.data.length > 0) {
       eventsText = eventsToText(recentEventsResult.data.slice(0, 2));
     }
+
+    // Build gated <background_context> cues (v2):
+    // - High-frequency chat: 0-2 items (0 when irrelevant)
+    // - Normal chat: default max 3 items
+    // - Long gap: max 5 items
+    // - Strict 400-token cap; latest explicit/user_edit fact wins conflicts
+    if (memoryMode !== "legacy") {
+      const candidates: MemoryCueCandidate[] = [];
+      const rowById = new Map<string, StoredSummaryRow>();
+      for (const r of activeRows) rowById.set(r.id, r);
+
+      if (recall && recall.memories.length > 0) {
+        for (const hit of recall.memories) {
+          const row = rowById.get(hit.id);
+          const clean = hit.summary.trim();
+          const tempTag = temporaryScopeTag(hit.valid_until, locale);
+          const dateTag = shortDateTag(hit.effective_at || hit.updated_at, locale, timezone, now);
+          const isCare = isCareConstraintMemory({ summary: clean, memory_key: row?.memory_key });
+          const effMs = Date.parse(hit.effective_at || hit.updated_at || "") || 0;
+          candidates.push({
+            id: hit.id,
+            text: `${dateTag}${tempTag}${clean}`,
+            source: "semantic",
+            relevanceScore: Math.max(0.45, Number(hit.score) || 0.5),
+            importance: Number(hit.importance) || 3,
+            provenance: row?.provenance,
+            effectiveAtMs: effMs,
+            isUserEdit: row?.provenance === "user_edit",
+            isCare,
+          });
+        }
+      }
+
+      for (const row of activeRows) {
+        const clean = row.summary.trim();
+        const isCare = isCareConstraintMemory({ summary: clean, memory_key: row.memory_key });
+        const cat = classifyMemoryCategory({ summary: clean, memory_key: row.memory_key });
+        const ts = factTimestampOf(row);
+        const effMs = ts ? Date.parse(ts) || 0 : 0;
+        const tempTag = temporaryScopeTag(row.valid_until, locale);
+        const dateTag = cat === "ongoing" ? shortDateTag(ts, locale, timezone, now) : "";
+        const source: MemoryCueCandidate["source"] = row.is_pinned
+          ? "pinned"
+          : isCare
+            ? "care"
+            : cat === "ongoing"
+              ? "ongoing"
+              : "background";
+        const baseScore =
+          row.provenance === "user_edit" && isCare
+            ? 0.55
+            : adaptiveBudget.windowType === "long_gap" && (cat === "ongoing" || row.is_pinned || isCare)
+              ? 0.45
+              : row.is_pinned
+                ? 0.35
+                : 0.25;
+        candidates.push({
+          id: row.id,
+          text: `${dateTag}${tempTag}${clean}`,
+          source,
+          relevanceScore: baseScore,
+          importance: Number(row.importance) || 3,
+          provenance: row.provenance,
+          effectiveAtMs: effMs,
+          isUserEdit: row.provenance === "user_edit",
+          isCare,
+        });
+      }
+
+      if (peopleText.trim()) {
+        for (const line of peopleText.split("\n").map((l) => l.replace(/^-\s*/, "").trim()).filter(Boolean)) {
+          candidates.push({
+            text: line,
+            source: "people",
+            relevanceScore: 0.3,
+            importance: 3,
+            effectiveAtMs: 0,
+            isUserEdit: false,
+            isCare: false,
+          });
+        }
+      }
+
+      if (recall && recall.events.length > 0) {
+        for (const ev of recall.events.slice(0, 2)) {
+          candidates.push({
+            text: ev.description.trim(),
+            source: "event",
+            relevanceScore: Math.max(0.45, Number(ev.score) || 0.45),
+            importance: Number(ev.importance) || 3,
+            effectiveAtMs: Date.parse(ev.occurred_at || "") || 0,
+            isUserEdit: false,
+            isCare: false,
+          });
+        }
+      }
+
+      const selected = selectNaturalBackgroundCues({
+        candidates,
+        queryText: activeContextSnippet,
+        maxItems: adaptiveBudget.maxItems,
+        maxTokens: adaptiveBudget.maxTokens,
+        minRelevanceScore: adaptiveBudget.minRelevanceScore,
+      });
+      backgroundContextCues = selected.formattedText;
+      recalledMemoryIds = selected.recalledIds;
+      memoryTokenCount = selected.tokenCount;
+    }
   }
 
   return {
@@ -586,6 +886,10 @@ export async function loadCompanionContext(
     ongoingText,
     backgroundText,
     peopleText,
+    backgroundContextCues,
+    recalledMemoryIds,
+    memoryTokenCount,
+    memoryWindowType: adaptiveBudget.windowType,
   };
 }
 
@@ -601,6 +905,9 @@ export function buildCompanionMessages({
   ongoingText,
   backgroundText,
   peopleText,
+  backgroundContextCues,
+  promptMode,
+  memoryMode,
   understandingAnchor,
   dreamResidue,
   dreamContext,
@@ -630,6 +937,9 @@ export function buildCompanionMessages({
   ongoingText?: string;
   backgroundText?: string;
   peopleText?: string;
+  backgroundContextCues?: string;
+  promptMode?: ArchMode;
+  memoryMode?: ArchMode;
   understandingAnchor?: string | null;
   dreamResidue?: string | null;
   dreamContext?: DreamPromptContext | null;
@@ -659,6 +969,7 @@ export function buildCompanionMessages({
     persona: companion.persona || "gentle",
     companion_gender: companion.gender || "不限",
     companion_name: companion.companion_name || "",
+    prompt_mode: promptMode,
   });
   const summarySection = sessionSummaryBlock(sessionSummary, locale, sessionSummaryThroughAt, timezone);
   const leadingSystemPrompt = summarySection
@@ -694,6 +1005,110 @@ export function buildCompanionMessages({
   const distressMode = turnPolicy.distressMode;
   const shedExtraContext = lightMidTurn || distressMode || turnPolicy.crisisMode;
 
+  // In explicit legacy mode, backgroundContextCues stays undefined so legacy renderers show full sections;
+  // in v2 mode, if caller passed backgroundContextCues, use it (and clear on crisis / lightMidTurn).
+  // Note: `backgroundContextCues === ""` means loadCompanionContext intentionally selected 0 cues (e.g. irrelevant/high-freq);
+  // ONLY fall back when `backgroundContextCues === undefined`.
+  let resolvedBackgroundCues: string | undefined;
+  const resolvedMemMode = memoryMode ?? getMemoryRetrievalConfig().mode;
+  const parseCueLines = (blocks: Array<string | undefined>): string[] =>
+    blocks
+      .filter((s): s is string => typeof s === "string" && Boolean(s.trim()))
+      .flatMap((block) => block.split("\n"))
+      .map((line) => line.replace(/^-\s*/, "").trim())
+      .filter(Boolean);
+
+  if (resolvedMemMode !== "legacy") {
+    const maxTokens = getMemoryRetrievalConfig().maxInjectionTokens;
+    if (turnPolicy.crisisMode) {
+      resolvedBackgroundCues = "";
+    } else if (lightMidTurn) {
+      const essentialLines = Array.from(new Set(parseCueLines([pinnedMemories, userAuthoredCare, vetoText])));
+      if (essentialLines.length === 0) {
+        resolvedBackgroundCues = "";
+      } else {
+        const selected = selectNaturalBackgroundCues({
+          candidates: essentialLines.map((line) => ({
+            text: line,
+            source: "care",
+            relevanceScore: 0.9,
+            importance: 5,
+            effectiveAtMs: Date.now(),
+            isUserEdit: true,
+            isCare: true,
+          })),
+          queryText: message,
+          maxItems: 3,
+          maxTokens,
+          minRelevanceScore: 0.3,
+        });
+        resolvedBackgroundCues = selected.formattedText;
+      }
+    } else if (backgroundContextCues !== undefined) {
+      const existingLines = parseCueLines([backgroundContextCues]);
+      const guardLines = Array.from(
+        new Set(parseCueLines([userAuthoredCare, vetoText]).filter((line) => !existingLines.includes(line))),
+      );
+      if (existingLines.length === 0 && guardLines.length === 0) {
+        resolvedBackgroundCues = "";
+      } else if (existingLines.length > 0 && guardLines.length === 0) {
+        resolvedBackgroundCues = backgroundContextCues;
+      } else {
+        const combined = [...guardLines, ...existingLines];
+        const keptLines: string[] = [];
+        let runningTokens = 0;
+        for (const item of combined) {
+          if (keptLines.length >= 5) break;
+          const formattedLine = `- ${item}`;
+          const lineTokens = estimateMemoryTokens(formattedLine);
+          if (runningTokens + lineTokens > maxTokens) {
+            if (keptLines.length === 0) {
+              const maxChars = Math.max(24, Math.floor(maxTokens * 0.6));
+              keptLines.push(`- ${item.slice(0, maxChars)}`);
+            }
+            break;
+          }
+          keptLines.push(formattedLine);
+          runningTokens += lineTokens;
+        }
+        resolvedBackgroundCues = keptLines.join("\n");
+      }
+    } else {
+      const essentialSet = new Set(parseCueLines([pinnedMemories, userAuthoredCare, vetoText]));
+      const manualLines = parseCueLines([
+        pinnedMemories,
+        userAuthoredCare,
+        vetoText,
+        turnPolicy.crisisMode ? "" : ongoingText,
+        peopleText,
+        distressMode ? "" : backgroundText,
+        distressMode ? "" : eventsText,
+        distressMode ? "" : profileText,
+        distressMode ? "" : memText,
+      ]);
+
+      const fallbackSelected = selectNaturalBackgroundCues({
+        candidates: manualLines.map((line) => {
+          const isEssential = essentialSet.has(line);
+          return {
+            text: line,
+            source: isEssential ? "care" : "background",
+            relevanceScore: isEssential ? 0.9 : 0.65,
+            importance: isEssential ? 5 : 3,
+            effectiveAtMs: Date.now(),
+            isUserEdit: false,
+            isCare: isEssential,
+          };
+        }),
+        queryText: message,
+        maxItems: 5,
+        maxTokens,
+        minRelevanceScore: 0.3,
+      });
+      resolvedBackgroundCues = fallbackSelected.formattedText;
+    }
+  }
+
   const statePrompt = `${buildLoverStatePrompt({
     locale,
     persona: companion.persona || "gentle",
@@ -728,6 +1143,8 @@ export function buildCompanionMessages({
     crisis_mode: turnPolicy.crisisMode,
     crisis_confirmed_region: crisisState.userConfirmedRegion,
     ungrounded_belief_mode: turnPolicy.ungroundedBeliefMode,
+    background_context_cues: resolvedBackgroundCues,
+    prompt_mode: promptMode,
   })}\n\n${outputLanguageBlock(locale)}`;
 
   const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "system", content: leadingSystemPrompt }];

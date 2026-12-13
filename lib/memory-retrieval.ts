@@ -1,21 +1,25 @@
-// 语义检索：embedding + pgvector 混合排序（w1·importance + w2·cosine + w3·recency）
-// 两个独立检索：事实型记忆 top 6 + 经历型记忆 top 3，不合并
-// 返回 null 表示走降级路径（调用方退回 importance 排序旧逻辑）
+// 语义检索与自然记忆调用预算门控：
+// - 高频聊天优先关注当前上下文（少召回或 0 召回）
+// - 间隔较长时适当扩大长期记忆检索范围
+// - 默认最多检索 3 条，硬上限 5 条，总注入严格 <= 400 tokens
+// - 失败/超时静默降级为 null，不拖垮聊天首 token
 
 import { embedText } from "./embedding";
+import { getMemoryRetrievalConfig } from "./amara-config";
 import { dedupeMemoryEntries, isExpiredTransientMemory, isUserScopedMemoryText } from "./memory-reliability";
 
-// 初始权重（拍的初始值，留作可调参数，后面用真实数据回灌调）
 export const RETRIEVAL_PARAMS = {
   wImportance: 0.3,
   wCosine: 0.5,
   wRecency: 0.2,
-  halfLifeDays: 30, // recency 30 天半衰期指数衰减
-  memoryTopK: 6,
+  halfLifeDays: 30,
+  memoryTopK: 5,
+  defaultTopK: 3,
+  hardMaxTopK: 5,
+  maxInjectionTokens: 400,
   eventTopK: 3,
 };
 
-// 纯应声词已由 isPureFillerMessage 拦截；非填充词 >= 4 字即可参与语义检索，避免错过短联想提示（如"手闲着无聊"）
 export const SHORT_MESSAGE_THRESHOLD = 4;
 
 const PURE_FILLER_PATTERN =
@@ -27,10 +31,91 @@ export function isPureFillerMessage(message: string): boolean {
 }
 
 /**
+ * Conservative token estimator for mixed Chinese/English memory cues:
+ * - CJK chars ~ 1.5 tokens each
+ * - ASCII words/chars ~ 0.35 tokens per char
+ * Keeps injected <background_context> safely within the 400-token ceiling.
+ */
+export function estimateMemoryTokens(text: string): number {
+  const clean = (text || "").trim();
+  if (!clean) return 0;
+  const cjk = (clean.match(/[\u3400-\u9fff]/g) || []).length;
+  const nonCjk = clean.length - cjk;
+  return Math.ceil(cjk * 1.45 + nonCjk * 0.35);
+}
+
+export interface AdaptiveMemoryBudget {
+  windowType: "high_frequency" | "normal" | "long_gap";
+  maxItems: number;
+  halfLifeDays: number;
+  minRelevanceScore: number;
+  maxTokens: number;
+}
+
+/**
+ * Determines how much long-term memory to retrieve based on chat cadence:
+ * - High-frequency (< 15 min & active thread): prioritize current context (0-2 cues max)
+ * - Normal chat: default max 3 cues
+ * - Long absence (>= 24h): expand range up to hard max 5 cues
+ */
+export function computeAdaptiveMemoryBudget(input: {
+  lastActiveAt?: string | null;
+  historyCount?: number;
+  now?: Date;
+  isPureFiller?: boolean;
+  crisisMode?: boolean;
+}): AdaptiveMemoryBudget {
+  const cfg = getMemoryRetrievalConfig();
+  const nowMs = (input.now || new Date()).getTime();
+  const lastMs = input.lastActiveAt ? Date.parse(input.lastActiveAt) : NaN;
+  const gapMs = Number.isFinite(lastMs) ? Math.max(0, nowMs - lastMs) : Infinity;
+
+  if (input.crisisMode || input.isPureFiller) {
+    return {
+      windowType: "high_frequency",
+      maxItems: 0,
+      halfLifeDays: 14,
+      minRelevanceScore: 0.7,
+      maxTokens: cfg.maxInjectionTokens,
+    };
+  }
+
+  const highFreqMs = cfg.highFreqGapMinutes * 60_000;
+  const longGapMs = cfg.longAbsenceHours * 3_600_000;
+
+  if (gapMs < highFreqMs && (input.historyCount ?? 0) >= 4) {
+    return {
+      windowType: "high_frequency",
+      maxItems: Math.min(cfg.hardMaxTopK, cfg.highFreqTopK),
+      halfLifeDays: 14,
+      minRelevanceScore: 0.52,
+      maxTokens: cfg.maxInjectionTokens,
+    };
+  }
+
+  if (Number.isFinite(gapMs) && gapMs >= longGapMs) {
+    return {
+      windowType: "long_gap",
+      maxItems: Math.min(cfg.hardMaxTopK, 5),
+      halfLifeDays: 90,
+      minRelevanceScore: 0.34,
+      maxTokens: cfg.maxInjectionTokens,
+    };
+  }
+
+  return {
+    windowType: "normal",
+    maxItems: Math.min(cfg.hardMaxTopK, cfg.defaultTopK),
+    halfLifeDays: 30,
+    minRelevanceScore: 0.42,
+    maxTokens: cfg.maxInjectionTokens,
+  };
+}
+
+/**
  * Builds a context-aware query for semantic recall.
- * Pure acknowledgement fillers ("嗯", "好的", "ok") skip embedding; short topical
- * replies ("饿了", "不想去了", "她安顿好了") borrow the previous assistant message
- * so vector search still sees the active topic.
+ * Pure acknowledgement fillers skip embedding; short topical replies borrow the
+ * previous assistant message so vector search still sees the active topic.
  */
 export function buildRecallQuery(
   message: string,
@@ -48,7 +133,6 @@ export function buildRecallQuery(
   return `${contextSnippet}\n${clean}`;
 }
 
-// 主链路 embedding 超时：宁可降级也不能拖垮聊天首 token
 export const MAIN_TIMEOUT_MS = 2000;
 
 export interface MemoryHit {
@@ -79,7 +163,8 @@ export interface RecallResult {
 
 export interface SemanticRecallOptions {
   now?: Date;
-  // 测试注入用；生产调用方仍使用原来的三个参数，不触发额外服务。
+  halfLifeDays?: number;
+  limit?: number;
   embed?: typeof embedText;
 }
 
@@ -90,8 +175,7 @@ function byRank<T extends { score: number; importance: number }>(a: T, b: T): nu
 }
 
 /**
- * 语义检索记忆。返回 null → 调用方走降级（importance 排序）。
- * 先过量召回再按混合分数去重，避免近似重复挤占重要且相关的结果。
+ * Semantic memory retrieval with adaptive window support and silent fallback.
  */
 export async function semanticRecall(
   supabase: any,
@@ -115,21 +199,21 @@ export async function semanticRecall(
     return null;
   }
 
+  const limit = Math.max(1, Math.min(RETRIEVAL_PARAMS.hardMaxTopK, options.limit ?? RETRIEVAL_PARAMS.hardMaxTopK));
   const common = {
     p_companion_id: companionId,
     p_query_embedding: embedding,
     p_w_importance: RETRIEVAL_PARAMS.wImportance,
     p_w_cosine: RETRIEVAL_PARAMS.wCosine,
     p_w_recency: RETRIEVAL_PARAMS.wRecency,
-    p_half_life_days: RETRIEVAL_PARAMS.halfLifeDays,
+    p_half_life_days: options.halfLifeDays ?? RETRIEVAL_PARAMS.halfLifeDays,
   };
 
-  // Promise.reject 或 Supabase 同步异常都只影响检索，不应冒泡中断聊天。
   const queryMemories = async () => {
     try {
       const v2 = await supabase.rpc("match_memory_summaries_v2", {
         ...common,
-        p_limit: RETRIEVAL_PARAMS.memoryTopK * 3,
+        p_limit: limit * 3,
       });
       if (!v2?.error && Array.isArray(v2?.data)) return v2;
       if (
@@ -145,7 +229,7 @@ export async function semanticRecall(
     }
     return supabase.rpc("match_memory_summaries", {
       ...common,
-      p_limit: RETRIEVAL_PARAMS.memoryTopK * 3,
+      p_limit: limit * 3,
     });
   };
   const [memResult, eventResult] = await Promise.allSettled([
@@ -172,7 +256,6 @@ export async function semanticRecall(
   const memories = dedupeMemoryEntries(
     rankedMemories,
     (memory) => memory.summary,
-    // R11: Exempt pinned memories from transient expiry consistently with companion-context.
     (memory) =>
       !isUserScopedMemoryText(memory.summary) ||
       (!memory.is_pinned &&
@@ -180,11 +263,10 @@ export async function semanticRecall(
           eventDate: memory.event_date,
           validUntil: memory.valid_until,
         })),
-  ).slice(0, RETRIEVAL_PARAMS.memoryTopK);
+  ).slice(0, limit);
   const events = dedupeMemoryEntries(rankedEvents, (event) => event.description)
     .slice(0, RETRIEVAL_PARAMS.eventTopK);
 
-  // 只记录 ID、数量和分数，不把用户消息或记忆正文写入日志。
   console.info("[memory-recall]", {
     companionId,
     path: "semantic",
