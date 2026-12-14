@@ -17,6 +17,7 @@ export default function robots(): MetadataRoute.Robots {
         "/memories",
         "/moments",
         "/people",
+        "/pet",
         "/settings",
         "/reset-password",
       ],

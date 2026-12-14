@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useEffect, useState } from "react";
-import { ArrowRight, BookOpen, Check, CloudMoon, Home, LockKeyhole, Mail, Menu, MessageCircle, Network, Settings, Sparkles, UsersRound, X } from "lucide-react";
+import { ArrowRight, BookOpen, Check, CloudMoon, Home, LockKeyhole, Mail, Menu, MessageCircle, Network, PawPrint, Settings, Sparkles, UsersRound, X } from "lucide-react";
 import { PageLoader } from "@/components/amara-ui";
 import { AmaraLogo } from "@/components/amara-brand";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
@@ -20,6 +20,7 @@ const navigation = [
   { href: "/memories", key: "about", icon: Sparkles },
   { href: "/people", key: "people", icon: UsersRound },
   { href: "/moments", key: "moments", icon: BookOpen },
+  { href: "/pet", key: "pet", icon: PawPrint },
   { href: "/dreams", key: "dreams", icon: CloudMoon },
   { href: "/letters", key: "letters", icon: Mail },
   { href: "/insights", key: "insights", icon: Network },
@@ -36,8 +37,8 @@ const lockedRoutes: Record<string, Exclude<ConsoleFeature, "today" | "about" | "
 };
 
 const mobileLabels = {
-  en: { chat: "Chat", today: "Today", about: "Memories", people: "People", moments: "Chronicles", dreams: "Dreams", letters: "Letters", insights: "Portrait", settings: "Settings" },
-  zh: { chat: "对话", today: "今天", about: "记忆", people: "人物", moments: "手记", dreams: "梦境", letters: "信件", insights: "关于你", settings: "设置" },
+  en: { chat: "Chat", today: "Today", about: "Memories", people: "People", moments: "Chronicles", pet: "Pet", dreams: "Dreams", letters: "Letters", insights: "Portrait", settings: "Settings" },
+  zh: { chat: "对话", today: "今天", about: "记忆", people: "人物", moments: "手记", pet: "宠物", dreams: "梦境", letters: "信件", insights: "关于你", settings: "设置" },
 };
 
 function Wordmark() {
@@ -137,7 +138,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const renderLink = (item: NavItem, mobile = false) => {
     const { href, key, icon: Icon } = item;
     const active = pathname === href || (href !== "/app" && pathname.startsWith(`${href}/`));
-    const featureKey = key === "settings" || key === "chat" ? null : (key as ConsoleFeature);
+    const featureKey = lockedRoutes[href];
     const locked = Boolean(featureKey && !canAccessConsoleFeature(membership.tier, featureKey));
     return (
       <Link

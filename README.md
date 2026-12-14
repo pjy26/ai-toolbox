@@ -75,6 +75,8 @@ npm run check:launch -- --base-url=https://your-preview.example.com
 
 ## Launch security rollout
 
+For the optional shared pet, apply `migrations/companion_pets.sql` before deploying the pet page and account export. It requires `public.companions` and is included in both schema plans. Each profile can adopt one pet. Its keepsake in Chronicles reads the same row and never creates a chat turn or a memory.
+
 Before deploying the current code, apply `migrations/launch_security.sql` after
 the existing membership/Waffo migrations. It restricts browser writes to profile
 display fields, makes orders server-owned, and installs shared generation guards.

@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { ArrowRight, BookHeart, MessageCircle, Plus, Quote, Trash2, X } from "lucide-react";
 import { useSWRConfig } from "swr";
 import { useConsoleKey, useConsoleQuery } from "@/components/console-query";
+import { PetKeepsake } from "@/components/pet/keepsake";
 import { useCompanionSpace } from "@/components/companion-space";
 import {
   apiRequest,
@@ -231,6 +232,8 @@ export default function ChroniclesPage() {
               locale={locale}
             />
           </section>
+
+          <PetKeepsake />
 
           {/* TIER 2: Companion Rhythm — 24h Tide Dial + 30-Day Gentle Rhythm Band */}
           <section aria-label={isZh ? "相处韵律" : "Shared rhythm"} className="space-y-5">

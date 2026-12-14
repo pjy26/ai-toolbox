@@ -1,0 +1,51 @@
+.body { transform-origin: 49px 110px; }
+.ear { transform-origin: 20px 7px; }
+.nap .body { transform: scale(1.06, .87) rotate(3deg); }
+.nap .ear { transform: rotate(1deg); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .eye { animation: blink 5.6s infinite; }
+  .idle .body, .invite .body { animation: breathe 4.8s ease-in-out infinite; }
+  .idle .ear, .invite .ear { animation: listen 6s ease-in-out infinite; }
+  .invite .ear { animation-delay: -1.4s; }
+  .pat .ear { animation: flap .48s ease-in-out 3; }
+  .pat .body { animation: nuzzle 1.6s ease-in-out; }
+  .tickle { animation: tickle .54s ease-out 3 both; }
+  .letter .envelope { animation: catch .83s cubic-bezier(.19,.7,.42,1) backwards; }
+  .letter .body { animation: hop .52s .7s ease-in-out 2; }
+  .letter .ear { animation: flap .52s .7s ease-in-out 2; }
+  .nap .body { animation: snooze 3.4s ease-in-out infinite; }
+  .zzz { animation: rise 3.4s ease-in-out infinite; }
+}
+
+@keyframes blink {
+  0%, 39%, 44%, 100% { transform: scaleY(1); }
+  41%, 42% { transform: scaleY(.08); }
+}
+@keyframes breathe { 50% { transform: scale(.99, 1.027); } }
+@keyframes listen { 24%, 38% { transform: rotate(0); } 29%, 34% { transform: rotate(11deg); } }
+@keyframes flap { 50% { transform: rotate(24deg); } }
+@keyframes nuzzle {
+  22%, 70% { transform: translateX(-4px) rotate(-7deg) scale(1.035,.96); }
+  43% { transform: rotate(2deg); }
+}
+@keyframes tickle {
+  from { transform: translate(6px,5px); opacity: 0; }
+  42% { opacity: 1; }
+  to { transform: translate(-3px,-4px); opacity: 0; }
+}
+@keyframes catch {
+  from { transform: translate(87px,-62px) rotate(31deg) scale(.6); opacity: 0; }
+  45% { transform: translate(49px,-11px) rotate(25deg); opacity: 1; }
+  80% { transform: translate(6px,-6px) rotate(-8deg); }
+}
+@keyframes hop {
+  20%, 84% { transform: scale(1.04,.94); }
+  49% { transform: translateY(-12px) rotate(-4deg); }
+}
+@keyframes snooze { 50% { transform: scale(1.04, .91) rotate(2deg); } }
+@keyframes rise {
+  from { transform: translate(-3px,7px); opacity: .24; }
+  40%, 65% { opacity: 1; }
+  to { transform: translate(5px,-10px); opacity: .24; }
+}
