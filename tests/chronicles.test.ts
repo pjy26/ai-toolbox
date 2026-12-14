@@ -89,3 +89,21 @@ test("Editorial pull-quote extracts a concise first sentence and formats issue l
   assert.equal(quote, "这阵子你更愿意把忙完后的疲惫摊开来说，我们也渐渐有了不用解释就能听懂的默契。");
   assert.equal(formatIssueLabel(new Date("2026-12-07T02:00:00.000Z"), "Asia/Shanghai"), "2026 · 12");
 });
+
+test("Chronicles keeps calm early-day copy during Days 1-3 without exaggerating rhythm", () => {
+  const now = new Date("2026-12-11T09:00:00.000Z");
+  const day2Timestamps = ["2026-12-10T01:30:00.000Z", "2026-12-10T01:45:00.000Z", "2026-12-11T01:40:00.000Z"];
+  const tide = buildTideClock(day2Timestamps, "Asia/Shanghai", "zh", now);
+  assert.match(tide.caption, /刚写下最初几页/);
+
+  const rhythm = buildGentleRhythmBand(
+    day2Timestamps,
+    new Map(),
+    "Asia/Shanghai",
+    "zh",
+    30,
+    now,
+    "2026-12-09T12:47:10.000Z",
+  );
+  assert.match(rhythm.summary, /刚认识的最初几天/);
+});

@@ -123,9 +123,10 @@ const TEMPORARY_ONLY_CUE_PATTERN =
   /(?:今天先|今晚先|仅今天|只今天|这次先|就今天|今天一天|今天别|今晚别|\b(?:just\s+today|only\s+today|for\s+today|just\s+tonight|just\s+this\s+once)\b)/i;
 
 // Meta-feedback about Amara's prior reply must NOT leak into plain factual `memory_summaries`.
-// General pragmatic markers only (zero scenario-specific wording).
+// General pragmatic markers only: target critiques/reactions to a specific prior reply or retiring
+// coined names, while letting durable general care rules ("以后我难过时你先听我说") enter `care.*`.
 const META_FEEDBACK_FACT_PATTERN =
-  /(?:(?:那天|上次|刚才|之前|那回)你说|你(?:当时|刚才|上次|那天|每次)(?:说|问|叫|提|开玩笑|调侃|回复|跟着)|(?:每次|以后|下次)你(?:问|说|提|叫)|(?:听着|听了).{0,8}(?:委屈|不舒服|别扭|难受|烦)|不再用.{1,16}(?:这个名字|这个称呼|这个代称|这个外号)|\b(?:(?:when|last\s+time|earlier)\s+you\s+(?:said|asked|joked|teased|called|replied)|every\s+time\s+you\s+ask|made\s+me\s+feel\s+(?:hurt|uncomfortable|pressured))\b)/i;
+  /(?:(?:那天|上次|刚才|之前|那回)你说|你(?:当时|刚才|上次|那天)(?:说|问|叫|提|开玩笑|调侃|回复|跟着)|(?:听着|听了).{0,8}(?:委屈|不舒服|别扭|难受|烦)|不再用.{1,16}(?:这个名字|这个称呼|这个代称|这个外号)|\b(?:(?:when|last\s+time|earlier)\s+you\s+(?:said|asked|joked|teased|called|replied)|made\s+me\s+feel\s+(?:hurt|uncomfortable|pressured))\b)/i;
 
 /**
  * Returns true if a candidate `facts[]` item is actually interpersonal feedback/meta-commentary

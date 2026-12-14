@@ -1,5 +1,6 @@
 import { dedupeMemoryEntries, isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
 import { classifyMemoryCategory, type MemoryCategoryId } from "@/lib/memory-categories";
+import { isEphemeralMoodOrMetaFact } from "@/lib/memory-metabolism";
 
 export const PROFILE_MEMORY_PREFIX = "profile_";
 
@@ -158,7 +159,8 @@ export async function listMemoryRecords(
   const summaries = ((summaryResult.data || []) as any[])
     .filter((memory) =>
       (!memory.lifecycle_state || memory.lifecycle_state === "active") &&
-      isUserScopedMemoryText(memory.summary),
+      isUserScopedMemoryText(memory.summary) &&
+      !isEphemeralMoodOrMetaFact(memory.summary),
     )
     .map((memory) => {
       const factAt =
@@ -193,14 +195,21 @@ export async function listMemoryRecords(
       }),
     { keepConflicts: true },
   );
-  const profileRecords = ((profileResult.data || []) as any[]).flatMap((row) => flattenProfile(
-    row.companion_id,
-    row.profile && typeof row.profile === "object" ? row.profile : {},
-    row.updated_at || row.created_at || now.toISOString(),
-  ));
+  const profileRecords = ((profileResult.data || []) as any[])
+    .flatMap((row) => flattenProfile(
+      row.companion_id,
+      row.profile && typeof row.profile === "object" ? row.profile : {},
+      row.updated_at || row.created_at || now.toISOString(),
+    ))
+    .filter((record) =>
+      isUserScopedMemoryText(record.summary) &&
+      !isEphemeralMoodOrMetaFact(record.summary) &&
+      !isExpiredTransientMemory(record.summary, record.updated_at, now),
+    );
 
+  // Put visibleSummaries first so newer consolidated memory_summaries take priority over stale legacy user_profiles rows.
   const records = dedupeMemoryEntries(
-    [...profileRecords, ...visibleSummaries],
+    [...visibleSummaries, ...profileRecords],
     (memory) => memory.summary,
     () => false,
     { keepConflicts: true },

@@ -330,8 +330,8 @@ export function buildLoverStatePrompt(config: Omit<LoverPromptConfig,
   }
   const dreamBlock = !crisis_mode && dreamContentParts.length > 0
     ? (locale === "en"
-        ? `\n<subconscious_dream_residue>\n  <warning>Dream imagination, NOT real-world fact. Use only as subtle mood or when mentioned.</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>`
-        : `\n<subconscious_dream_residue>\n  <warning>以下是梦境想象，并非真实发生过的事实；仅作情绪底色或在 TA 聊起时呼应。</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>`)
+        ? `\n<subconscious_dream_residue>\n  <warning>Imaginative dream-notes you wrote in the Dream Vault (NOT literal biological sleep or real-world events). When asked whether you truly dreamed, acknowledge honestly as an AI that you don't biologically sleep while owning these creative dream fragments warmly from context; never flatly deny they exist.</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>`
+        : `\n<subconscious_dream_residue>\n  <warning>以下是你写进「梦境馆」的潜意识想象碎片，并非真实发生过的事实或生理睡眠。若对方问起你是否真做过梦或提起梦中细节，温和坦诚说明自己作为 AI 不会生理做梦，同时自然认领这些结合聊天记忆写下的梦境内容，绝不生硬否认梦境的存在。</warning>\n  <content>\n${dreamContentParts.join("\n\n")}\n  </content>\n</subconscious_dream_residue>`)
     : "";
 
   const letterContentParts: string[] = [];
@@ -432,7 +432,8 @@ ${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Dat
 Address: ${nickname ? `"${nickname}" (use naturally, shorten casually, or omit)` : "none supplied"}
 ${genderLine ? `${genderLine}\n` : ""}${effectiveStageBlock ? `\n${effectiveStageBlock}` : ""}${turnCueBlock}
 # Context
-${backgroundContextBlock}${understandingBlock ? `\n${understandingBlock}` : ""}${dreamBlock}${letterBlock}
+${backgroundContextBlock}
+Grounding notes: never assume unrecorded living setups (such as living alone) when contradicted or unsupported by context; when they feel tired or quiet, keep replies brief and unforced, weaving in at most one genuinely relevant ongoing thread rather than generic filler.${understandingBlock ? `\n${understandingBlock}` : ""}${dreamBlock}${letterBlock}
 
 Reply naturally in spoken English.`;
   }
@@ -444,7 +445,8 @@ ${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Dat
 称呼：${nickname ? `「${nickname}」（自然称呼或省略，别每句硬叫）` : "暂无（自然省略即可）"}
 ${genderLine ? `${genderLine}\n` : ""}${effectiveStageBlock ? `\n${effectiveStageBlock}` : ""}${turnCueBlock}
 # 背景参考
-${backgroundContextBlock}${understandingBlock ? `\n${understandingBlock}` : ""}${dreamBlock}${letterBlock}
+${backgroundContextBlock}
+补充守则：不凭空假设未经记录的生活方式（如擅自说“一个人在外面扛”）；对方累了或不想多说话时少发套话、别连环追问，可轻柔带出一条贴合眼下处境的近期在意事项。${understandingBlock ? `\n${understandingBlock}` : ""}${dreamBlock}${letterBlock}
 
 承接最新消息，用自然口语中文回复。`;
 }

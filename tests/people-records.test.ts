@@ -72,3 +72,15 @@ test("enforces maxPeople limit for newly extracted people and formats clean prom
   assert.doesNotMatch(focused, /朋友8/, "Capped unmentioned people prevent 8-person prompt bloat");
   assert.doesNotMatch(focused, /第1个人的很长近况描述/, "Unmentioned people stay brief when social graph is large");
 });
+
+test("rewrites legacy third-person 用户 references into second-person 你 on display", () => {
+  const normalized = normalizePeopleList([
+    {
+      name: "发小",
+      relation: "发小",
+      notes: "发小约用户周末吃火锅",
+      updates: [{ text: "发小约用户周末吃火锅", at: "2026-12-12T01:36:27.352936+00:00" }],
+    },
+  ]);
+  assert.equal(normalized[0].updates[0].text, "发小约你周末吃火锅");
+});

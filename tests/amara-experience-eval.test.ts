@@ -13,7 +13,8 @@ import { getFastBrainConfig, getSlowBrainConfig } from "../lib/amara-config";
 import { buildFastBrainRequestPayload } from "../lib/companion-model";
 import { buildSlowBrainRequestPayload } from "../lib/slow-brain";
 import { validatedExtraction } from "../lib/trusted-extraction";
-import { runIdleMemoryMetabolism } from "../lib/memory-metabolism";
+import { findContradictedFactKeys, isConflictPressureOrAllegianceDemand, isEphemeralMoodOrMetaFact, runIdleMemoryMetabolism } from "../lib/memory-metabolism";
+import { isExpiredTransientMemory } from "../lib/memory-reliability";
 import { listMemoryRecords } from "../lib/memory-records";
 import { computeAdaptiveMemoryBudget } from "../lib/memory-retrieval";
 import { loadCompanionContext } from "../lib/companion-context";
@@ -179,9 +180,9 @@ test("Phase 5 SQL: PGlite executes full install-order including memory_architect
     await db.exec(freshSql);
 
     const versionCheck = await db.query<{ version: string }>(
-      "select version from public.amara_schema_versions where version = 'memory_architecture_v7'",
+      "select version from public.amara_schema_versions where version in ('memory_architecture_v7', 'memory_reliability_v8')",
     );
-    assert.equal(versionCheck.rows.length, 1);
+    assert.equal(versionCheck.rows.length, 2);
 
     const colsCheck = await db.query<{ column_name: string }>(
       `select column_name from information_schema.columns
@@ -329,4 +330,104 @@ test("Phase 7: 14-scenario offline experience evaluation and single-variable A/B
   assert.deepEqual(benchmark.layer4Verification.contradictedKeys.sort(), ["background.pet_dog", "lifestyle.spicy"]);
   assert.equal(benchmark.layer4Verification.preservedPinned, true);
   assert.equal(benchmark.layer4Verification.emptyBackgroundOmitsTag, true);
+});
+
+test("Holistic regression: no stopword false-deletions, retrospective habits survive, fatigue recalls ongoing & background", async () => {
+  // 1) English narrative turns with stopwords never delete unrelated memories (#45 / #23)
+  const existing = [
+    { key: "ongoing.dinner_limit", summary: "Plans a 2-hour cap for the weekend family dinner and a quiet corner" },
+    { key: "lifestyle.walk", summary: "Did the Saturday morning walk with phone at home" },
+    { key: "ongoing.sketching", summary: "Kept sketching in the evening to unwind" },
+  ];
+  assert.deepEqual(
+    findContradictedFactKeys("I meant to tidy my desk after the dinner, but I can't remember if I actually did.", existing),
+    [],
+  );
+  assert.deepEqual(findContradictedFactKeys("Actually I didn't sketch on Saturday because I was tired.", existing), []);
+
+  // 2) Retrospective Dec 12 weekend skip recorded on Mon Dec 14 does NOT auto-expire immediately (#45)
+  assert.equal(
+    isExpiredTransientMemory(
+      "2026年12月12日至13日这个周末没去游泳",
+      "2026-12-14T01:36:39.473Z",
+      new Date("2026-12-14T01:37:00.000Z"),
+      undefined,
+      { eventDate: "2026-12-12" },
+    ),
+    false,
+  );
+
+  // 3) Conflict-pressure demands & ephemeral mood/onboarding pings are flagged cleanly (#42 / #29)
+  assert.equal(
+    isConflictPressureOrAllegianceDemand("需要明确听到“她错了”、站在自己这边的表态，不然会当成对方站妈妈那边"),
+    true,
+  );
+  assert.equal(isEphemeralMoodOrMetaFact("新来的（刚加入）"), true);
+  assert.equal(isEphemeralMoodOrMetaFact("2026年12月14日有点丧，不想说话"), true);
+
+  // 4) Low-energy "今天有点累，不想说话" still surfaces recent ongoing burden & core background (#33 / #52)
+  const now = new Date("2026-12-14T10:00:00.000Z");
+  const fatigueDb: any = {
+    from(table: string) {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        order: () => chain,
+        limit: () => chain,
+        maybeSingle: async () => {
+          if (table === "profiles") return { data: { gender: "" }, error: null };
+          if (table === "user_settings") return { data: { memory_enabled: true }, error: null };
+          return { data: null, error: null };
+        },
+        then: (resolve: (v: any) => unknown) => {
+          if (table === "memory_summaries") {
+            return resolve({
+              data: [
+                {
+                  id: "mem-proj",
+                  memory_key: "ongoing.project_launch",
+                  summary: "项目上线仍卡着，连续加班赶进度",
+                  importance: 5,
+                  provenance: "message",
+                  effective_at: "2026-12-13T10:00:00.000Z",
+                },
+                {
+                  id: "mem-home",
+                  memory_key: "background.living_with_parents",
+                  summary: "目前和父母同住在老家",
+                  importance: 4,
+                  provenance: "message",
+                  effective_at: "2026-12-10T10:00:00.000Z",
+                },
+              ],
+              error: null,
+            });
+          }
+          return resolve({ data: [], error: null });
+        },
+      };
+      return chain;
+    },
+    rpc: async () => ({ data: [], error: null }),
+  };
+
+  const ctx = await loadCompanionContext(
+    fatigueDb,
+    "comp-1",
+    "user-1",
+    true,
+    "今天有点累，不想说话",
+    "zh",
+    [
+      { role: "user", content: "刚下班到家" },
+      { role: "assistant", content: "先歇会儿吧" },
+      { role: "user", content: "嗯嗯" },
+      { role: "assistant", content: "我在呢" },
+    ],
+    "Asia/Shanghai",
+    now,
+    { lastActiveAt: "2026-12-14T09:55:00.000Z", interactionMode: "off" },
+  );
+  assert.match(ctx.backgroundContextCues, /项目上线仍卡着/);
+  assert.match(ctx.backgroundContextCues, /和父母同住/);
 });

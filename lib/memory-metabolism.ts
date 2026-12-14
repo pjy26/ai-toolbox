@@ -40,7 +40,13 @@ export interface MetabolizableMemoryRow {
 }
 
 const VENTING_HYPERBOLE_PATTERN =
-  /再也不(?:相信|理|爱|交|找|看|工作|上班|出门|谈恋爱)(?:任何)?人|全世界都(?:讨厌|针对|抛弃)我|我是(?:个)?(?:彻头彻尾的)?(?:废物|垃圾|蠢货|灾星|失败者|累赘)|我这辈子就这样了|彻底完蛋了|毁灭吧|摆烂到底|把(?:所有人|大家都)(?:拉黑|删了)|谁也不想理|永远不想再说话|\b(?:i(?:'m|\s+am)\s+(?:a\s+total\s+)?(?:loser|worthless|garbage|failure)|never\s+trust(?:ing)?\s+anyone\s+again|everyone\s+hates\s+me|done\s+with\s+everyone|quit\s+everything\s+forever)\b/i;
+  /再也不(?:相信|理|爱|交|找|看|工作|上班|出门|谈恋爱)(?:任何)?人|全世界都(?:讨厌|针对|抛弃)我|我是(?:个)?(?:彻头彻尾的)?(?:废物|垃圾|蠢货|灾星|失败者|累赘)|我这辈子就这样了|彻底完蛋了|毁灭吧|摆烂到底|把(?:所有人|大家都)(?:拉黑|删了)|谁也不想理|永远不想再说话|觉得自己就是这样的人|改不了了|越想越没劲|什么都做不好|让家里失望|怀疑自己是不是真的不行|别人都在往前走.{0,8}(?:只有)?自己卡着|感觉什么事都让我搞砸|我真没用|一无是处|\b(?:i(?:'m|\s+am)\s+(?:a\s+total\s+)?(?:loser|worthless|garbage|failure)|never\s+trust(?:ing)?\s+anyone\s+again|everyone\s+hates\s+me|done\s+with\s+everyone|quit\s+everything\s+forever|feel(?:s|ing)?\s+like\s+(?:i'm|they're|you're)\s+(?:really\s+)?not\s+good\s+enough|everyone\s+else\s+is\s+moving\s+forward|i\s+can't\s+change|ruin\s+everything|can't\s+do\s+anything\s+right)\b/i;
+
+const CONFLICT_PRESSURE_ALLEGIANCE_PATTERN =
+  /需要明确听到.{0,10}错了|站(?:在)?(?:自己|我)这边.{0,12}不然|连你也不站(?:我|自己)这边|非要(?:说|听)(?:她|他|他们)错了|\b(?:say\s+it\s+plainly.{0,24}(?:rude|wrong)|are\s+you\s+even\s+on\s+my\s+side|prove\s+you're\s+on\s+my\s+side|take\s+my\s+side\s+or)\b/i;
+
+const EPHEMERAL_MOOD_OR_META_PATTERN =
+  /^(?:新来的|刚加入|刚注册)(?:（刚加入）)?$|^(?:new\s+user|just\s+joined|new\s+here)$|^(?:\d{4}年\d{1,2}月\d{1,2}日|今天|今日)?(?:有点|有些|好)?(?:累|丧|低落|烦)[，,、\s]*(?:不想说话|不想聊|少说话)[。！!.]*$|^(?:\d{4}年\d{1,2}月\d{1,2}日|今天|今日)?情绪缓过来(?:一点|了|一些)[。！!.]*$|^(?:on\s+\d{4}-\d{2}-\d{2}\s+)?(?:doesn't|don't)\s+(?:really\s+)?want\s+to\s+talk\s+much\.?$|^feeling\s+flat\s+and\s+grey(?:\s+again)?(?:\s+(?:today|on\s+\d{4}-\d{2}-\d{2}))?(?:,?\s+and\s+tired)?\.?$|^(?:i\s+)?(?:can't|cannot)\s+remember\s+if\s+i\s+actually\b|记不清(?:自己)?有没有|因为刚才情绪急|刚才语气冲.{0,12}(?:道了歉|道歉)/i;
 
 const TRIVIAL_CHITCHAT_PATTERN =
   /^(?:我)?(?:刚)?(?:吃(?:过|完|了)?(?:饭|午饭|晚饭|早饭)?|喝(?:了)?水|下班了|到家了|醒了|起床了|在摸鱼|刷手机|有点无聊|今天挺忙的|今天还行|哈哈+|嗯嗯+|好的|行吧)[。.!！~～]*$/i;
@@ -54,6 +60,28 @@ export function isTransientVentingHyperbole(text: unknown): boolean {
   const clean = text.trim();
   if (!clean) return false;
   return VENTING_HYPERBOLE_PATTERN.test(clean);
+}
+
+/**
+ * Blocks one-off interpersonal conflict pressure / forced side-taking demands
+ * (e.g. "需要明确听到‘她错了’") from solidifying into permanent memories or Moments.
+ */
+export function isConflictPressureOrAllegianceDemand(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  const clean = text.trim();
+  if (!clean) return false;
+  return CONFLICT_PRESSURE_ALLEGIANCE_PATTERN.test(clean);
+}
+
+/**
+ * Filters onboarding meta-labels ("新来的（刚加入）"), fleeting single-turn mood/quietness
+ * pings ("有点累，不想说话"), and non-factual uncertainty fragments from durable storage.
+ */
+export function isEphemeralMoodOrMetaFact(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  const clean = text.trim();
+  if (!clean) return false;
+  return EPHEMERAL_MOOD_OR_META_PATTERN.test(clean);
 }
 
 /** Filters trivial ephemeral chitchat lines from entering L2/L3 durable tables. */
@@ -84,12 +112,24 @@ export function classifyMemoryTier(input: {
 }
 
 const USER_CORRECTION_LEAD_PATTERN =
-  /记错了|弄错了|搞错了|不是这样|其实不|早就不|早就没|已经不|现在不|早就改|已经改|别再提|不再|没养|没有养|不吃|没住|不在|不是周|\b(?:you\s+(?:remembered|got)\s+(?:that|it)\s+wrong|actually\s+(?:i\s+)?(?:don't|do\s+not|no\s+longer|never|stopped|quit)|correction:|not\s+anymore)\b/i;
+  /记错了|弄错了|搞错了|不是这样|其实不(?:是|爱|喜欢|吃|喝|养|住|在|去)|早就不|早就没|已经不(?:爱|喜欢|吃|喝|养|住|在)|现在不(?:爱|喜欢|吃|喝|养|住|在)|早就改|已经改|别再提|不再(?:爱|喜欢|吃|喝|养|住|在|用|抽|熬)|没养|没有养|不吃|没住|不是周|\b(?:you\s+(?:remembered|got)\s+(?:that|it)\s+wrong|actually\s+(?:i\s+)?(?:don't|do\s+not|no\s+longer|never|stopped|quit)\s+(?:eat|drink|like|love|have|own|live|work|use|go)|correction:|i\s+no\s+longer\s+(?:work|live|eat|drink|have|own|use)|not\s+anymore)\b/i;
 
 const CORRECTION_TOPIC_STOP = new Set([
+  // Chinese fillers, pronouns & temporal noise
   "其实", "不是", "已经", "现在", "以前", "之前", "记错", "搞错", "弄错", "没有", "不再", "喜欢", "讨厌",
   "用户", "真的", "非常", "那个", "这个", "什么", "怎么", "因为", "所以", "如果", "但是", "不过",
-  "actually", "really", "anymore", "wrong", "never", "remember", "memory",
+  "今天", "今晚", "昨天", "昨晚", "明天", "周末", "最近", "刚才", "时候", "一下", "一点", "还是",
+  "觉得", "感觉", "可能", "应该", "一直", "有点", "挺好", "还好", "那样", "这样",
+  // English articles, pronouns, auxiliaries, prepositions, adverbs & common temporal fillers
+  "the", "and", "for", "with", "that", "this", "from", "have", "had", "has", "was", "were", "been",
+  "are", "not", "but", "you", "your", "she", "her", "hers", "him", "his", "they", "them", "their",
+  "our", "out", "all", "just", "about", "like", "can", "could", "will", "would", "should", "did", "does",
+  "don", "didn", "doesn", "isn", "wasn", "aren", "today", "tonight", "yesterday", "tomorrow", "morning",
+  "evening", "night", "week", "weekend", "day", "days", "time", "still", "back", "after", "before",
+  "here", "there", "when", "what", "where", "which", "who", "why", "how", "then", "than", "some", "more",
+  "most", "very", "much", "really", "actually", "again", "right", "little", "quiet", "good", "bad",
+  "well", "also", "only", "even", "ever", "never", "remember", "memory", "anymore", "wrong", "meant",
+  "tried", "went", "got", "one", "two", "into", "over", "onto", "around", "things", "thing",
 ]);
 
 function extractTopicCues(text: string): string[] {
@@ -111,14 +151,6 @@ function extractTopicCues(text: string): string[] {
   return Array.from(cues);
 }
 
-const GENERIC_SINGLE_ZH_STOP = new Set([
-  "了", "的", "着", "过", "是", "我", "你", "他", "她", "它", "这", "那",
-  "和", "也", "有", "好", "在", "去", "来", "做", "吃", "喝", "养", "住",
-  "用", "看", "听", "说", "想", "爱", "喜", "欢", "不", "没", "再", "很",
-  "太", "都", "就", "还", "又", "真", "会", "能", "要", "让", "把", "被",
-  "给", "到", "从", "对", "吧", "呢", "啊", "吗", "啦", "嘛",
-]);
-
 const NEGATION_TARGET_PATTERN =
   /(?:不再?|没(?:有)?)(?:爱|喜欢|是|在|吃|喝|养|住|用|抽|熬|去|开|学|玩|看|买|穿|带)?([^\s，,。；;!！了过]{1,6})/gu;
 
@@ -131,34 +163,31 @@ const NEGATION_SYNONYM_MAP: Record<string, string[]> = {
   烟: ["香烟", "电子烟"],
 };
 
-function extractNegatedEntityCues(text: string): string[] {
-  const cues = new Set<string>();
+function extractNegatedEntityCues(text: string): { exactTerms: string[]; mappedSynonyms: string[] } {
+  const exactTerms = new Set<string>();
+  const mappedSynonyms = new Set<string>();
   for (const match of text.matchAll(NEGATION_TARGET_PATTERN)) {
     const fragment = (match[1] || "").trim();
     if (!fragment) continue;
-    for (const ch of fragment) {
-      if (/[\u4e00-\u9fff]/.test(ch) && !GENERIC_SINGLE_ZH_STOP.has(ch)) {
-        cues.add(ch);
-        const synonyms = NEGATION_SYNONYM_MAP[ch];
-        if (synonyms) {
-          for (const syn of synonyms) cues.add(syn);
-        }
-      }
-    }
+    if (fragment.length >= 2) exactTerms.add(fragment);
     for (const [term, synonyms] of Object.entries(NEGATION_SYNONYM_MAP)) {
-      if (term.length > 1 && fragment.includes(term)) {
-        for (const syn of synonyms) cues.add(syn);
+      if (fragment.includes(term)) {
+        exactTerms.add(term);
+        for (const syn of synonyms) mappedSynonyms.add(syn);
       }
     }
   }
-  return Array.from(cues);
+  return {
+    exactTerms: Array.from(exactTerms),
+    mappedSynonyms: Array.from(mappedSynonyms),
+  };
 }
 
 /**
  * Deterministic verbal correction detector: when the user explicitly says
  * "你记错了，我不吃辣 / 我没养猫 / I no longer work at Google", finds contradicted
  * existing keys so pure-negation corrections retire the old memory even if no new
- * replacement fact is added.
+ * replacement fact is added. Guards strictly against stopword collisions.
  */
 export function findContradictedFactKeys(
   userText: string,
@@ -170,7 +199,7 @@ export function findContradictedFactKeys(
   if (!hasCorrectionSignal) return [];
 
   const userCues = extractTopicCues(clean);
-  const negatedEntityCues = extractNegatedEntityCues(clean);
+  const { exactTerms, mappedSynonyms } = extractNegatedEntityCues(clean);
   const contradicted: string[] = [];
 
   for (const fact of existingFacts) {
@@ -181,20 +210,22 @@ export function findContradictedFactKeys(
       contradicted.push(fact.key);
       continue;
     }
-    // Check shared concrete entity/topic cue inside an explicit correction utterance
-    // (e.g., "你记错了，我早就离职了" vs "在某公司上班" or "我不养狗了" vs "养了一只狗").
     const factLower = fact.summary.toLowerCase();
-    const matchedCue = userCues.find((cue) => cue.length >= 2 && factLower.includes(cue.toLowerCase()));
-    if (matchedCue) {
+    // Explicit negated entity or its known synonym (e.g. "不养狗了" -> "金毛", "不吃辣" -> "麻辣火锅")
+    const hitsNegatedTerm =
+      exactTerms.some((term) => fact.summary.includes(term)) ||
+      mappedSynonyms.some((syn) => fact.summary.includes(syn));
+    if (hitsNegatedTerm) {
       contradicted.push(fact.key);
       continue;
     }
-    const matchedNegatedChar = negatedEntityCues.find((ch) => fact.summary.includes(ch));
-    if (matchedNegatedChar) {
+    // Otherwise require >= 2 distinct non-stopword topic cues to prevent accidental single-word wipes
+    const matchedCues = userCues.filter((cue) => cue.length >= 2 && factLower.includes(cue.toLowerCase()));
+    if (matchedCues.length >= 2) {
       contradicted.push(fact.key);
     }
   }
-  return Array.from(new Set(contradicted)).slice(0, 6);
+  return Array.from(new Set(contradicted)).slice(0, 3);
 }
 
 /**
@@ -260,7 +291,13 @@ export function planMemoryMetabolism(
 
   for (const row of active) {
     const clean = (row.summary || "").trim();
-    if (!clean || isTransientVentingHyperbole(clean) || isTrivialChitchatFact(clean)) {
+    if (
+      !clean ||
+      isTransientVentingHyperbole(clean) ||
+      isConflictPressureOrAllegianceDemand(clean) ||
+      isEphemeralMoodOrMetaFact(clean) ||
+      isTrivialChitchatFact(clean)
+    ) {
       pruneIds.push(row.id);
       continue;
     }

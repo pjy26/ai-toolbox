@@ -1,4 +1,7 @@
-import { isTransientVentingHyperbole } from "./memory-metabolism";
+import {
+  isConflictPressureOrAllegianceDemand,
+  isTransientVentingHyperbole,
+} from "./memory-metabolism";
 
 // 纯文本记忆可靠性规则：不依赖数据库、embedding 或模型，便于本地回归测试。
 // 冲突时宁可少记，也不拼接、调和或编造第三条“新事实”。
@@ -37,7 +40,8 @@ export function isUserScopedMemoryText(value: unknown): value is string {
     !NON_USER_SCOPED_MEMORY_PATTERN.test(value) &&
     !UNSAFE_RELATIONSHIP_MEMORY_PATTERN.test(value) &&
     !FICTIONAL_AI_INTERACTION_PATTERN.test(value) &&
-    !isTransientVentingHyperbole(value)
+    !isTransientVentingHyperbole(value) &&
+    !isConflictPressureOrAllegianceDemand(value)
   );
 }
 
@@ -277,6 +281,9 @@ const RECURRING_OR_PERMANENT_DATE_PATTERN =
 const SCHEDULED_EVENT_CUE_PATTERN =
   /去|面试|复查|体检|看牙|牙医|看展|看病|开会|答辩|出差|约了|预约|演出|演唱会|航班|火车|高铁|考试|比赛|聚餐|见面|上线|截止|提交|\b(?:interview|checkup|appointment|dentist|exam|defense|flight|train|meeting|deadline|presentation|trip|visit|concert|gallery)\b/i;
 
+const RETROSPECTIVE_EVENT_CUE_PATTERN =
+  /昨天|昨晚|前天|上周|上周末|刚才|没去|没画|没写|没做|吃撑|聊得|已经(?:去|吃|做|完|聊|结束|答应)|了[。！!]*$|\b(?:yesterday|last\s+night|last\s+weekend|didn't|did\s+not|skipped|had\s+a|went\s+to|was\s+a|slept\s+(?:badly|better))\b/i;
+
 const EN_MONTH_MAP: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
   apr: 4, april: 4, may: 5, jun: 6, june: 6,
@@ -284,13 +291,14 @@ const EN_MONTH_MAP: Record<string, number> = {
   oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
 };
 
-/** Extracts an explicit calendar date (YYYY-MM-DD) from a scheduled/one-off memory summary if present. */
+/** Extracts an explicit calendar date (YYYY-MM-DD) from a future/scheduled one-off memory summary if present. */
 export function extractScheduledEventDate(
   text: string,
   anchorTimestamp?: string | null,
 ): string | null {
   if (!text || RECURRING_OR_PERMANENT_DATE_PATTERN.test(text)) return null;
   if (!SCHEDULED_EVENT_CUE_PATTERN.test(text)) return null;
+  if (RETROSPECTIVE_EVENT_CUE_PATTERN.test(text)) return null;
 
   const anchorMs = anchorTimestamp ? Date.parse(anchorTimestamp) : NaN;
   const anchorYear = Number.isFinite(anchorMs) ? new Date(anchorMs).getUTCFullYear() : null;
@@ -360,10 +368,18 @@ export function isExpiredTransientMemory(
     (options?.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(options.eventDate) ? options.eventDate : null) ||
     extractScheduledEventDate(text, timestamp);
   if (resolvedEventDate) {
-    // Expire once now is strictly past event_date + 1 day (grace window across timezones).
-    const eventGraceEndMs = Date.parse(`${resolvedEventDate}T23:59:59.999Z`) + 24 * 60 * 60 * 1000;
-    if (Number.isFinite(eventGraceEndMs) && nowMs > eventGraceEndMs) {
-      return true;
+    // Only auto-expire on event_date + 1 day if the event was scheduled for on/after when the memory was recorded.
+    // Retrospective logs recorded after a past date (e.g. weekend recap recorded on Monday) keep at least 7 days.
+    const anchorIsoDate = timestamp && Number.isFinite(Date.parse(timestamp))
+      ? new Date(Date.parse(timestamp)).toISOString().slice(0, 10)
+      : null;
+    const isRetrospectiveAtWrite = Boolean(anchorIsoDate && resolvedEventDate < anchorIsoDate);
+    if (!isRetrospectiveAtWrite) {
+      // Expire once now is strictly past event_date + 1 day (grace window across timezones).
+      const eventGraceEndMs = Date.parse(`${resolvedEventDate}T23:59:59.999Z`) + 24 * 60 * 60 * 1000;
+      if (Number.isFinite(eventGraceEndMs) && nowMs > eventGraceEndMs) {
+        return true;
+      }
     }
   }
 

@@ -3,12 +3,17 @@ import { embedText } from "@/lib/embedding";
 
 export const DREAM_MORNING_RESIDUE_TTL_MS = 24 * 60 * 60 * 1000;
 export const DREAM_SYMBOL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+export const DREAM_CATALOG_MENTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const DREAM_SYMBOL_COSINE_THRESHOLD = 0.85;
+
+const DREAM_MENTION_PATTERN =
+  /做梦|梦境|梦里|那个梦|昨晚的梦|你的梦|梦到|\b(?:dream|dreamed|dreaming|dreamt|nightmare)\b/i;
 
 export interface DreamCognitiveRow {
   id: string;
   local_date: string | null;
   title: string | null;
+  content?: string | null;
   emotional_theme: string | null;
   core_emotion: string | null;
   key_symbols: string[] | null;
@@ -35,6 +40,13 @@ export interface DreamResidueSelection {
     matchedSymbol: string | null;
     keySymbols: string[];
   } | null;
+  recentDreamCatalog?: Array<{
+    id: string;
+    localDate: string | null;
+    title: string | null;
+    keySymbols: string[];
+    excerpt: string;
+  }>;
 }
 
 export function buildDreamSymbolText(dream: {
@@ -148,7 +160,37 @@ export function selectDreamCognitiveResidue({
     }
   }
 
-  return { morningResidue, symbolEcho };
+  // Tier 2.5: When the user explicitly asks about dreaming or a specific dream detail,
+  // include compact recent dream catalog summaries (<= 7d, up to 3) even if unengaged,
+  // so Amara owns her Dream Vault entries coherently instead of claiming "I didn't dream".
+  const recentDreamCatalog: NonNullable<DreamResidueSelection["recentDreamCatalog"]> = [];
+  if (DREAM_MENTION_PATTERN.test(message)) {
+    for (const dream of eligible) {
+      if (recentDreamCatalog.length >= 3) break;
+      const ts = dreamTimestampMs(dream);
+      if (!Number.isFinite(ts) || nowMs - ts < 0 || nowMs - ts > DREAM_CATALOG_MENTION_WINDOW_MS) continue;
+      const symbols = Array.isArray(dream.key_symbols)
+        ? dream.key_symbols.map((s) => s.trim()).filter(Boolean).slice(0, 3)
+        : [];
+      const excerpt = typeof dream.content === "string"
+        ? dream.content.replace(/\s+/g, " ").trim().slice(0, 140)
+        : "";
+      if (!dream.title && !excerpt && symbols.length === 0) continue;
+      recentDreamCatalog.push({
+        id: dream.id,
+        localDate: dream.local_date || null,
+        title: dream.title?.trim() || null,
+        keySymbols: symbols,
+        excerpt,
+      });
+    }
+  }
+
+  return {
+    morningResidue,
+    symbolEcho,
+    ...(recentDreamCatalog.length > 0 ? { recentDreamCatalog } : {}),
+  };
 }
 
 /** Formats selected cognitive residue into compact, low-token content for XML isolation. */
@@ -190,6 +232,20 @@ export function formatDreamResidueContent(
     }
   }
 
+  if (selection.recentDreamCatalog && selection.recentDreamCatalog.length > 0) {
+    const lines = selection.recentDreamCatalog.map((d) => {
+      const head = `${d.localDate || ""}${d.title ? ` 《${d.title}》` : ""}`.trim();
+      const sym = d.keySymbols.length > 0 ? ` [${d.keySymbols.join("、")}]` : "";
+      const body = d.excerpt ? `：${d.excerpt}` : "";
+      return `- ${head}${sym}${body}`;
+    });
+    parts.push(
+      locale === "zh"
+        ? `近期梦境馆存档（供被问起时认领，属于 AI 想象创作而非生理睡眠）：\n${lines.join("\n")}`
+        : `Recent Dream Vault entries (imaginative notes to own warmly if asked, not literal biological sleep):\n${lines.join("\n")}`,
+    );
+  }
+
   return parts.join("\n\n");
 }
 
@@ -216,7 +272,7 @@ export async function loadDreamResidueForChat({
   const { data, error } = await supabase
     .from("dream_entries")
     .select(
-      "id, local_date, title, emotional_theme, core_emotion, key_symbols, subconscious_shift, generated_at, created_at, engaged_at, symbol_embedding",
+      "id, local_date, title, content, emotional_theme, core_emotion, key_symbols, subconscious_shift, generated_at, created_at, engaged_at, symbol_embedding",
     )
     .eq("companion_id", companionId)
     .eq("status", "published")

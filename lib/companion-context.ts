@@ -47,6 +47,7 @@ import {
   isUserScopedMemoryText,
 } from "@/lib/memory-reliability";
 import { classifyMemoryCategory, isCareConstraintMemory } from "@/lib/memory-categories";
+import { isEphemeralMoodOrMetaFact } from "@/lib/memory-metabolism";
 import { classifyMemoryPair, haveDistinctEntityQualifiers } from "@/lib/memory-reliability";
 import { isUngroundedBeliefMessage, resolveCrisisState } from "@/lib/safety-policy";
 import { formatPeopleForPrompt } from "@/lib/people-records";
@@ -88,6 +89,12 @@ export interface CompanionRow {
 
 const DISTRESS_MESSAGE_PATTERN =
   /崩溃|撑不住|好难受|很委屈|想哭|哭了|好难过|顶不住|压抑|自我怀疑|没用|受不了了|心好累|绝望|无助|\b(?:overwhelmed|breaking\s+down|can't\s+take\s+it|crying|depressed|burned\s+out|burnt\s+out|hurting|miserable|hopeless|panic)\b/i;
+
+const LOW_ENERGY_EMOTIONAL_PATTERN =
+  /有点累|好累|太累|很累|疲惫|累坏了|有点丧|好丧|不想说话|提不起劲|没劲|脑子昏|心累|撑着|蔫了|\b(?:tired|exhausted|drained|flat\s+and\s+grey|feeling\s+flat|low\s+energy|don't\s+(?:really\s+)?want\s+to\s+talk|worn\s+out)\b/i;
+
+const LIVING_OR_CORE_IDENTITY_PATTERN =
+  /同住|合租|独居|一个人住|父母|爸爸|妈妈|家里住|居住|住在|老家|工作|上班|学生|读研|\b(?:live\s+with|living\s+with|parents|alone|roommate|work\s+as|based\s+in)\b/i;
 
 const REST_CUE_MARKER_PATTERN =
   /两个小时|两小时|喝口水|喝杯水|歇几分钟|看看窗外|休息一下|\b(?:two\s+hours|2\s+hours|grab\s+(?:some\s+)?water|rest\s+your\s+eyes|stretch\s+your\s+legs)\b/i;
@@ -577,11 +584,15 @@ export async function loadCompanionContext(
   const memoryMode = options?.memoryMode ?? getMemoryRetrievalConfig().mode;
   const interactionMode = options?.interactionMode ?? getInteractionLearningMode();
   const curiosityMode = options?.curiosityMode ?? getCuriosityGuidanceMode();
+  const pureFiller = isPureFillerMessage(message);
+  const lowEnergyOrDistress =
+    !pureFiller &&
+    (isDistressedTurn(message) || LOW_ENERGY_EMOTIONAL_PATTERN.test(message || ""));
   const adaptiveBudget = computeAdaptiveMemoryBudget({
     lastActiveAt: options?.lastActiveAt,
     historyCount: recentHistory.length,
     now,
-    isPureFiller: isPureFillerMessage(message),
+    isPureFiller: pureFiller,
   });
 
   // Memory retrieval is plan-independent: every tier gets the same context quality.
@@ -654,7 +665,7 @@ export async function loadCompanionContext(
     }
 
     // Keep distinct/conflicting active rows visible while filtering expired, inactive,
-    // non-user-scoped, or venting-hyperbole items.
+    // non-user-scoped, ephemeral mood/meta pings, or venting-hyperbole items.
     const activeRows = dedupeMemoryEntries(
       ((summaryRowsResult.data || []) as StoredSummaryRow[]).filter(
         (row) => !row.lifecycle_state || row.lifecycle_state === "active",
@@ -663,6 +674,7 @@ export async function loadCompanionContext(
       (row) =>
         !isUserScopedMemoryText(row.summary) ||
         isUnsafeRelationshipMemory(row.summary) ||
+        isEphemeralMoodOrMetaFact(row.summary) ||
         (!row.is_pinned &&
           isExpiredTransientMemory(row.summary, factTimestampOf(row), now, undefined, {
             eventDate: row.event_date,
@@ -852,6 +864,15 @@ export async function loadCompanionContext(
         const cat = classifyMemoryCategory({ summary: clean, memory_key: row.memory_key });
         const ts = factTimestampOf(row);
         const effMs = ts ? Date.parse(ts) || 0 : 0;
+        const imp = Number(row.importance) || 3;
+        const isRecentOngoingBurden =
+          cat === "ongoing" &&
+          imp >= 4 &&
+          effMs > 0 &&
+          now.getTime() - effMs <= 7 * 86_400_000;
+        const isCoreIdentityBackground =
+          cat === "background" &&
+          (imp >= 4 || LIVING_OR_CORE_IDENTITY_PATTERN.test(clean));
         const tempTag = temporaryScopeTag(row.valid_until, locale);
         const dateTag = cat === "ongoing" ? shortDateTag(ts, locale, timezone, now) : "";
         const source: MemoryCueCandidate["source"] = row.is_pinned
@@ -861,20 +882,29 @@ export async function loadCompanionContext(
             : cat === "ongoing"
               ? "ongoing"
               : "background";
-        const baseScore =
+        let baseScore =
           row.provenance === "user_edit" && isCare
             ? 0.55
             : adaptiveBudget.windowType === "long_gap" && (cat === "ongoing" || row.is_pinned || isCare)
               ? 0.45
               : row.is_pinned
-                ? 0.35
-                : 0.25;
+                ? 0.48
+                : isCoreIdentityBackground
+                  ? 0.46
+                  : 0.25;
+        if (lowEnergyOrDistress) {
+          if (isRecentOngoingBurden || (isCare && imp >= 4)) {
+            baseScore = Math.max(baseScore, 0.54);
+          } else if (row.is_pinned || isCoreIdentityBackground) {
+            baseScore = Math.max(baseScore, 0.53);
+          }
+        }
         candidates.push({
           id: row.id,
           text: `${dateTag}${tempTag}${clean}`,
           source,
           relevanceScore: baseScore,
-          importance: Number(row.importance) || 3,
+          importance: imp,
           provenance: row.provenance,
           effectiveAtMs: effMs,
           isUserEdit: row.provenance === "user_edit",
@@ -913,7 +943,7 @@ export async function loadCompanionContext(
       const selected = selectNaturalBackgroundCues({
         candidates,
         queryText: activeContextSnippet,
-        maxItems: adaptiveBudget.maxItems,
+        maxItems: lowEnergyOrDistress ? Math.min(5, Math.max(adaptiveBudget.maxItems, 3)) : adaptiveBudget.maxItems,
         maxTokens: adaptiveBudget.maxTokens,
         minRelevanceScore: adaptiveBudget.minRelevanceScore,
       });

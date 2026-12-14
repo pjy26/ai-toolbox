@@ -26,7 +26,7 @@ import { classifyMoodWeather } from "./insights-v2";
 import { getLocalDateAndHour } from "./timezone";
 import { invalidateCompanionSuggestionCache } from "./suggestion-cache-invalidation";
 import { isPureFillerMessage } from "./memory-retrieval";
-import { daysSinceLastChat } from "./conversation-context";
+import { daysSinceLastChat, normalizeConversationLocale } from "./conversation-context";
 import {
   classifyMemoryPair,
   extractScheduledEventDate,
@@ -66,6 +66,9 @@ export interface ExistingMomentCandidate {
   embedding?: unknown;
 }
 
+const RETROSPECTIVE_OR_ONE_OFF_RECAP_PATTERN =
+  /昨晚|昨天|前天|上周|上周末|这个周末没|没去|没画|没写|\b(?:yesterday|last\s+night|last\s+weekend|didn't|did\s+not|skipped)\b/i;
+
 /**
  * Remaps a newly coined fact key onto an existing memory_key when the fact is
  * lexically or semantically a duplicate/update of an existing record, preventing
@@ -76,14 +79,29 @@ export function resolveDeduplicatedFactKey(
   existingFacts: ExistingFactCandidate[],
   claimedKeys: ReadonlySet<string> = new Set(),
 ): string {
-  if (existingFacts.some((f) => f.key === candidate.key)) {
-    return candidate.key;
-  }
-
   const candidateCategory = classifyMemoryCategory({
     summary: candidate.summary,
     memory_key: candidate.key,
   });
+  const candidateIsOneOffRecap =
+    RETROSPECTIVE_OR_ONE_OFF_RECAP_PATTERN.test(candidate.summary) ||
+    Boolean(extractScheduledEventDate(candidate.summary));
+
+  const exactExisting = existingFacts.find((f) => f.key === candidate.key);
+  if (exactExisting) {
+    const existingCat = classifyMemoryCategory({ summary: exactExisting.summary, memory_key: exactExisting.key });
+    const durableKey = existingCat === "lifestyle" || existingCat === "interests" || existingCat === "background";
+    const exactRetrospectiveClash =
+      durableKey &&
+      candidateIsOneOffRecap &&
+      !RETROSPECTIVE_OR_ONE_OFF_RECAP_PATTERN.test(exactExisting.summary);
+    if (!exactRetrospectiveClash) {
+      return candidate.key;
+    }
+    const suffix = candidate.key.includes(".") ? candidate.key.split(".").slice(1).join("_") : candidate.key;
+    return `ongoing.log_${suffix}`.slice(0, 80);
+  }
+
   let bestKey: string | null = null;
   let bestScore = -1;
 
@@ -98,6 +116,13 @@ export function resolveDeduplicatedFactKey(
       summary: existing.summary,
       memory_key: existing.key,
     });
+    if (
+      candidateIsOneOffRecap &&
+      (existingCategory === "lifestyle" || existingCategory === "interests") &&
+      !RETROSPECTIVE_OR_ONE_OFF_RECAP_PATTERN.test(existing.summary)
+    ) {
+      continue;
+    }
     const sameCategory = candidateCategory === existingCategory;
     const relation = classifyMemoryPair(candidate.summary, existing.summary);
     if (relation === "exact") return existing.key;
@@ -396,6 +421,7 @@ export async function processMemoryTurnDetailed(
               recentContextText,
               assistantText: turnAssistantContent,
               currentDate: turnLocalDate,
+              locale: normalizeConversationLocale(turn.locale),
             },
           );
           const unRetractedFacts = retractedHashes.size > 0
@@ -428,12 +454,17 @@ export async function processMemoryTurnDetailed(
             );
             if (claimedKeys.has(dedupedKey)) continue;
             claimedKeys.add(dedupedKey);
+            const category = classifyMemoryCategory({ summary: fact.summary, memory_key: dedupedKey });
+            const autoEventDate =
+              category === "ongoing" || Boolean(fact.valid_until)
+                ? extractScheduledEventDate(fact.summary, turnDate.toISOString())
+                : null;
             facts.push({
               key: dedupedKey,
               quote: fact.quote,
               summary: fact.summary,
               importance: fact.importance,
-              event_date: fact.event_date || extractScheduledEventDate(fact.summary, turnDate.toISOString()) || null,
+              event_date: fact.event_date || autoEventDate || null,
               valid_until: fact.valid_until || null,
               embedding: fact.vec ? JSON.stringify(fact.vec) : null,
             });

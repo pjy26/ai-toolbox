@@ -36,7 +36,7 @@
 | 聊天节奏、合包与中途打断 | `lib/chat-rhythm.ts`、`lib/chat-reply.ts`、`lib/chat-burst.ts`、`app/(space)/chat/page.tsx` |
 | 安全审核 | `lib/content-safety.ts`（Waffo，降级时由慢脑/DeepSeek 判定） |
 | 语义检索与自然调用 | `lib/memory-retrieval.ts`、`lib/embedding.ts` |
-| 四层记忆与代谢引擎 | `lib/memory-metabolism.ts`、`migrations/memory_architecture_v7.sql` |
+| 四层记忆与代谢引擎 | `lib/memory-metabolism.ts`、`migrations/memory_architecture_v7.sql`、`migrations/memory_reliability_v8.sql` |
 | 互动反馈学习与检索/输入分离 | `lib/interaction-policy.ts`、`lib/interaction-extraction.ts`、`migrations/interaction_memory_v1.sql` |
 | 自然好奇心与自我披露引导 | `lib/curiosity-guidance.ts`、`migrations/curiosity_guidance_v1.sql`（7 种内部行为、反连环追问、按话题独立熟悉度与边界） |
 | 记忆提取与撤回 | `lib/memory-worker.ts`、`lib/memory-retraction.ts`、`app/api/jobs/memory/route.ts` |
@@ -219,8 +219,12 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 
 `validatedExtraction()`：
 
-- `evidence` 和 `quote` 必须是**当前用户消息的原文片段**，并且是陈述句（问句、假设句、"我没说过"这类都会被拒）。
-- 极性检查：原文里有否定词而摘要丢了否定，就丢弃这条。
+- `evidence` 和 `quote` 必须是**当前用户消息的原文片段**，并且是陈述句（问句、假设句、"我没说过"这类都会被拒；反问/追忆试探句如“你记得我之前提过去X吗”在助手未确认有记录时绝不凭空新造 `facts[]`）。
+- 极性检查：原文里有否定词而摘要丢了否定，就丢弃这条；支持对比纠错（如“其实第二次不是辣椒放多了，是火太大了”）自动锁定被断言的后置分句并剥离误加的“纠正记忆：”前缀。
+- 语言与视角门禁：按对话语言校验 `summary` 与 `relationship_events.description`（防中文账号混入英文瞬间）；阻止第三人称（用户/TA/she/her/Amara 主语误写）、一次性宣泄气话（`isTransientVentingHyperbole`）、冲突施压站队（`isConflictPressureOrAllegianceDemand`）与瞬时心情/元标签（`isEphemeralMoodOrMetaFact`）进入持久记忆、瞬间、梦境或信件。
+- 习惯与单日日志隔离：带日期或回溯性单日未完成日志（如“这个周末没去游泳”）不附带早于记录日的 `event_date` 且不覆盖同名长期习惯 key（`lifestyle.*` / `interests.*`）。
+- 确定性矛盾清理（`findContradictedFactKeys`）与人物时间戳：`CORRECTION_TOPIC_STOP` 过滤常见虚词，要求明确纠错否定目标或 ≥2 个实质主题词才判定矛盾；`memory_reliability_v8.sql` 确保 `important_people` 初始写入非空 `updates[].at` 并将 `supersede_keys` 归档至 `memory_versions`（`status='superseded'`）。
+- 通用相处准则与Reply反馈分离：`isMetaFeedbackFact` 仅拦截针对某条历史回复的评价，不再误拦“以后我难过时你先听我说”等通用长期照顾边界。
 - 不能有原文里没有的修饰词（`hasUngroundedQualifiers`）。
 - 风险与拒答拦截：拦截虚构与 AI 的现实物理互动（`isFictionalAiInteractionClaim`）、排他隔离/急性自伤诉求（`isUnsafeRelationshipMemory`），并结合当轮 `assistantText` 拒绝信号防止被拒内容写入记忆或照顾底线。
 - 临时偏好作用域保护：原句带"仅今天/今晚先/暂时"等临时限定词时，禁止摘要擅自去掉时效限定并自动补齐 `valid_until`，提示词渲染时显式标出 `[仅临时有效至…]`。
@@ -323,7 +327,9 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 ### 8.3 安全审核与独立防护模块
 
 - `lib/safety-policy.ts`（`buildIndependentSafetyGuardPrompt`、`buildActiveSafetyTurnDirective`）与静态人格彻底解耦独立运行，危机锁定跨轮生效且保持国家/地区中立，AI 身份诚实与防幻觉逢迎约束始终完整生效。
-- 输入、输出各审一次：Waffo `scanPrompt`，`semantic: Enforce`；Waffo 降级时由 DeepSeek 判 ALLOW / BLOCK。
+- **低精力/疲惫召回与核心背景保护**：在非纯应声词的疲惫/低落轮次（`LOW_ENERGY_EMOTIONAL_PATTERN`），`loadCompanionContext()` 适度提升近期高重要度 `ongoing` 事项、核心照顾底线及核心身份/居住背景（`background` 中如“和父母同住”）的基础权重，避免低词面重叠时完全清零。
+- **AI 诚实与梦境馆一致性**：`lib/dream-residue.ts` 在用户主动问起“做梦/梦境/梦里细节”时补充近期（≤7 天）最多 3 条已发布梦境的标题、核心意象与简短摘要目录；`lib/safety-policy.ts` 指导模型坦诚 AI 没有生理睡眠，同时自然认领梦境馆的创意笔记而不生硬否认。
+- **安全与边界**：Waffo `scanPrompt`，`semantic: Enforce`；Waffo 降级时由 DeepSeek 判 ALLOW / BLOCK。
 
 ---
 

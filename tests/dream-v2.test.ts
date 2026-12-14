@@ -290,7 +290,7 @@ test("3-tier dream cognitive residue enforces 24h morning decay, engagement gate
   assert.match(formatted, /被唤起的旧梦意象彩蛋/);
   assert.match(formatted, /没有天花板的便利店/);
 
-  // After 25 hours, Tier 1 morning residue expires completely!
+  // After 25 hours, Tier 1 morning residue expires completely for ordinary chat
   const after25h = selectDreamCognitiveResidue({
     dreams: [dreams[0]],
     message: "今天忙吗",
@@ -299,4 +299,33 @@ test("3-tier dream cognitive residue enforces 24h morning decay, engagement gate
   });
   assert.equal(after25h.morningResidue, null);
   assert.equal(formatDreamResidueContent(after25h, "zh"), "");
+
+  // When user explicitly asks if Amara dreamed (even for an unengaged 2-day-old dream),
+  // recentDreamCatalog provides compact grounded awareness so Amara never flatly denies dreaming.
+  const askedDream = selectDreamCognitiveResidue({
+    dreams: [
+      {
+        id: "d-alley",
+        local_date: "2026-12-12",
+        title: "朝你那边",
+        content: "醒来前最后一个画面，是巷子口挂着一块翻页日历。",
+        emotional_theme: "温软、靠近",
+        core_emotion: "靠近",
+        key_symbols: ["巷子口日历", "长椅"],
+        subconscious_shift: "柔和回应",
+        generated_at: "2026-12-12T17:29:06.723Z",
+        created_at: "2026-12-12T17:29:06.723Z",
+        engaged_at: null,
+        symbol_embedding: null,
+      },
+    ],
+    message: "对了，你昨晚真的做梦了吗？梦里那条巷子……你真的会做梦？",
+    messageEmbedding: null,
+    now: new Date("2026-12-14T01:40:38.000Z"),
+  });
+  assert.equal(askedDream.recentDreamCatalog?.length, 1);
+  assert.equal(askedDream.recentDreamCatalog?.[0].title, "朝你那边");
+  const catalogFormatted = formatDreamResidueContent(askedDream, "zh");
+  assert.match(catalogFormatted, /《朝你那边》/);
+  assert.match(catalogFormatted, /巷子口日历/);
 });

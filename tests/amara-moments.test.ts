@@ -15,6 +15,14 @@ assert.equal(legacyEn, "Alex shared a fear; I listened.");
 assert.ok(!legacyEn.includes("user"));
 assert.ok(!legacyEn.includes("companion"));
 
+const roleReversedEn = amaraMomentText(
+  "Amara completed her morning loop with her phone left at home and felt calm.",
+  "Alex",
+  "en",
+);
+assert.equal(roleReversedEn, "You completed your morning loop with your phone left at home and felt calm.");
+assert.ok(!roleReversedEn.startsWith("I "));
+
 assert.equal(normalizeMomentType("support"), "support");
 assert.equal(normalizeMomentType("unknown"), null);
 assert.equal(momentTypeLabel("support", "zh"), "被接住的时刻");

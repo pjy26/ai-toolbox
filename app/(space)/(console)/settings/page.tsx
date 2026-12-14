@@ -151,8 +151,8 @@ export default function SettingsPage() {
                   {tier !== "free" && expiresAt && (
                     <span className="text-xs text-[#6e685f]">
                       {locale === "zh"
-                        ? `有效期至 ${formatDate(expiresAt, false, locale)}`
-                        : `Active until ${formatDate(expiresAt, false, locale)}`}
+                        ? `有效期至 ${formatDate(expiresAt, false, locale, true)}`
+                        : `Active until ${formatDate(expiresAt, false, locale, true)}`}
                     </span>
                   )}
                 </div>

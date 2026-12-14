@@ -59,14 +59,19 @@ export type RelationshipEvent = {
   created_at: string;
 };
 
-export function formatDate(value?: string | null, includeTime = false, locale: "en" | "zh" = "en") {
+export function formatDate(
+  value?: string | null,
+  includeTime = false,
+  locale: "en" | "zh" = "en",
+  alwaysIncludeYear = false,
+) {
   if (!value) return locale === "zh" ? "日期未知" : "Date unavailable";
   const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00` : value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
     month: "short",
     day: "numeric",
-    year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    year: alwaysIncludeYear || date.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
     ...(includeTime ? { hour: "numeric", minute: "2-digit" } : {}),
   }).format(date);
 }

@@ -5,6 +5,12 @@ import { resolveKnappRelationshipState, type KnappRelationshipState } from "@/li
 import { scanWaffoContent } from "@/lib/content-safety";
 import { embedText } from "@/lib/embedding";
 import {
+  isConflictPressureOrAllegianceDemand,
+  isEphemeralMoodOrMetaFact,
+  isTransientVentingHyperbole,
+} from "@/lib/memory-metabolism";
+import { isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
+import {
   buildDayResidueDigest,
   hasSufficientDreamMaterial,
   selectDreamCompensation,
@@ -212,27 +218,69 @@ async function generateForCandidate(
     }
 
     const memoriesPromise = settings.memory_enabled
-      ? Promise.all([
-          admin
-            .from("memory_summaries")
-            .select("id, summary, memory_key, importance, updated_at, created_at, embedding")
-            .eq("companion_id", companion.id)
-            .order("created_at", { ascending: false })
-            .limit(45),
-          admin
-            .from("memory_summaries")
-            .select("id, summary, memory_key, importance, updated_at, created_at, embedding")
-            .eq("companion_id", companion.id)
-            .order("created_at", { ascending: true })
-            .limit(35),
-        ]).then(([recentRes, olderRes]) => {
+      ? (async () => {
+          const loadPair = async (rich: boolean) => {
+            if (rich) {
+              return Promise.all([
+                admin
+                  .from("memory_summaries")
+                  .select("id, summary, memory_key, importance, updated_at, created_at, lifecycle_state, effective_at, event_date, valid_until, embedding")
+                  .eq("companion_id", companion.id)
+                  .order("created_at", { ascending: false })
+                  .limit(60),
+                admin
+                  .from("memory_summaries")
+                  .select("id, summary, memory_key, importance, updated_at, created_at, lifecycle_state, effective_at, event_date, valid_until, embedding")
+                  .eq("companion_id", companion.id)
+                  .order("created_at", { ascending: true })
+                  .limit(45),
+              ]);
+            }
+            return Promise.all([
+              admin
+                .from("memory_summaries")
+                .select("id, summary, memory_key, importance, updated_at, created_at, embedding")
+                .eq("companion_id", companion.id)
+                .order("created_at", { ascending: false })
+                .limit(60),
+              admin
+                .from("memory_summaries")
+                .select("id, summary, memory_key, importance, updated_at, created_at, embedding")
+                .eq("companion_id", companion.id)
+                .order("created_at", { ascending: true })
+                .limit(45),
+            ]);
+          };
+          let [recentRes, olderRes] = await loadPair(true);
+          if (recentRes.error && (recentRes.error.code === "42703" || recentRes.error.code === "PGRST204")) {
+            [recentRes, olderRes] = await loadPair(false);
+          }
           if (recentRes.error) return recentRes;
           const byId = new Map<string, DreamCandidateMemory>();
-          for (const row of [...(recentRes.data || []), ...(olderRes.error ? [] : olderRes.data || [])] as DreamCandidateMemory[]) {
-            if (row?.id && !byId.has(row.id)) byId.set(row.id, row);
+          for (const row of [...(recentRes.data || []), ...(olderRes.error ? [] : olderRes.data || [])] as Array<
+            DreamCandidateMemory & {
+              lifecycle_state?: string | null;
+              effective_at?: string | null;
+              event_date?: string | null;
+              valid_until?: string | null;
+            }
+          >) {
+            if (!row?.id || byId.has(row.id)) continue;
+            if (row.lifecycle_state && row.lifecycle_state !== "active") continue;
+            if (
+              !isUserScopedMemoryText(row.summary) ||
+              isEphemeralMoodOrMetaFact(row.summary) ||
+              isExpiredTransientMemory(row.summary, row.effective_at || row.created_at || row.updated_at, now, undefined, {
+                eventDate: row.event_date,
+                validUntil: row.valid_until,
+              })
+            ) {
+              continue;
+            }
+            byId.set(row.id, row);
           }
           return { data: Array.from(byId.values()), error: null };
-        })
+        })()
       : Promise.resolve({ data: [], error: null });
     const eventsPromise = admin
       .from("relationship_events")
@@ -309,7 +357,10 @@ async function generateForCandidate(
     );
 
     const candidateMemories = (memoriesResult.data || []) as DreamCandidateMemory[];
-    const digest = buildDayResidueDigest(messages);
+    const digestMessages = messages.filter(
+      (m) => m.role !== "user" || (!isTransientVentingHyperbole(m.content) && !isConflictPressureOrAllegianceDemand(m.content)),
+    );
+    const digest = buildDayResidueDigest(digestMessages.length > 0 ? digestMessages : messages);
     const dayResidueEmbedding =
       settings.memory_enabled && candidateMemories.length > 0 && digest
         ? await embedText(digest, 2500).catch(() => null)
@@ -328,10 +379,17 @@ async function generateForCandidate(
       role: m.role,
       ageDays: m.ageDays,
     }));
-    const events = eventsRaw.slice(0, 5).map((event) => ({
-      id: event.id,
-      text: event.description,
-    }));
+    const events = eventsRaw
+      .filter(
+        (event) =>
+          !isTransientVentingHyperbole(event.description) &&
+          !isConflictPressureOrAllegianceDemand(event.description),
+      )
+      .slice(0, 5)
+      .map((event) => ({
+        id: event.id,
+        text: event.description,
+      }));
     const compensation = selectDreamCompensation(messages, companion.emotion_state);
 
     const { dream, model } = await generateDream({

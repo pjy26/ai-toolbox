@@ -28,7 +28,19 @@ export interface RawStoredPerson {
 }
 
 function asText(value: unknown): string {
-  if (typeof value === "string") return value.trim();
+  if (typeof value === "string") {
+    return value
+      .replace(/约用户/g, "约你")
+      .replace(/和用户/g, "和你")
+      .replace(/跟用户/g, "跟你")
+      .replace(/给用户/g, "给你")
+      .replace(/对用户/g, "对你")
+      .replace(/向用户/g, "向你")
+      .replace(/让用户/g, "让你")
+      .replace(/(?:这位|该)?用户/g, "你")
+      .replace(/\b(?:the|this)\s+user\b/gi, "you")
+      .trim();
+  }
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (Array.isArray(value)) return value.map(asText).filter(Boolean).join("、");
   return "";

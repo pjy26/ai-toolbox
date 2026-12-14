@@ -172,6 +172,8 @@ const tests: [string, () => void][] = [
     assert.match(zh, /010-82951332/);
     assert.match(zh, /400-161-9995/);
     assert.match(zh, /严禁根据时区或语言猜测用户国家/);
+    assert.match(en, /Dreams in the Dream Vault/);
+    assert.match(zh, /梦境馆里的梦确实是你结合聊天记忆写下的潜意识想象笔记/);
   }],
   ["English and Chinese greetings share grounding, <background_context>, and gender expression", () => {
     const en = buildGreetingPrompt({

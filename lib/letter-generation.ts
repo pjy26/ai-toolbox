@@ -11,6 +11,7 @@ import { scanWaffoContent } from "@/lib/content-safety";
 import { createServerAdminClient } from "@/lib/supabase";
 import { getAdminMembershipTier } from "@/lib/admin-membership";
 import { conversationTimeBlock } from "@/lib/conversation-context";
+import { isEphemeralMoodOrMetaFact } from "@/lib/memory-metabolism";
 import { isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
 import { normalizeTimeZone } from "@/lib/timezone";
 import type { LetterKind } from "@/lib/letter";
@@ -468,12 +469,24 @@ async function loadCompanionLetterContext(
   }
 
   const memoriesPromise = memoryEnabled
-    ? admin
-        .from("memory_summaries")
-        .select("id, summary, importance, updated_at, created_at")
-        .eq("companion_id", companion.id)
-        .order("updated_at", { ascending: false })
-        .limit(40)
+    ? (async () => {
+        const rich = await admin
+          .from("memory_summaries")
+          .select("id, summary, importance, updated_at, created_at, lifecycle_state, effective_at, event_date, valid_until")
+          .eq("companion_id", companion.id)
+          .order("updated_at", { ascending: false })
+          .limit(60);
+        if (!rich.error) return rich;
+        if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
+          return admin
+            .from("memory_summaries")
+            .select("id, summary, importance, updated_at, created_at")
+            .eq("companion_id", companion.id)
+            .order("updated_at", { ascending: false })
+            .limit(40);
+        }
+        return rich;
+      })()
     : Promise.resolve({ data: [], error: null });
 
   const [memoriesResult, eventsResult, countResult] = await Promise.all([
@@ -496,8 +509,13 @@ async function loadCompanionLetterContext(
     (memoriesResult.data || [])
       .filter(
         (m: any) =>
+          (!m.lifecycle_state || m.lifecycle_state === "active") &&
           isUserScopedMemoryText(m.summary) &&
-          !isExpiredTransientMemory(m.summary, m.updated_at || m.created_at, now),
+          !isEphemeralMoodOrMetaFact(m.summary) &&
+          !isExpiredTransientMemory(m.summary, m.effective_at || m.updated_at || m.created_at, now, undefined, {
+            eventDate: m.event_date,
+            validUntil: m.valid_until,
+          }),
       )
       .map((m: any) => ({
         id: m.id,

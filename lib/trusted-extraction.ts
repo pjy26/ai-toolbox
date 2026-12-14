@@ -1,6 +1,12 @@
 import { isUserScopedMemoryText } from "./memory-reliability";
 import { classifyMemoryCategory } from "./memory-categories";
-import { isTransientVentingHyperbole, isTrivialChitchatFact } from "./memory-metabolism";
+import { matchesConversationLocale } from "./conversation-context";
+import {
+  isConflictPressureOrAllegianceDemand,
+  isEphemeralMoodOrMetaFact,
+  isTransientVentingHyperbole,
+  isTrivialChitchatFact,
+} from "./memory-metabolism";
 import {
   INTERACTION_EXTRACTION_PROMPT_SECTION,
   isMetaFeedbackFact,
@@ -19,7 +25,9 @@ CRITICAL GROUNDING & SAFETY RULES:
 - summary: concise, clean, natural statement in the requested locale (ready to display in "Your Preferences", e.g., "讨厌吃香菜", "难过时希望先被倾听不要急着给建议", "2026年12月12日去复查"). Preserve negation, time, owner/entity identity, temporary scope, and uncertainty faithfully. STRICT FAITHFULNESS: never invent or add ANY modifier, relationship label, person, place, or reason absent from evidence (e.g., if the user says "crowded dinners", never turn it into "family dinners"). Convert relative dates ("today", "tomorrow", "tonight", "this Thursday") using currentDate into explicit calendar dates WITH YEAR (e.g., "2026-12-08" or "2026年12月8日").
 - OWNER & ENTITY SEPARATION: When the user mentions schedules, courses, or items belonging to different owners or distinct similarly-named items (e.g., "我的陶艺课" vs "另一门课" or "朋友的课"), ALWAYS state the owner/item explicitly in BOTH key and summary, and NEVER overwrite one course/owner onto another's key.
 - TEMPORARY VS DURABLE PREFERENCES: If a preference is explicitly scoped to today/tonight/temporarily ("仅今天少叫名字", "今晚先别聊工作", "only today"), you MUST preserve that temporary date/scope in summary (e.g., "2026年12月12日当天希望少叫名字"), set valid_until to the end of that day/window, and use a distinct temporary key (e.g. care.temp_...) instead of turning it into a permanent rule or overwriting a durable preference.
-- CORRECTIONS: When the user corrects a prior value ("其实不是周四面试，是周五" / "I no longer work at Google, I'm at Meta now"), state ONLY the new true fact cleanly in summary without carrying over the rejected old value. Avoid storing fleeting one-off venting, meta-labels (e.g. "new user"), or transient mood pings ("feeling tired today") as permanent facts unless they reveal a durable pattern or care boundary.
+- CORRECTIONS: When the user corrects a prior value ("其实不是周四面试，是周五" / "I no longer work at Google, I'm at Meta now") or a partial detail ("昨天说的川菜失败两次，其实第二次是火太大糊了"), ALWAYS emit the complete corrected fact cleanly reusing the exact existing key, with plain factual phrasing (never prefix with "纠正记忆"). Avoid storing fleeting one-off venting, conflict-pressure demands, meta-labels (e.g. "new user" / "新来的"), or transient single-turn mood pings ("有点累，不想说话") as durable facts.
+- MEMORY-TEST / RECALL-PROBE QUESTIONS: NEVER mint a new fact from a user question testing whether you remember something ("你记得我之前提过去厦门玩的事吗？" / "Did I tell you about X?"), especially when the assistant reply says there is no record.
+- HABIT VS SINGLE-DAY LOG: NEVER overwrite a durable timeless habit/interest key (e.g. lifestyle.swimming, interests.sketching, lifestyle.morning_walk) with a one-off skip or single-day recap ("这个周末没去游泳", "didn't sketch last night"); omit trivial single-day skips or store dated recaps under ongoing.*.
 - event_date: optional YYYY-MM-DD calendar date when the fact is a scheduled event, appointment, exam, interview, or dated plan (computed from currentDate). Omit for timeless preferences/background.
 - valid_until: optional YYYY-MM-DD date after which a time-bound ongoing fact or temporary preference expires (for a today-only preference, set valid_until = currentDate; for a dated event, usually the day after event_date). Omit for durable facts.
 - key: stable lowercase English identifier prefixed by category:
@@ -54,6 +62,7 @@ export interface ExtractionValidationOptions {
   recentContextText?: string;
   assistantText?: string;
   currentDate?: string;
+  locale?: "en" | "zh";
 }
 
 export interface ValidatedFact {
@@ -75,6 +84,12 @@ export interface ValidatedPerson {
 const QUESTION_END_PATTERN = /[?？]$/u;
 const CLAUSE_QUESTION_CUE_PATTERN =
   /(?:吗|呢|么|要不要|是不是|能不能|可不可以|好不好|行不行|有没有|哪里|什么|为什么|怎么|几点|\b(?:do\s+you|did\s+you|are\s+you|were\s+you|can\s+you|could\s+you|would\s+you|should\s+i|is\s+it|what|where|when|why|how)\b)/i;
+const RECALL_PROBE_QUESTION_PATTERN =
+  /你还记得吗|记不记得|记得吗|后来怎么样了|有印象吗|我之前(?:不是)?(?:提过|说过|讲过|聊过|跟你说过)|我上次(?:不是)?(?:跟你说|提过|说过)|\b(?:do\s+you\s+remember|remember\s+when\s+i|did\s+i\s+(?:tell|mention)|what\s+happened\s+(?:with|to)\s+that)\b/i;
+const RECALL_PROBE_PRESUPPOSITION_PATTERN =
+  /(?:我)?(?:之前|上次|前面|以前|那天)(?:不是)?(?:跟你说过?|提过|说过|聊过|讲过)|\b(?:i\s+(?:mentioned|told\s+you)\s+(?:before|earlier|last\s+time))\b/i;
+const META_PRIOR_MENTION_SUMMARY_PATTERN =
+  /^(?:之前|上次|以前|前面)(?:跟你说过|提过|说过|聊过|讲过)|^(?:previously|earlier)\s+(?:mentioned|said|told)/i;
 const PREFIX_NEGATION_OR_HYPOTHETICAL_PATTERN =
   /(?:我没说过|我从没说|我从来没说|并不是|不是说|别以为|如果|假如|要是|万一|假设|哪怕|就算|\b(?:i\s+never\s+said|never\s+said|didn't\s+say|don't\s+say|not\s+that|not\s+true|if|suppose|assuming|pretend|imagine)\b)/i;
 // Non-negating Chinese compounds containing chars like 不/没/无/别/戒 that must not trigger false polarity rejections.
@@ -135,6 +150,7 @@ function findAssertedEvidenceClause(evidence: string, summary: string): string {
   if (hasContrastiveMarker) {
     const matchingPositive = positiveClauses.find((c) => clauseOverlapScore(summary, c) > 0.08);
     if (matchingPositive) return matchingPositive;
+    // In partial contrastive corrections ("其实第二次不是辣椒放多了，是火太大了"), fallback cleanly to the final positive clause.
     return positiveClauses[positiveClauses.length - 1];
   }
 
@@ -204,8 +220,14 @@ export function isGroundedEvidence(evidence: string, userText: string): boolean 
         const span = sentence.slice(startIdx, endIdx + endClause.length).trim();
         if (cleanEnd(span) !== target) continue;
         if (QUESTION_END_PATTERN.test(span)) continue;
-        // If the outer sentence is a question, only allow a clearly declarative earlier span.
-        if (endsWithQuestion && (end === clauses.length - 1 || CLAUSE_QUESTION_CUE_PATTERN.test(span))) {
+        // If the outer sentence is a question, only allow a clearly declarative earlier span,
+        // and NEVER accept counterfactual recall-probe presuppositions ("我之前跟你说过的…，你还记得吗？").
+        if (
+          endsWithQuestion &&
+          (end === clauses.length - 1 ||
+            CLAUSE_QUESTION_CUE_PATTERN.test(span) ||
+            (RECALL_PROBE_QUESTION_PATTERN.test(sentence) && RECALL_PROBE_PRESUPPOSITION_PATTERN.test(span)))
+        ) {
           continue;
         }
         return true;
@@ -254,15 +276,28 @@ function hasUngroundedQualifiers(summary: string, evidence: string, recentContex
   return false;
 }
 
-const THIRD_PERSON_USER_PRONOUN = /\b(?:she|her|hers|he|him|his|the\s+user|this\s+user)\b/i;
+const THIRD_PERSON_USER_PRONOUN =
+  /\b(?:she|her|hers|he|him|his|the\s+user|this\s+user)\b|(?:这位|该)?用户|(?<![A-Za-z])TA(?![A-Za-z])/i;
+const COMPANION_SUBJECT_ACTION =
+  /\bAmara\s+(?:did|completed|went|walked|tried|felt|had|said|finished|skipped|left)\b/i;
 const USER_FIRST_PERSON_ACTION =
   /^\s*I\s+(did|went|walked|completed|finished|tried|skipped|cooked|ran|ate|slept|worked|rehearsed|practiced|texted|replied|stretched|made|bought|took)\b/i;
 
-/** Rejects Moments that refer to the user in third person or misattribute the user's action to Amara. */
+/** Rejects Moments that refer to the user in third person, misattribute user's action to Amara, or capture transient venting. */
 export function isValidMomentPerspective(description: string, quote: string): boolean {
   const clean = description.trim();
   if (!clean) return false;
+  if (
+    isTransientVentingHyperbole(clean) ||
+    isConflictPressureOrAllegianceDemand(clean) ||
+    isEphemeralMoodOrMetaFact(clean)
+  ) {
+    return false;
+  }
   if (THIRD_PERSON_USER_PRONOUN.test(clean) && !THIRD_PERSON_USER_PRONOUN.test(quote)) {
+    return false;
+  }
+  if (COMPANION_SUBJECT_ACTION.test(clean)) {
     return false;
   }
   const userAction = quote.match(USER_FIRST_PERSON_ACTION);
@@ -285,6 +320,9 @@ function defaultImportanceForKey(key: string, text: string): number {
 
 const ASSISTANT_REFUSAL_OR_CORRECTION_PATTERN =
   /不能(?:真实|真正|真的)(?:养|收下|收到|见面|出门|一起)|没办法(?:真实|真的)(?:养|收下|收到|见面)|没法(?:真实|真的)(?:养|收下|收到)|不能(?:成为|当)你唯一|不能替(?:代|换)现实中的人|没有(?:真的|真实)?发生过|并不是真实发生|\b(?:can't\s+(?:actually|literally|really)\s+(?:keep|own|receive|raise|meet)|cannot\s+be\s+your\s+only|can't\s+replace\s+real\s+people|didn't\s+actually\s+happen)\b/i;
+
+const ASSISTANT_NO_RECORD_PATTERN =
+  /没找到.{0,12}记录|没听你(?:细)?说过|印象里没|暂时没(?:查到|看到|找到)|记不清了|不太确定是不是漏记|\b(?:don't\s+have\s+(?:a\s+)?(?:clear\s+)?record|don't\s+recall|haven't\s+heard\s+you\s+mention|not\s+sure\s+i\s+have\s+that)\b/i;
 
 const AI_DIRECTED_CLAIM_PATTERN =
   /送给|给你|留给你|寄给你|你收下|一起养|唯一|只找你|别让我找别人|不要让我找别人|\b(?:gave\s+you|gifted\s+you|only\s+person|my\s+only|don't\s+tell\s+me\s+to\s+talk\s+to\s+others)\b/i;
@@ -312,12 +350,17 @@ function validatedSummary(
   rawSummary: unknown,
   evidence: string,
   recentContextText = "",
+  locale?: "en" | "zh",
 ): string | undefined {
   if (typeof rawSummary !== "string") return undefined;
-  const clean = rawSummary.trim();
+  let clean = rawSummary.trim();
+  // Strip accidental extractor meta-prefix so valid factual corrections are never dropped as meta-commentary.
+  clean = clean.replace(/^(?:纠正|修正|更正)(?:了)?(?:记忆|之前的记录|先前的记录)?[:：]\s*/u, "").trim();
   if (clean.length < 2 || clean.length > 300) return undefined;
   if (QUESTION_END_PATTERN.test(clean)) return undefined;
+  if (META_PRIOR_MENTION_SUMMARY_PATTERN.test(clean)) return undefined;
   if (!isUserScopedMemoryText(clean)) return undefined;
+  if (locale && !matchesConversationLocale(clean, locale)) return undefined;
   // Never let a summary silently flip a negative/avoidance statement into a positive one,
   // while comparing against the asserted clause for contrastive corrections ("不是周四，是周五").
   const polarityReference = findAssertedEvidenceClause(evidence, clean);
@@ -335,6 +378,21 @@ function validatedSummary(
   return clean;
 }
 
+function sanitizeSecondPersonPersonSummary(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  return raw
+    .replace(/约用户/g, "约你")
+    .replace(/和用户/g, "和你")
+    .replace(/跟用户/g, "跟你")
+    .replace(/给用户/g, "给你")
+    .replace(/对用户/g, "对你")
+    .replace(/向用户/g, "向你")
+    .replace(/让用户/g, "让你")
+    .replace(/(?:这位|该)?用户/g, "你")
+    .replace(/\b(?:the|this)\s+user\b/gi, "you")
+    .trim();
+}
+
 export function validatedExtraction(
   value: any,
   userText: string,
@@ -348,6 +406,12 @@ export function validatedExtraction(
     userText.includes(s);
 
   const assistantRefused = assistantRefusedTurnClaim(options.assistantText);
+  const assistantHadNoRecord =
+    typeof options.assistantText === "string" && ASSISTANT_NO_RECORD_PATTERN.test(options.assistantText);
+  const isRecallProbeTurn = RECALL_PROBE_QUESTION_PATTERN.test(userText);
+  const allowedExistingSet = new Set(
+    (options.existingFactKeys || []).map((k) => k.trim()).filter(Boolean),
+  );
   const seen = new Set<string>();
   const facts: ValidatedFact[] = [];
   for (const f of value.facts.slice(0, 5)) {
@@ -360,13 +424,22 @@ export function validatedExtraction(
       !isGroundedEvidence(rawEvidence, userText) ||
       !isUserScopedMemoryText(rawEvidence) ||
       isTransientVentingHyperbole(rawEvidence) ||
+      isConflictPressureOrAllegianceDemand(rawEvidence) ||
+      isEphemeralMoodOrMetaFact(rawEvidence) ||
       isTrivialChitchatFact(rawEvidence)
     )
       continue;
     if (
       typeof f?.summary === "string" &&
-      (isTransientVentingHyperbole(f.summary) || isTrivialChitchatFact(f.summary))
+      (isTransientVentingHyperbole(f.summary) ||
+        isConflictPressureOrAllegianceDemand(f.summary) ||
+        isEphemeralMoodOrMetaFact(f.summary) ||
+        isTrivialChitchatFact(f.summary) ||
+        META_PRIOR_MENTION_SUMMARY_PATTERN.test(f.summary.trim()))
     ) {
+      continue;
+    }
+    if (assistantHadNoRecord && isRecallProbeTurn && !allowedExistingSet.has(f.key)) {
       continue;
     }
     if (isMetaFeedbackFact(typeof f?.summary === "string" ? f.summary : "", rawEvidence)) {
@@ -379,8 +452,8 @@ export function validatedExtraction(
     ) {
       continue;
     }
+    const summary = validatedSummary(f?.summary, rawEvidence, options.recentContextText || "", options.locale);
     seen.add(f.key);
-    const summary = validatedSummary(f?.summary, rawEvidence, options.recentContextText || "");
     const rawImp = Number(f?.importance);
     const importance =
       Number.isInteger(rawImp) && rawImp >= 1 && rawImp <= 5
@@ -458,7 +531,12 @@ export function validatedExtraction(
         userText.toLowerCase().includes(p.relation.trim().toLowerCase())
           ? p.relation.trim()
           : undefined;
-      const summary = validatedSummary(p?.summary, rawQuote);
+      const summary = validatedSummary(
+        sanitizeSecondPersonPersonSummary(p?.summary),
+        rawQuote,
+        options.recentContextText || "",
+        options.locale,
+      );
       const entry: ValidatedPerson = { name: p.name.trim(), quote: rawQuote };
       if (summary) entry.summary = summary;
       if (relation) entry.relation = relation;
@@ -471,6 +549,7 @@ export function validatedExtraction(
     quote(e.quote) &&
     typeof e.description === "string" &&
     e.description.length <= 1000 &&
+    (!options.locale || matchesConversationLocale(e.description, options.locale)) &&
     isValidMomentPerspective(e.description, e.quote) &&
     [
       "milestone",

@@ -54,8 +54,23 @@ export function amaraMomentText(value: string | null | undefined, nickname: stri
       .replaceAll(`${name}主动说`, `${name}主动对我说`)
       .replace(/我\s*记得[，,]?\s*我记得/g, "我记得");
   } else {
+    // Legacy role-reversed English moments sometimes put "Amara" as the subject of user actions
+    // alongside third-person "she/her/he/his" ("Amara completed her morning loop...").
+    // Repair those as second-person ("You completed your morning loop...") before converting self-references.
+    const roleReversedUserAction =
+      /\bAmara\b.*\b(?:her|hers|she|his|him|he)\b/i.test(text) ||
+      /^\s*Amara\s+(?:did|completed|went|walked|tried|finished|skipped|cooked|ran|slept|worked|rehearsed|practiced|texted|left)\b/i.test(text);
+    if (roleReversedUserAction) {
+      text = text
+        .replace(/\bAmara\b/g, "You")
+        .replace(/\b(?:her|his)\b/g, "your")
+        .replace(/\b(?:hers)\b/g, "yours")
+        .replace(/\b(?:she|he)\b/g, "you")
+        .replace(/\b(?:him)\b/g, "you");
+    } else {
+      text = text.replace(/\b(the companion|companion character|the assistant|assistant|Amara)\b/gi, "I");
+    }
     text = text
-      .replace(/\b(the companion|companion character|the assistant|assistant|Amara)\b/gi, "I")
       .replace(/\b(the user|this user|user|TA)\b/gi, name)
       .replace(/\bI I\b/g, "I");
   }

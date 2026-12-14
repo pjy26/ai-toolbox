@@ -86,7 +86,7 @@ function buildTideClockPayloadFromBuckets(
   locale: Locale,
 ): TideClockPayload {
   let caption: string;
-  if (total < 3 || activeDaysCount < 3) {
+  if (total < 4 || activeDaysCount < 3) {
     caption =
       locale === "zh"
         ? "刚写下最初几页，等我们多聊几天，表盘会慢慢显出只属于我们的相遇时辰。"
@@ -240,7 +240,7 @@ export function buildGentleRhythmBandFromDailyCounts(
       locale === "zh"
         ? "这是一条不设打卡、也不催促的陪伴节律带——想说话时来，忙碌时安心留白就好。"
         : "A quiet rhythm band with no streaks and no pressure—drop in when you feel like talking, rest whenever life gets full.";
-  } else if (days.length < 3) {
+  } else if (days.length < 4 || activeDaysCount < 3) {
     summary =
       locale === "zh"
         ? "刚认识的最初几天，不用急着形成什么节奏——想说话时来，忙碌时安心留白就好。"

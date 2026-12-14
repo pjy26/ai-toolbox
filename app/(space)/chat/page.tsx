@@ -1558,7 +1558,7 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
     const typeMap: Record<string, string> = copy.planNames;
     const typeName = typeMap[quota.membershipType || ""] || quota.membershipType || copy.active;
     if (quota.expiresAt) {
-      const date = formatDate(quota.expiresAt, false, locale);
+      const date = formatDate(quota.expiresAt, false, locale, true);
       return `${typeName} · ${fillCopy(copy.until, { date })}`;
     }
     return typeName;
