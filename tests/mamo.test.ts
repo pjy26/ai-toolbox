@@ -85,6 +85,46 @@ test("Mamo · decline persists until an explicit request, including English", ()
   assert.equal(decide("今天好喜欢小象",{state:active}).mode,"respond");
 });
 
+test("Mamo · navigation answers use pet state, even after an evasive reply or misspelling", () => {
+  const history = [{role:"user", content:"memo在哪呢"}, {role:"assistant", content:"你是想它了，还是没找到？"}];
+  const first = decide("memo在哪呢", {stage:"initiating", state:adopted});
+  assert.match(first.locationReply!, /小象的话.*返回.*宠物.*更多/);
+  const second = decide("在哪", {history, state:adopted});
+  assert.match(second.locationReply!, /左上角.*更多.*宠物/);
+  assert.notEqual(first.locationReply, second.locationReply);
+  for (const message of ["小象去哪了？", "Mamo 在哪儿呀", "在哪能找到小象", "糯米在哪"]) {
+    assert.match(decide(message, {state:adopted}).locationReply!, /宠物/, message);
+  }
+  assert.match(decide("Where is Mamo?", {locale:"en", state:adopted}).locationReply!, /More.*Pet/);
+  assert.match(decide("Mamo在哪", {state:null}).locationReply!, /看不到领养状态/);
+  for (const current of [state, {...state, declined:true}, {...state, invite_turn_id:"invite"}]) {
+    const answer = decide("在哪", {history, state:current});
+    assert.equal(answer.action, current.invite_turn_id ? "close" : undefined);
+    assert.match(answer.locationReply!, /领养后/);
+    const initial = decide("memo在哪呢", {state:current});
+    assert.match(formatMamoText(initial.locationReply!, initial, "zh"), /宠物/);
+    assert.match(formatMamoText("就在你旁边。", answer, "zh"), /领养后/);
+    assert.doesNotMatch(answer.locationReply!, /旁边|想它|取名卡|一起养/);
+  }
+});
+
+test("Mamo · ordinary notes, new subjects, privacy and urgent turns don't inherit a pet query", () => {
+  for (const message of ["memo文件在哪", "备忘录里的 memo 在哪", "where is my memo?", "动物园的小象在哪", "memo很好看"]) {
+    assert.equal(decide(message).locationReply, undefined, message);
+  }
+  const previous = {role:"user", content:"小象在哪"};
+  const last = {role:"assistant", content:"想它了？"};
+  assert.equal(decide("在哪", {history:[{...previous, created_at:"2020-01-01T00:00:00Z"}, last]}).locationReply, undefined);
+  assert.equal(decide("在哪", {history:[previous, last, {role:"user", content:"我的手机"}, last]}).locationReply, undefined);
+  for (const overrides of [{crisisMode:true}, {ungroundedBeliefMode:true}, {handoff:true}]) {
+    assert.equal(decide("Mamo在哪", overrides).locationReply, undefined);
+  }
+  assert.equal(decide("糯米在哪", {state:adopted, memoryEnabled:false}).locationReply, undefined);
+  assert.equal(decide("糯米在哪", {state:{...adopted, memories:null}}).locationReply, undefined);
+  assert.equal(decide("糯米在哪", {state:adopted, ephemeralMode:true}).locationReply, undefined);
+  assert.equal(decide("Mamo在哪", {state:adopted, ephemeralMode:true}).action, undefined);
+});
+
 test("Mamo · no changes to ordinary copy, no silent character dialogue, invite or raw tags escaping", () => {
   const regular = decide("今天有点累");
   const ordinary = "Here is a note. Follow me.\n\n`x = 2`";

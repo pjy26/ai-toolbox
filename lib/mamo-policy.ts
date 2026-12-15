@@ -12,6 +12,7 @@ export interface MamoDecision {
   action?: "meet" | "decline" | "close" | "invite" | "reopen" | Exclude<MamoEffect,"invite">;
   sensitive: boolean;
   direct: boolean;
+  locationReply?: string;
 }
 
 export const mentionsMamo = (text: string) => /\bmamo\b|小象|象宝宝|(?:little|baby|our|that|the)\s+elephant/i.test(text);
@@ -29,6 +30,55 @@ export function mamoStatic(locale: Locale) {
     : "Mamo is a shy, sleepy, silent elephant in the app. Mamo is its fixed species name, distinct from a nickname. You alone speak. Do not bring it up without explicit turn permission. Never speak for it, output action tags, invent adoption or care obligations, or initiate an invitation yourself.";
 }
 
+// A misspelling is ambiguous (e.g. a memo in a notes app). Accept it only as
+// the complete subject of a location query, never for memory or adoption.
+function locationSubject(text: string, nickname: string | null) {
+  const query = text.trim().replace(/[。？！?!.~～\s]+$/u, "");
+  const subject = query.match(/^(?:请问|那)?(.{1,24}?)\s*(?:现在)?(?:在哪(?:里|儿)?|去(?:了)?哪(?:里|儿)?了?|怎么找|在哪(?:里|儿)?找)(?:呢|呀|啊|啦|了)?$/u)?.[1]
+    ?? query.match(/^(?:在哪(?:里|儿)?(?:能|可以)?(?:找(?:到)?|看(?:到)?)|where(?:['’]s| is| can i find)\s+)(.{1,24}?)$/i)?.[1];
+  const key = subject?.trim().toLowerCase();
+  if (!key) return null;
+  if (key === "memo") return "ambiguous";
+  if (key === nickname?.toLowerCase() || /^(?:mamo|小象|小象\s*mamo|象宝宝|(?:the|our) (?:little )?elephant)$/i.test(key)) return "pet";
+  return null;
+}
+
+function mamoLocation(text: string, recent: Turn[], nickname: string | null) {
+  const subject = locationSubject(text, nickname);
+  const lastUser = recent.at(-1)?.role === "assistant" ? recent.at(-2) : recent.at(-1);
+  const previous = lastUser?.role === "user" ? locationSubject(lastUser.content, nickname) : null;
+  if (subject) return { subject, repeat: Boolean(previous) };
+  if (previous && /^(?:它?在哪(?:里|儿)?|哪里|哪儿|where(?: is it)?)(?:呢|呀|啊)?[?？。!！.\s]*$/i.test(text)) {
+    return { subject: previous, repeat: true };
+  }
+  return null;
+}
+
+function locationAnswer(location: NonNullable<ReturnType<typeof mamoLocation>>, state: MamoContext | null, zh: boolean) {
+  const prefix = location.subject === "ambiguous" && !location.repeat
+    ? (zh ? "你说的是小象的话，" : "If you mean the little elephant, ") : "";
+  const sentence = (body: string) => prefix + (zh || prefix ? body : body[0].toUpperCase() + body.slice(1));
+  if (!state) return prefix + (zh
+    ? "我这边看不到领养状态。已经领养的话，退出聊天就能在「宠物」里找到它，手机上先点「更多」。"
+    : "I can’t see the adoption status. If adopted, go back from chat and open Pet, under More on mobile.");
+  if (state.pet) {
+    if (location.repeat) return zh
+      ? "先点聊天左上角的返回。手机上点底部「更多」，再点「宠物」。电脑上直接点侧栏的「宠物」。"
+      : "Go back at the top left of chat. On mobile tap More at the bottom, then Pet. On desktop select Pet in the sidebar.";
+    return sentence(zh
+      ? "点左上角返回，电脑上看侧栏的「宠物」，手机上在「更多」里点「宠物」。"
+      : "go back from chat and open Pet in the sidebar, or More → Pet on mobile.");
+  }
+  // The naming card is only active on the last message. After a new turn
+  // never send the user back to an old invitation.
+  if (location.repeat || state.declined) return zh
+    ? "现在菜单里找不到小象。领养后才会多出「宠物」这一项。"
+    : "There’s no elephant in the menu yet. Pet only appears after adoption.";
+  return sentence(zh
+    ? "我们还没领养它，所以现在没有「宠物」入口。"
+    : "we haven’t adopted it yet, so there’s no Pet tab.");
+}
+
 export function decideMamo(input: {
   state: MamoContext | null; stage: KnappStage; message: string; history: Turn[]; locale: Locale;
   valence?: number; memoryEnabled: boolean; crisisMode: boolean; distressMode: boolean; ungroundedBeliefMode: boolean;
@@ -42,7 +92,7 @@ export function decideMamo(input: {
   const unrelated = /动物园|野生|非洲象|亚洲象|纪录片|卡通片|绘本|大象保护|\b(?:zoo|wildlife|documentary|safari)\b/i.test(text) && !/mamo/i.test(text);
   const prior = recent.at(-1)?.content || "";
   const linked = mentionsMamo(prior) || Boolean(state?.invite_turn_id);
-  const nickname = input.memoryEnabled && !ephemeralMode && state?.memories?.["mamo.identity"] ? state.pet?.name : null;
+  const nickname = input.memoryEnabled && !ephemeralMode && state?.memories?.["mamo.identity"] ? state.pet?.name ?? null : null;
   const direct = about || Boolean(nickname && text.toLowerCase().includes(nickname.toLowerCase())) ||
     (linked && /它|那只|这只|领养|好可爱|好喜欢|养吧|不养|\b(?:it|him|her|adopt|cute)\b/i.test(text));
   const signal = extractCuriosityTurnSignal({ ...input, recentHistory: recent });
@@ -55,6 +105,15 @@ export function decideMamo(input: {
     !signal.boundary && signal.intent !== "topic_shift" && !/不(?:太|怎么)?喜欢|不可爱|not cute|hate/i.test(text);
   const light = safe && turn.roomForPlay;
   const quiet: MamoDecision = { mode: "quiet", instruction: "", sensitive, direct };
+  const close = state?.invite_turn_id && !ephemeralMode ? "close" : undefined;
+  const location = mamoLocation(text, recent, nickname);
+  if (location && !input.crisisMode && !input.ungroundedBeliefMode && !input.handoff) {
+    return {
+      mode: state?.pet ? "adopted" : "respond", instruction: "", sensitive, direct: true,
+      locationReply: locationAnswer(location, state, zh),
+      action: state?.pet && light ? "idle" : close,
+    };
+  }
   if (!state) return quiet;
   const answer = (mode: Mode, cn: string, en: string, action?: MamoDecision["action"]): MamoDecision =>
     ({ mode, instruction: zh ? cn : en, action, sensitive, direct });
@@ -80,7 +139,6 @@ export function decideMamo(input: {
   }
   const refusal = !unrelated && (direct || linked) && (decline.test(text) || /^(?:不了|不|不想|不要|算了|no|nope)[吧啦了。！!.\s]*$/i.test(text));
   if (refusal) return answer("respond","尊重对方的选择，轻轻收住，不再提议领养。","Respect the refusal. Drop the subject gently.",ephemeralMode ? undefined : "decline");
-  const close = state.invite_turn_id && !ephemeralMode ? "close" : undefined;
   const ready = ["intensifying","integrating","bonding"].includes(stage);
   const reopen = request.test(text) && direct;
   // Treat mixed topics and ambiguous consent conservatively, even with a positive keyword.
@@ -106,6 +164,9 @@ export function decideMamo(input: {
 // No control tokens are requested. Clean even malformed provider output before
 // formatting, duplicate checks, moderation, storage and SSE chunking.
 export function formatMamoText(raw: string, decision: MamoDecision, locale: Locale) {
+  // Keep server-provided directions intact before the standard review.
+  // They can mention adoption without being an invitation.
+  if (decision.locationReply) return decision.locationReply;
   const clean = raw.replace(/(?:<|\[{1,2})\/?mamo(?:[_:\s.-][^>\]\n]*)?(?:>|\]{1,2}|$)/gi,"").trim();
   if (!clean) return "";
   const { mode, direct, sensitive } = decision;

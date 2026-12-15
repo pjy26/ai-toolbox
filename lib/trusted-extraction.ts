@@ -16,6 +16,7 @@ export const extractionInstructions = `Return JSON with facts, supersede_keys, p
 You are given currentDate (local YYYY-MM-DD and weekday), recentContext (for disambiguation only), the current user message, the assistant reply, existingFacts [{key,summary}], and existingPeople [{name,relation}].
 CRITICAL GROUNDING & SAFETY RULES:
 - Only extract genuine, grounded facts about the USER explicitly stated in the CURRENT user message.
+- Use recentContext to interpret short answers. A title supplied after a request for a song, book or film name does not establish a personal trait, emotional state, experience or lasting preference.
 - Never extract assistant statements, questions, hypotheticals, sarcasm/irony, instructions to forget, or roleplay as facts.
 - CHECK THE ASSISTANT REPLY: if the assistant refused, corrected, or declined a fabricated physical-world interaction with the AI (e.g., claiming to gift a real plant to the AI, live together, or meet in person) OR declined an unhealthy exclusivity/isolation demand (e.g., "be the only person I talk to", "don't tell me to reach out to real people"), NEVER extract that refused claim or demand into facts[] or care.*.
 - Never store acute self-harm/crisis statements or isolating exclusivity demands as ordinary facts or care.* constraints.

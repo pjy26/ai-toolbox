@@ -1,6 +1,6 @@
 import type { PersonaLocale, PersonaType } from "./amara-persona";
 import { getDigitalInnerLifeMode, type DigitalInnerLifeMode } from "./amara-config";
-import type { ConversationGapMessage } from "./conversation-context";
+import { CONVERSATION_GAP_MARKER_MS, type ConversationGapMessage } from "./conversation-context";
 import {
   decideCuriosityGuidance,
   type CuriosityDecision,
@@ -802,6 +802,9 @@ export function decideDigitalInnerLife(input: DecideDigitalInnerLifeInput): Digi
 
   // 5) Active thread continuations & pure mid-turn acknowledgments: do not derail what Amara already started.
   if (
+    curiosityTrace === "greeting" ||
+    curiosityTrace === "title_reply" ||
+    curiosityTrace === "direct_question" ||
     curiosityAction === "continue_offer" ||
     curiosityTrace === "continueOffer" ||
     curiosityTrace === "continueThread" ||
@@ -839,6 +842,13 @@ export function decideDigitalInnerLife(input: DecideDigitalInnerLifeInput): Digi
     level = "foreground";
     trace = `foreground_${curiosityTrace || "bare_shift"}`;
   } else {
+    // A specific question already gives Amara something to respond to.
+    if (/[?？]$/.test(cleanMsg)) return off("ambient_yield_question");
+    const lastTurn = history.at(-1);
+    if (cleanMsg.length <= 24 && lastTurn?.role === "assistant" && /[?？]/.test(lastTurn.content) &&
+        (!lastTurn.created_at || now.getTime() - Date.parse(lastTurn.created_at) < CONVERSATION_GAP_MARKER_MS)) {
+      return off("ambient_yield_answer");
+    }
     // Ambient cooldown checks:
     // a) If the immediately preceding assistant message already echoed any inner-life seed motif, cool down for a beat.
     const lastAssistant = recentAssistantTexts[0] || "";

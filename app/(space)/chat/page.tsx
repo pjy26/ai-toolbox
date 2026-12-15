@@ -1343,7 +1343,12 @@ function ChatInner() {
                       msg.mamo.effect === "invite"
                         ? <AdoptionCard companionId={companion.id} turnId={msg.mamo.turnId}
                             active={!ephemeralMode && entryIndex === timelineEntries.length - 1} />
-                        : petState?.pet && <Mamo pose={msg.mamo.effect} className="w-[76px] text-brand" />
+                        : petState?.pet && (
+                          <Link href="/pet" aria-label={locale === "zh" ? "打开宠物" : "Open Pet"}
+                            className="block w-fit rounded-xl focus-visible:ring-2 focus-visible:ring-brand">
+                            <Mamo pose={msg.mamo.effect} className="w-[76px] text-brand" />
+                          </Link>
+                        )
                     )}
                     {showTyping && (
                       <div

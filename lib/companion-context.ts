@@ -57,6 +57,7 @@ import { classifyMemoryCategory, isCareConstraintMemory } from "@/lib/memory-cat
 import { isEphemeralMoodOrMetaFact } from "@/lib/memory-metabolism";
 import { classifyMemoryPair, haveDistinctEntityQualifiers } from "@/lib/memory-reliability";
 import { isUngroundedBeliefMessage, resolveCrisisState } from "@/lib/safety-policy";
+import { replyFocusHint, resolveReplyFocus, type ReplyFocus } from "./reply-focus";
 import { formatPeopleForPrompt } from "@/lib/people-records";
 import {
   conversationTimeBlock,
@@ -1120,6 +1121,7 @@ export async function loadCompanionContext(
 
 export function buildCompanionMessages({
   mamoInstruction,
+  replyFocus,
   companion,
   userGender,
   profileText,
@@ -1161,6 +1163,7 @@ export function buildCompanionMessages({
 }: {
   companion: CompanionRow;
   mamoInstruction?: string;
+  replyFocus?: ReplyFocus;
   userGender: string;
   profileText: string;
   memText: string;
@@ -1376,8 +1379,13 @@ export function buildCompanionMessages({
   }
 
   const effectivePromptMode = promptMode ?? getPromptArchMode();
+  // Current conversational meaning also applies with the optional curiosity engine disabled.
+  const focusHint = turnPolicy.crisisMode || turnPolicy.ungroundedBeliefMode || distressMode ||
+    dreamContext || letterContext || curiosityDecision?.signal.boundary
+    ? null
+    : replyFocusHint(replyFocus === undefined ? resolveReplyFocus(message, dbHistory, now.getTime()) : replyFocus, locale);
   const resolvedInnerLife =
-    effectivePromptMode === "legacy"
+    effectivePromptMode === "legacy" || focusHint
       ? null
       : innerLifeDecision !== undefined
         ? innerLifeDecision
@@ -1443,6 +1451,7 @@ export function buildCompanionMessages({
     inner_life_block: resolvedInnerLife?.promptBlock ?? null,
     interaction_hint:
       turnPolicy.crisisMode || turnPolicy.ungroundedBeliefMode ||
+      (focusHint && (!interactionDecision?.hint || interactionDecision.trace === "optional")) ||
       (turnPolicy.distressMode && (
         interactionDecision?.trace === "optional" ||
         (curiosityDecision?.hint && curiosityDecision.action !== "give_space" && interactionHint === curiosityDecision.hint)
@@ -1450,7 +1459,7 @@ export function buildCompanionMessages({
         ? null
         : (interactionHint ?? null),
     prompt_mode: promptMode,
-  })}${mamoInstruction ? `\n\n${mamoInstruction}` : ""}\n\n${outputLanguageBlock(locale)}`;
+  })}${focusHint ? `\n\n${focusHint}` : ""}${mamoInstruction ? `\n\n${mamoInstruction}` : ""}\n\n${outputLanguageBlock(locale)}`;
 
   const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "system", content: leadingSystemPrompt }];
   for (const item of withConversationTimeGaps(dbHistory, locale, now)) {

@@ -43,6 +43,7 @@ import {
   resolveTurnMaxBubbles,
 } from "@/lib/chat-reply";
 import { isPureFillerMessage } from "@/lib/memory-retrieval";
+import { resolveReplyFocus, titleCorrection } from "./reply-focus";
 import { loadMamoContext, mamoPresentations } from "./mamo-memory";
 import { decideMamo, formatMamoText, mamoActionForReply } from "./mamo-policy";
 import { readMamoPresentation } from "./pet";
@@ -633,7 +634,12 @@ export async function runCompanionTurn({
         hasLetterHandoff: Boolean(letterContext),
         hasDreamOrLetterResidue: Boolean(dreamResidue?.trim() || letterResidue?.trim()),
       });
+      const replyFocus = effectiveTurnPolicy.crisisMode || effectiveTurnPolicy.ungroundedBeliefMode ||
+        effectiveTurnPolicy.distressMode || dreamContext || letterContext || curiosityDecision?.signal.boundary
+        ? null
+        : resolveReplyFocus(message, dbHistory, turnNow.getTime());
       const messages = buildCompanionMessages({
+        replyFocus,
         mamoInstruction: mamo.instruction,
         companion,
         userGender,
@@ -683,18 +689,18 @@ export async function runCompanionTurn({
         ? { content: recentAssistantReplies.at(-1)! }
         : undefined;
       let repeatedPhraseHit: string | null = null;
-      const generate = (repeat: boolean) => {
+      const generate = (repeat: boolean, correction?: string) => {
         const remainingMs = COMPANION_MODEL_DEADLINE_MS - (Date.now() - generationStartedAt);
         if (remainingMs <= 0) {
           throw Object.assign(new Error("Companion model deadline exceeded"), { code: "MODEL_DEADLINE_EXCEEDED" });
         }
-        const retryInstruction = repeatedPhraseHit
+        const retryInstruction = correction ?? (repeatedPhraseHit
           ? (locale === "zh"
               ? `你最近几轮已经反复使用了「${repeatedPhraseHit}」。请换一种完全不同的自然表达直接回应当前用户，不要再使用「${repeatedPhraseHit}」或重复之前的催促/套话。`
               : `You have repeated the phrase "${repeatedPhraseHit}" across recent turns. Respond directly to the current user with fresh, natural wording—do NOT reuse "${repeatedPhraseHit}" or repeat the same send-off/nudge again.`)
           : (locale === "zh"
               ? "上一次生成的回复与 Amara 上一条消息过于相似。请直接回应当前用户，换用新的表达与内容，不要复述上一条消息。"
-              : "The previous generation repeated Amara’s last message. Respond directly to the current user with fresh wording and substance; do not paraphrase that earlier message.");
+              : "The previous generation repeated Amara’s last message. Respond directly to the current user with fresh wording and substance; do not paraphrase that earlier message."));
         const fastCfg = getFastBrainConfig();
         const temperature = repeat ? fastCfg.regenerateTemperature : fastCfg.temperature;
         const kind = repeat ? ("regenerate" as const) : ("primary" as const);
@@ -819,8 +825,10 @@ export async function runCompanionTurn({
       const readable = createCompanionStream({
         locale,
         requestId,
-        generate: () => generate(false),
-        regenerate: () => generate(true),
+        // UI destinations come from app state. Keep normal review, persistence and SSE.
+        generate: () => mamo.locationReply ? Promise.resolve({ text: mamo.locationReply }) : generate(false),
+        regenerate: mamo.locationReply ? undefined : (instruction) => generate(true, instruction),
+        correction: (text) => titleCorrection(replyFocus, text, locale),
         formatReply: (text) => formatCompanionReply(formatMamoText(text, mamo, locale), {
           locale,
           maxBubbles,
@@ -861,7 +869,7 @@ export async function runCompanionTurn({
             : await admin.rpc("finish_companion_turn", args);
           if (error) throw Error("Reply persistence failed");
           await supabase.from("companions").update(updates).eq("id", companion_id);
-          if (sessionRestCue) {
+          if (sessionRestCue && !mamo.locationReply) {
             // R9: Record server-side rest cue timestamp so cooldown never depends on reply text regex.
             await admin
               .from("companions")
@@ -874,7 +882,7 @@ export async function runCompanionTurn({
             locale,
           });
           await promptDebug.finish("completed", assistantFull);
-          if (recalledMemoryIds.length > 0 && !ephemeralMode) {
+          if (recalledMemoryIds.length > 0 && !ephemeralMode && !mamo.locationReply) {
             scheduleBackgroundSlowBrain("recall-stats", async () => {
               const nowIso = new Date().toISOString();
               await Promise.allSettled(

@@ -4,6 +4,7 @@ import {
   type InteractionEvent,
 } from "./interaction-policy";
 import { CONVERSATION_GAP_MARKER_MS, type ConversationGapMessage } from "./conversation-context";
+import { resolveReplyFocus } from "./reply-focus";
 import { isPureFillerMessage } from "./memory-retrieval";
 import { normalizeMemoryText } from "./memory-reliability";
 
@@ -609,6 +610,13 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
   // 5) Phase 1 verified interaction decision already produced an active directive
   //    (repair / preference / pause / current `now` override / optional adopted phrase)
   const p1 = input.interactionDecision;
+  if (!input.distressMode && !signal.boundary && (!p1?.hint || p1.trace === "optional")) {
+    const focus = resolveReplyFocus(input.message, input.recentHistory || [], nowMs);
+    if (focus) {
+      const trace = focus === "question" ? "direct_question" : focus === "greeting" ? "greeting" : "title_reply";
+      return { action: "respond", hint: null, trace, signal, familiarity };
+    }
+  }
   if (p1 && p1.hint) {
     if (p1.trace === "repair" || p1.trace === "pause" || (p1.trace === "current" && signal.boundary === "no_probe")) {
       return { action: "give_space", hint: null, trace: `defer_p1_${p1.trace}`, signal, familiarity };

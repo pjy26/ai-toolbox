@@ -21,8 +21,10 @@ const KNOWN_MODEL_ERROR_CODES = new Set([
 interface CompanionStreamOptions {
   locale: "en" | "zh";
   requestId: string;
-  generate: () => Promise<CompanionGenerationResult>;
-  regenerate?: () => Promise<CompanionGenerationResult>;
+  generate: () => Promise<Pick<CompanionGenerationResult, "text">>;
+  regenerate?: (instruction?: string) => Promise<CompanionGenerationResult>;
+  /** Reuse the single retry budget. An invalid interpretation must never be replayed on timeout. */
+  correction?: (text: string) => { instruction: string; fallback: string } | null;
   formatReply?: (text: string) => string;
   /** Hard near-exact duplicate check: fails closed if retry is still a duplicate. */
   isRepeated?: (text: string) => boolean;
@@ -59,6 +61,7 @@ export function createCompanionStream({
   requestId,
   generate,
   regenerate,
+  correction,
   formatReply = (text) => normalizeChatReply(text),
   isRepeated,
   isSoftRepeated,
@@ -104,7 +107,8 @@ export function createCompanionStream({
           return;
         }
 
-        if (regenerate && isRepeated?.(assistantFull)) {
+        const repair = correction?.(assistantFull);
+        if (regenerate && !repair && isRepeated?.(assistantFull)) {
           const replacement = await regenerate();
           assistantFull = formatReply(replacement.text);
           if (!assistantFull || isRepeated(assistantFull)) {
@@ -116,19 +120,20 @@ export function createCompanionStream({
             controller.close();
             return;
           }
-        } else if (regenerate && isSoftRepeated?.(assistantFull)) {
+        } else if (regenerate && (repair || isSoftRepeated?.(assistantFull))) {
           try {
-            const replacement = await regenerate();
+            const replacement = await regenerate(repair?.instruction);
             const candidate = formatReply(replacement.text);
             if (candidate && !isRepeated?.(candidate)) {
               assistantFull = candidate;
             }
           } catch {
-            // Soft phrase repeat regeneration hit deadline or upstream hiccup;
-            // keep the valid, non-duplicate primary reply rather than failing the turn.
+            // Keep the primary reply for the final check below.
           }
         }
 
+        // Check the selected candidate, including a failed retry, before review and storage.
+        assistantFull = correction?.(assistantFull)?.fallback ?? assistantFull;
         phase = "review";
         const outputReview = await review(assistantFull);
         if (outputReview.status !== "allowed") {
