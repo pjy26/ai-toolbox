@@ -1,18 +1,19 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Hand, Mail, Moon, PawPrint, Settings2, Sun } from "lucide-react";
-import { apiRequest, ConfirmDialog, ErrorState, formatDate, PageLoader } from "@/components/amara-ui";
+import { Hand, Mail, Moon, Settings2, Sun } from "lucide-react";
+import { apiRequest, ConfirmDialog, ErrorState, PageLoader } from "@/components/amara-ui";
 import { useCompanionSpace } from "@/components/companion-space";
 import { useConsoleQuery } from "@/components/console-query";
 import { useLocale } from "@/components/locale-provider";
 import { useMembership } from "@/components/membership-provider";
 import { MamoScene, type Pose } from "@/components/pet/mamo";
 import { canAccessConsoleFeature } from "@/lib/access";
-import { normalizePetName, type PetResponse } from "@/lib/pet";
+import { MamoKeepsake } from "@/components/pet/keepsake";
+import { adoptionDate, normalizePetName, type PetResponse } from "@/lib/pet";
 
-// Short, authored notes shared through play. They never enter Letters or the memory pipeline.
+// Authored by Amara. Only the user's action is remembered, never the note text.
 const notes = [
   { zh: "纸条有点皱。小象怕它被风吹走，卷得太紧了。", en: "A few wrinkles. Our little courier held on tight in the wind." },
   { zh: "刚刚那朵云很像小象。再看一眼，已经长出了翅膀。", en: "That cloud looked just like our elephant. I blinked and it grew wings." },
@@ -25,15 +26,12 @@ const action = "inline-flex min-h-14 min-w-0 flex-col items-center justify-cente
 
 export default function PetPage() {
   const { profiles } = useCompanionSpace();
-  const { locale } = useLocale();
+  const router = useRouter();
   const companion = profiles?.companions.find(item => item.id === profiles.activeCompanionId);
-  if (!companion) return (
-    <div className="py-16 text-center">
-      <h1 className="font-serif text-3xl">{locale === "zh" ? "先和 Amara 打个招呼吧" : "Say hello to Amara first"}</h1>
-      <p className="my-5 text-sm text-[#6e685f]">{locale === "zh" ? "有了陪伴档案，就可以一起领养小象了。" : "Once you have a companion profile, you can adopt an elephant together."}</p>
-      <Link href="/chat" className={primary}>{locale === "zh" ? "去对话" : "Open chat"}</Link>
-    </div>
-  );
+  useEffect(() => {
+    if (profiles && !companion) router.replace("/chat");
+  }, [profiles, companion, router]);
+  if (!companion) return <PageLoader />;
   return <PetHome key={companion.id} id={companion.id} companion={companion.companion_name || "Amara"} />;
 }
 
@@ -43,6 +41,10 @@ function PetHome({ id, companion }: { id: string; companion: string }) {
   const { tier } = useMembership();
   const { data, error, mutate } = useConsoleQuery<PetResponse>("/api/pet");
   const pet = data?.pet;
+  const router = useRouter();
+  useEffect(() => {
+    if (data && !data.pet) router.replace("/chat");
+  }, [data, router]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -51,6 +53,14 @@ function PetHome({ id, companion }: { id: string; companion: string }) {
   const [play, setPlay] = useState<{ pose: Pose; replay: number; note: number }>({ pose: "idle", replay: 0, note: -1 });
 
   function interact(pose: Pose) {
+    if (!pet) return;
+    setFailed(false);
+    const action = pose === "idle" ? "wake" : pose;
+    void apiRequest("/api/pet?companion_id=" + encodeURIComponent(id), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, event_id: crypto.randomUUID(), locale,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    }).catch(() => setFailed(true));
     setPlay(prev => ({
       pose, replay: prev.replay + 1,
       note: pose === "letter" ? (prev.note + 1) % notes.length : prev.note,
@@ -63,7 +73,7 @@ function PetHome({ id, companion }: { id: string; companion: string }) {
     return () => window.clearTimeout(timer);
   }, [play.pose, play.replay]);
 
-  async function save(method: "POST" | "PATCH" | "DELETE", patch?: { name: string } | { show_in_chronicles: boolean }) {
+  async function save(method: "PATCH" | "DELETE", patch?: { name: string } | { show_in_chronicles: boolean }) {
     if (busy) return;
     setBusy(true);
     setFailed(false);
@@ -72,12 +82,11 @@ function PetHome({ id, companion }: { id: string; companion: string }) {
         method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch || {}),
       }), {
         revalidate: false,
-        ...(pet && patch && "show_in_chronicles" in patch
-          ? { optimisticData: { pet: { ...pet, ...patch } }, rollbackOnError: true }
+        ...(data && pet && patch && "show_in_chronicles" in patch
+          ? { optimisticData: { ...data, pet: { ...pet, ...patch } }, rollbackOnError: true }
           : {}),
       });
       if (method !== "PATCH" || (patch && "name" in patch)) setEditing(false);
-      if (method !== "PATCH") interact(method === "POST" ? "pat" : "idle");
     } catch {
       setFailed(true);
     } finally {
@@ -87,14 +96,14 @@ function PetHome({ id, companion }: { id: string; companion: string }) {
   }
 
   if (error && !data) return <ErrorState message={zh ? "暂时读不到领养记录。" : "The adoption record is unavailable."} onRetry={() => void mutate()} />;
-  if (!data) return <PageLoader />;
+  if (!data || !pet) return <PageLoader />;
 
-  const pose = !pet && play.pose !== "pat" ? "invite" : play.pose;
+  const pose = play.pose;
   const asleep = pose === "nap";
   const pat = zh ? "摸摸耳朵" : "Pat ears";
   const wake = zh ? "轻轻叫醒" : "Wake up";
   const validName = normalizePetName(name);
-  const date = pet && formatDate(pet.adopted_at, false, locale, true);
+  const date = adoptionDate(pet, locale);
 
   return (
     <div className="mx-auto max-w-[840px]">
@@ -112,7 +121,7 @@ function PetHome({ id, companion }: { id: string; companion: string }) {
       {pet && editing && (
         <section id="pet-settings" className="mb-5 space-y-4 rounded-2xl border border-[#e2d8ca] bg-[#fdfcfa] p-5 sm:p-6">
           <form onSubmit={event => { event.preventDefault(); if (validName) void save("PATCH", { name: validName }); }}>
-            <label htmlFor="pet-name" className="text-sm font-medium">{zh ? "小象的名字" : "Elephant’s name"}</label>
+            <label htmlFor="pet-name" className="text-sm font-medium">{zh ? "小象的专属昵称" : "Elephant’s nickname"}</label>
             <div className="mt-2 flex gap-2">
               <input id="pet-name" value={name} onChange={event => setName(event.target.value)} autoComplete="off" disabled={busy}
                 aria-invalid={!validName} aria-describedby="pet-help" className="min-w-0 flex-1 rounded-[10px] border border-[#d9cfc0] bg-[#fffdf8] px-3 text-base" />
@@ -136,23 +145,7 @@ function PetHome({ id, companion }: { id: string; companion: string }) {
 
       <article className="overflow-hidden rounded-[22px] border border-[#e3d9cc] bg-[#fffdf9] shadow-soft">
         <MamoScene pose={pose} replay={play.replay} label={asleep ? wake : pat} onTap={() => interact(asleep ? "idle" : "pat")} />
-        {!pet ? (
-          <div className="px-5 py-7 text-center sm:py-10">
-            <p className="text-xs font-medium tracking-[.08em] text-[#974932]">{zh ? `来自 ${companion} 的邀请` : `An invitation from ${companion}`}</p>
-            <h2 className="mt-3 text-balance font-serif text-[26px] leading-tight tracking-tight sm:text-4xl">{zh ? "一起领养 Mamo 吗？" : "Shall we adopt Mamo?"}</h2>
-            <p className="mx-auto mt-3 max-w-[26rem] text-sm leading-7 text-[#645b50]">
-              {zh ? <>我在信纸的一角发现了这只小象。<br />它卷着一封信，收信人写着「我们」。</> : "I found this little elephant in the corner of my stationery. The letter in its trunk is addressed to “us.”"}
-            </p>
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-              <button type="button" disabled={busy} className={primary} onClick={() => void save("POST")}>
-                <PawPrint className="h-4 w-4" aria-hidden="true" />
-                {busy ? (zh ? "正在领养…" : "Adopting…") : (zh ? "一起领养" : "Adopt together")}
-              </button>
-              <Link href="/app" className="inline-flex min-h-12 items-center px-2 text-sm text-[#6e685f] hover:text-brand">{zh ? "以后再说" : "Maybe later"}</Link>
-            </div>
-          </div>
-        ) : (
-          <div className="px-4 py-7 text-center sm:px-8 sm:py-9">
+        <div className="px-4 py-7 text-center sm:px-8 sm:py-9">
             <h2 className="break-words font-serif text-4xl tracking-tight sm:text-5xl">{pet.name}</h2>
             <p className="mt-2 text-xs text-[#776757]">
               {zh ? `${date}，和 ${companion} 一起带它回了家。` : `Adopted with ${companion} on ${date}`}
@@ -172,10 +165,10 @@ function PetHome({ id, companion }: { id: string; companion: string }) {
               </button>
             </div>
           </div>
-        )}
       </article>
+      <div className="mt-5"><MamoKeepsake pet={pet} home /></div>
       {pet && deleting && <ConfirmDialog title={zh ? "删除领养记录？" : "Delete this adoption?"}
-        description={zh ? `将永久删除 ${pet.name} 的名字、领养日期和手记中的领养纪念。你和 ${companion} 的对话和记忆都会保留。` : `This permanently removes ${pet.name}’s name, adoption date and keepsake. Your conversations and memories with ${companion} will stay.`}
+        description={zh ? `将永久删除 ${pet.name} 的名字、领养日期和手记中的领养纪念。相关的宠物互动记录和自动生成的宠物记忆也会删除，原有对话保留。` : `This permanently removes ${pet.name}’s name, adoption date and keepsake. Pet interactions and automatic pet memories will also be deleted. Chats will stay.`}
         confirmLabel={zh ? "删除" : "Delete"} busy={busy} onCancel={() => setDeleting(false)} onConfirm={() => void save("DELETE")} />}
     </div>
   );

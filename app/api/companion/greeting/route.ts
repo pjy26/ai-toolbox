@@ -5,6 +5,7 @@ import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { createServerAdminClient } from "@/lib/supabase";
 import { generateCompanionText } from "@/lib/companion-model";
 import { type PersonaType } from "@/lib/amara-persona";
+import { mentionsMamo } from "@/lib/mamo-policy";
 import { buildGreetingPrompt } from "@/lib/amara-prompt";
 import { resolveKnappRelationshipState, shouldSuppressProactiveOutreach } from "@/lib/knapp-relationship";
 import { isMemoryEnabled } from "@/lib/user-settings";
@@ -171,6 +172,7 @@ export async function POST(req: Request) {
     }
     const usable = (summariesResult.data || []).filter(
       (s: any) =>
+        !String(s.memory_key || "").startsWith("mamo.") &&
         isUserScopedMemoryText(s.summary) &&
         (Boolean(s.is_pinned) ||
           !isExpiredTransientMemory(s.summary, s.effective_at || s.created_at || s.updated_at, now, undefined, {
@@ -226,7 +228,7 @@ export async function POST(req: Request) {
         signal: req.signal,
       });
       const generated = completion.text.trim();
-      if (matchesConversationLocale(generated, locale) && await scanWaffoContent(generated, locale, "output")) {
+      if (!mentionsMamo(generated) && matchesConversationLocale(generated, locale) && await scanWaffoContent(generated, locale, "output")) {
         greeting = generated;
       }
     } catch (error) {

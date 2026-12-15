@@ -75,7 +75,7 @@ npm run check:launch -- --base-url=https://your-preview.example.com
 
 ## Launch security rollout
 
-For the optional shared pet, apply `migrations/companion_pets.sql` before deploying the pet page and account export. It requires `public.companions` and is included in both schema plans. Each profile can adopt one pet. Its keepsake in Chronicles reads the same row and never creates a chat turn or a memory.
+For Mamo, apply `migrations/companion_pets.sql` and then `migrations/mamo_journey.sql` after the memory migrations, before deploying the updated app. Both are included in the fresh and upgrade plans. If the pet table is already installed, only the second migration is needed. Each profile can adopt one silent elephant through an eligible chat invitation. The original adoption backs the chat keepsake, pet page and optional Chronicles entry. Confirmed actions update scoped memories when enabled. See [chat and memory architecture](docs/chat-memory-architecture.md#15-mamo).
 
 Before deploying the current code, apply `migrations/launch_security.sql` after
 the existing membership/Waffo migrations. It restricts browser writes to profile

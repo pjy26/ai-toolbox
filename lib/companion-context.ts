@@ -1,3 +1,4 @@
+import { mamoStatic } from "./mamo-policy";
 import OpenAI from "openai";
 import { type PersonaRhythmProfile, type PersonaType } from "@/lib/amara-persona";
 import {
@@ -668,7 +669,8 @@ export async function loadCompanionContext(
     // non-user-scoped, ephemeral mood/meta pings, or venting-hyperbole items.
     const activeRows = dedupeMemoryEntries(
       ((summaryRowsResult.data || []) as StoredSummaryRow[]).filter(
-        (row) => !row.lifecycle_state || row.lifecycle_state === "active",
+        // Confirmed pet memories have their own relevance and consent check in decideMamo.
+        (row) => row.provenance !== "pet_event" && (!row.lifecycle_state || row.lifecycle_state === "active"),
       ),
       (row) => row.summary,
       (row) =>
@@ -1095,6 +1097,7 @@ export async function loadCompanionContext(
 }
 
 export function buildCompanionMessages({
+  mamoInstruction,
   companion,
   userGender,
   profileText,
@@ -1132,6 +1135,7 @@ export function buildCompanionMessages({
   now = new Date(),
 }: {
   companion: CompanionRow;
+  mamoInstruction?: string;
   userGender: string;
   profileText: string;
   memText: string;
@@ -1194,9 +1198,10 @@ export function buildCompanionMessages({
     ? filteredSummaryResult.sessionSummary
     : sessionSummary;
   const summarySection = sessionSummaryBlock(effectiveSessionSummary, locale, sessionSummaryThroughAt, timezone);
+  const staticPrefix = `${baseStaticPrompt}\n\n${mamoStatic(locale)}`;
   const leadingSystemPrompt = summarySection
-    ? `${baseStaticPrompt}\n\n${summarySection}`
-    : baseStaticPrompt;
+    ? `${staticPrefix}\n\n${summarySection}`
+    : staticPrefix;
 
   // Cross-turn safety policy evaluation (acute crisis latch > ungrounded belief > distress > rest cue).
   const crisisState = resolveCrisisState(message, dbHistory, now);
@@ -1384,7 +1389,7 @@ export function buildCompanionMessages({
         ? null
         : (interactionHint ?? null),
     prompt_mode: promptMode,
-  })}\n\n${outputLanguageBlock(locale)}`;
+  })}${mamoInstruction ? `\n\n${mamoInstruction}` : ""}\n\n${outputLanguageBlock(locale)}`;
 
   const messages: OpenAI.ChatCompletionMessageParam[] = [{ role: "system", content: leadingSystemPrompt }];
   for (const item of withConversationTimeGaps(dbHistory, locale, now)) {

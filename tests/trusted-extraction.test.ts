@@ -41,6 +41,8 @@ test("failed persistence never delivers model text or DONE", async () => {
       attempts: 1,
       fallbackUsed: false,
       durationMs: 1,
+      firstTokenMs: null,
+      thinkingMode: "disabled",
       finishReason: "stop",
       sawReasoning: false,
       usage: null,

@@ -18,6 +18,8 @@ const directQueries = {
 } satisfies Record<string, QuerySpec>;
 
 const companionQueries = {
+  petJourney: { table: "companion_pet_journey", column: "companion_id", order: ["companion_id"] },
+  petEvents: { table: "companion_pet_events", column: "companion_id", order: ["companion_id", "id"] },
   pets: { table: "companion_pets", column: "companion_id", order: ["companion_id"] },
   companionProfiles: { table: "user_profiles", column: "companion_id", order: ["companion_id"] },
   memories: { table: "memory_summaries", column: "companion_id", order: ["id"] },

@@ -290,6 +290,8 @@ export function planMemoryMetabolism(
   const kept: MetabolizableMemoryRow[] = [];
 
   for (const row of active) {
+    // The adoption stays valid until rename, deletion or explicit forgetting.
+    if (row.provenance === "pet_event" && row.memory_key === "mamo.identity") continue;
     const clean = (row.summary || "").trim();
     if (
       !clean ||

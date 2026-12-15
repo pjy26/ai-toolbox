@@ -36,6 +36,8 @@ test("account export scopes every privileged query to the owner and excludes int
     companions: [{ id: "c1", user_id: "owner" }, { id: "c2", user_id: "other" }],
     chat_sessions: [{ id: "s1", user_id: "owner", companion_id: "c1" }, { id: "s2", user_id: "other", companion_id: "c2" }],
     chat_messages: [{ id: "m1", session_id: "s1", content: "owner message" }, { id: "m2", session_id: "s2", content: "other-secret" }],
+    companion_pet_journey: [{ companion_id: "c1", declined_at: null }, { companion_id: "c2", id: "other-secret" }],
+    companion_pet_events: [{ companion_id: "c1", kind: "pat" }, { companion_id: "c2", id: "other-secret" }],
     companion_pets: [{ companion_id: "c1", name: "Mamo" }, { companion_id: "c2", name: "other-secret" }],
     memory_summaries: [{ id: "mem1", companion_id: "c1", summary: "owner memory" }, { id: "mem2", companion_id: "c2", summary: "other-secret" }],
     memory_versions: [{ id: 1, companion_id: "c1", summary: "old owner memory" }, { id: 2, companion_id: "c2", summary: "other-secret" }],
@@ -48,6 +50,8 @@ test("account export scopes every privileged query to the owner and excludes int
   assert.equal(result.account.email, "owner@example.com");
   assert.deepEqual(result.data.companions.map((row: any) => row.id), ["c1"]);
   assert.deepEqual(result.data.chatMessages.map((row: any) => row.id), ["m1"]);
+  assert.deepEqual(result.data.petEvents, [{ companion_id: "c1", kind: "pat" }]);
+  assert.deepEqual(result.data.petJourney, [{ companion_id: "c1", declined_at: null }]);
   assert.deepEqual(result.data.pets, [{ companion_id: "c1", name: "Mamo" }]);
   assert.deepEqual(result.data.memories.map((row: any) => row.id), ["mem1"]);
   assert.deepEqual(result.data.memoryVersions.map((row: any) => row.id), [1]);

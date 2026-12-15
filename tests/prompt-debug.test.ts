@@ -87,6 +87,8 @@ test("recorder writes one row with attempts and never throws on storage failure"
       attempts: 1,
       fallbackUsed: false,
       durationMs: 1200,
+      firstTokenMs: null,
+      thinkingMode: "low",
       finishReason: "stop",
       sawReasoning: true,
       usage: null,

@@ -355,7 +355,7 @@ export async function processMemoryTurnDetailed(
           : {};
       const existingPeople = normalizePeopleList(currentProfile.important_people);
       const existingFactCandidates: ExistingFactCandidate[] = (existingFactRows.data || [])
-        .filter((x: any) => typeof x.memory_key === "string" && typeof x.summary === "string")
+        .filter((x: any) => typeof x.memory_key === "string" && !x.memory_key.startsWith("mamo.") && typeof x.summary === "string")
         .map((x: any) => ({
           key: x.memory_key as string,
           summary: x.summary as string,
@@ -452,7 +452,8 @@ export async function processMemoryTurnDetailed(
               existingFactCandidates,
               claimedKeys,
             );
-            if (claimedKeys.has(dedupedKey)) continue;
+            // Only confirmed pet actions may update the reserved Mamo memories.
+            if (dedupedKey.startsWith("mamo.") || claimedKeys.has(dedupedKey)) continue;
             claimedKeys.add(dedupedKey);
             const category = classifyMemoryCategory({ summary: fact.summary, memory_key: dedupedKey });
             const autoEventDate =
@@ -475,7 +476,7 @@ export async function processMemoryTurnDetailed(
           );
           const supersedeKeys = Array.from(
             new Set([...(extracted.supersede_keys || []), ...deterministicContradictions]),
-          ).filter((k) => !claimedKeys.has(k));
+          ).filter((k) => !k.startsWith("mamo.") && !claimedKeys.has(k));
           appliedFacts = facts.map((f) => ({
             key: f.key,
             quote: f.quote,

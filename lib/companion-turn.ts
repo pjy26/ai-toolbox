@@ -42,6 +42,9 @@ import {
   resolveTurnMaxBubbles,
 } from "@/lib/chat-reply";
 import { isPureFillerMessage } from "@/lib/memory-retrieval";
+import { loadMamoContext, mamoPresentations } from "./mamo-memory";
+import { decideMamo, formatMamoText, mamoActionForReply } from "./mamo-policy";
+import { readMamoPresentation } from "./pet";
 import { createCompanionStream } from "@/lib/companion-stream";
 import { recordProductEvent } from "@/lib/product-events";
 import { canAccessConsoleFeature } from "@/lib/access";
@@ -332,7 +335,8 @@ export async function runCompanionTurn({
       ...(ephemeralMode ? { "x-ephemeral-turn": "1" } : {}),
     };
     if (turn.state === "complete") {
-      const chunk = JSON.stringify({ choices: [{ delta: { content: turn.reply } }] });
+      const effects = await mamoPresentations(admin, userId, companion_id, [turn.reply_id]);
+      const chunk = JSON.stringify({ choices: [{ delta: { content: turn.reply } }], mamo: effects.get(turn.reply_id) });
       return new Response("data: " + chunk + "\n\ndata: [DONE]\n\n", {
         headers: { ...headers, "x-reply-message-id": turn.reply_id },
       });
@@ -430,7 +434,7 @@ export async function runCompanionTurn({
         .then((res: any) => res, () => ({ data: null, error: null }));
 
       // Load turn history + session compaction + optional dream/letter handoffs + compact residues + Premium understanding anchor + turn_seq in parallel.
-      const [{ data: history, error: historyError }, compactionState, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor, recentStreakRes, turnSeqRes] = await Promise.all([
+      const [{ data: history, error: historyError }, compactionState, dreamResult, dreamResidue, letterResult, letterResidue, understandingAnchor, recentStreakRes, turnSeqRes, mamoState] = await Promise.all([
         admin.rpc("turn_history", { p_turn: turnId, p_user: userId }),
         loadSessionCompactionState(admin, sessionId),
         dreamPromise,
@@ -460,6 +464,7 @@ export async function runCompanionTurn({
           .eq("id", turnId)
           .maybeSingle()
           .then((res: any) => res, () => ({ data: null, error: null })),
+        loadMamoContext(admin, userId, companion_id),
       ]);
       if (historyError) throw Error("History unavailable");
       const rawDbHistory = (history || []).reverse();
@@ -591,7 +596,14 @@ export async function runCompanionTurn({
       // Relationship transitions are now driven asynchronously by the Knapp 10-stage rubric engine
       // in memory-worker (no longer incremented synchronously by arousal count).
       const updates: Record<string, unknown> = { last_active_at: new Date().toISOString() };
+      const mamo = decideMamo({
+        ...effectiveTurnPolicy, stage: resolvedKnappState.stage, state: mamoState,
+        locale, memoryEnabled, message, history: rawDbHistory,
+        valence: freshEmotionState?.valence,
+        handoff: Boolean(dreamContext || letterContext), now: turnNow.getTime(),
+      });
       const messages = buildCompanionMessages({
+        mamoInstruction: mamo.instruction,
         companion: { ...companion, relationship_state: resolvedKnappState },
         userGender,
         profileText,
@@ -768,7 +780,7 @@ export async function runCompanionTurn({
         requestId,
         generate: () => generate(false),
         regenerate: () => generate(true),
-        formatReply: (text) => formatCompanionReply(text, {
+        formatReply: (text) => formatCompanionReply(formatMamoText(text, mamo, locale), {
           locale,
           maxBubbles,
           persona: companion.persona,
@@ -801,11 +813,11 @@ export async function runCompanionTurn({
           });
         },
         onPersist: async (assistantFull) => {
-          const { error } = await admin.rpc("finish_companion_turn", {
-            p_id: turnId,
-            p_lease: lease,
-            p_reply: assistantFull,
-          });
+          const action = mamoActionForReply(mamo, assistantFull);
+          const args = { p_id: turnId, p_lease: lease, p_reply: assistantFull };
+          const { data: effect, error } = action
+            ? await admin.rpc("finish_mamo_turn", { ...args, p_action: action })
+            : await admin.rpc("finish_companion_turn", args);
           if (error) throw Error("Reply persistence failed");
           await supabase.from("companions").update(updates).eq("id", companion_id);
           if (sessionRestCue) {
@@ -842,6 +854,7 @@ export async function runCompanionTurn({
               );
             });
           }
+          return readMamoPresentation({ turnId, effect });
         },
       });
 

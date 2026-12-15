@@ -7,6 +7,11 @@ import Link from "next/link";
 import { Send, User, Crown, LogOut, ChevronRight, Mail, MoonStar, EyeOff, X } from "lucide-react";
 import { formatDate, type Dream } from "@/components/amara-ui";
 import { type LetterDetail } from "@/lib/letter";
+import { AdoptionCard } from "@/components/pet/adoption-card";
+import { Mamo } from "@/components/pet/mamo";
+import { MamoEasterEgg } from "@/components/pet/mamo-easter-egg";
+import { useConsoleQuery } from "@/components/console-query";
+import type { MamoPresentation, PetResponse } from "@/lib/pet";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { normalizeChatReply, readSavedReply, replyBubbleDelay, splitChatReply } from "@/lib/chat-reply";
 import { computeInitialReplyPauseMs, planMidReplyInterruption } from "@/lib/chat-rhythm";
@@ -107,6 +112,7 @@ function ChatInner() {
   localeRef.current = locale;
   const userId = session?.user.id || null;
   const { profiles, reloadProfiles } = useCompanionSpace();
+  const { data: petState, mutate: refreshPet } = useConsoleQuery<PetResponse>("/api/pet");
   const activeProfile = profiles?.companions.find((item) => item.id === profiles.activeCompanionId);
   const params = useSearchParams();
   // Amara is a romantic companion only; the friend variant has been removed.
@@ -505,7 +511,7 @@ function ChatInner() {
     }
     if (followBottomRef.current) element.scrollTop = element.scrollHeight;
   // Async suggestions change the viewport height after the first history paint.
-  }, [messages, suggestions.length, suggestionLatch.latched]);
+  }, [messages, suggestions.length, suggestionLatch.latched, petState?.invite_turn_id, petState?.pet]);
 
   /**
    * Reveal companion replies bubble-by-bubble with a configurable 800-2500ms initial
@@ -513,7 +519,7 @@ function ChatInner() {
    */
   function revealReplyBubbles(
     text: string,
-    server: { id?: string; turnId?: string; created_at: string; elapsedMs?: number },
+    server: { id?: string; turnId?: string; created_at: string; elapsedMs?: number; mamo?: MamoPresentation },
     runId: number,
     existingLocalId?: string,
   ) {
@@ -531,6 +537,7 @@ function ChatInner() {
     const upsert = (content: string, typing: boolean) => {
       const nextMessage: Message = {
         id: server.id,
+        mamo: typing ? undefined : server.mamo,
         localId,
         role: "assistant",
         content,
@@ -597,7 +604,7 @@ function ChatInner() {
           }
           setMessages((current) => current.map((item) => (
             item.localId === localId
-              ? { ...item, content: hasMoreBubbles ? shown : fullText, typing: hasMoreBubbles }
+              ? { ...item, content: hasMoreBubbles ? shown : fullText, typing: hasMoreBubbles, mamo: hasMoreBubbles ? undefined : server.mamo }
               : item
           )));
           nextIndex += 1;
@@ -755,13 +762,14 @@ function ChatInner() {
 
     const deliverSavedReply = (
       savedReply: string,
-      meta: { sessionId?: string | null; userMessageId?: string; replyId?: string },
+      meta: { sessionId?: string | null; userMessageId?: string; replyId?: string; mamo?: MamoPresentation },
     ) => {
       if (meta.sessionId) {
         setSessionId(meta.sessionId);
         sessionIdRef.current = meta.sessionId;
         rememberTurn?.(meta.sessionId);
       }
+      if (meta.mamo?.effect === "invite" || petState?.invite_turn_id) void refreshPet();
       const replyIso = new Date().toISOString();
       setMessages((current) => {
         let foundUser = false;
@@ -785,6 +793,7 @@ function ChatInner() {
         savedReply,
         {
           id: meta.replyId,
+          mamo: meta.mamo,
           turnId,
           created_at: replyIso,
           elapsedMs: Date.now() - requestStartedAt,
@@ -934,10 +943,13 @@ function ChatInner() {
       }
       // Persistence and output review complete before this stream arrives. Pop
       // each saved bubble with a natural typing pause instead of a typewriter.
-      const savedReply = await readSavedReply(response, chatCopy[requestLocale].networkError);
+      let mamo: MamoPresentation | undefined;
+      const savedReply = await readSavedReply(response, chatCopy[requestLocale].networkError, undefined,
+        event => { mamo = event; });
       if (!isCurrentCompanion(runId, companionId)) return;
 
       deliverSavedReply(savedReply, {
+        mamo,
         sessionId: sid,
         userMessageId: response.headers.get("x-user-message-id") || undefined,
         replyId: response.headers.get("x-reply-message-id") || undefined,
@@ -997,7 +1009,7 @@ function ChatInner() {
         }
       }
     }
-  }, [clearBurstTimer, interruptPendingReveal, isCurrentCompanion]);
+  }, [clearBurstTimer, interruptPendingReveal, isCurrentCompanion, petState?.invite_turn_id, refreshPet]);
 
   const scheduleBurstFlush = useCallback((immediate = false) => {
     clearBurstTimer();
@@ -1190,7 +1202,7 @@ function ChatInner() {
     );
   }
 
-  if (initLoading) return <ChatLoading />;
+  if (initLoading) return <ChatLoading surprise={Boolean(petState && !petState.pet && !petState.declined)} />;
 
   return (
     <div className="relative flex h-screen h-[100dvh] min-w-0 flex-col overflow-hidden" style={{ background: "#F8F5EF" }}>
@@ -1327,6 +1339,12 @@ function ChatInner() {
                         </p>
                       </div>
                     ))}
+                    {!isUser && !showTyping && msg.mamo && companion && (
+                      msg.mamo.effect === "invite"
+                        ? <AdoptionCard companionId={companion.id} turnId={msg.mamo.turnId}
+                            active={!ephemeralMode && entryIndex === timelineEntries.length - 1} />
+                        : petState?.pet && <Mamo pose={msg.mamo.effect} className="w-[76px] text-brand" />
+                    )}
                     {showTyping && (
                       <div
                         className="flex h-10 w-fit items-center gap-1.5 rounded-[18px] rounded-bl-[5px] border border-[#E5DDD1] bg-[#FFFDF8] px-4 shadow-[0_1px_2px_rgba(91,65,47,0.04)] motion-reduce:!animate-none"
@@ -1815,10 +1833,11 @@ function Paywall({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ChatLoading() {
+function ChatLoading({ surprise = false }: { surprise?: boolean }) {
   const { locale } = useLocale();
   return (
     <div className="relative flex h-screen h-[100dvh] min-w-0 flex-col overflow-hidden" style={{ background: "#F8F5EF" }} aria-busy="true">
+      {surprise && <MamoEasterEgg variant="peek" />}
       <p className="sr-only" role="status">{chatCopy[locale].approaching}</p>
       <div className="flex h-full min-h-0 flex-col animate-pulse motion-reduce:!animate-none" aria-hidden="true">
         <header className="shrink-0 border-b border-[#DED7CC]/80 px-3 pb-3 pt-[max(10px,env(safe-area-inset-top))] sm:px-5 sm:pt-3" style={{ background: "rgba(248,245,239,0.82)", backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" }}>

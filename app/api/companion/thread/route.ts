@@ -1,3 +1,4 @@
+import { mamoPresentations } from "@/lib/mamo-memory";
 import { NextResponse } from "next/server";
 import { getAuthUser, getMembershipStatus } from "@/lib/auth";
 import { canAccessConsoleFeature } from "@/lib/access";
@@ -76,7 +77,10 @@ export async function GET(req: Request) {
 
   const descending = Array.isArray(pageResult.data) ? pageResult.data : [];
   const hasMore = descending.length > limit;
-  const messages = descending.slice(0, limit).reverse();
+  const page = descending.slice(0, limit).reverse();
+  const effects = await mamoPresentations(admin, user.id, companionId,
+    page.filter(row => row.role === "assistant").map(row => row.id));
+  const messages = page.map(row => effects.has(row.id) ? { ...row, mamo: effects.get(row.id) } : row);
   const state = stateResult.data as {
     has_messages?: boolean;
     last_message?: {

@@ -97,9 +97,10 @@ POST /api/companion
 
 ```
 [0] system  静态提示词 buildLoverStaticPrompt()
+            + mamoStatic(locale) 固定物种和静默互动规则
             + 过往对话摘要 sessionSummaryBlock()（有压缩时才带）
 [1..n]      历史消息（压缩之后剩下的原文，带时间间隔标记 withConversationTimeGaps）
-[n+1] system 动态状态 buildLoverStatePrompt() + 输出语言说明
+[n+1] system 动态状态 buildLoverStatePrompt() + 本轮 Mamo 权限和相关事实 + 输出语言说明
 [n+2] user   本条用户消息
 ```
 
@@ -370,6 +371,14 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 
 ---
 
+### Mamo 的默认参数
+
+| 参数 | 位置 | 默认值 |
+|---|---|---|
+| 情境参考 | `lib/mamo-policy.ts` | 最近 2 小时内末 6 条历史消息，另保留现有跨轮危机判定 |
+| 主动出现限制 | 同上 | 最近情绪 valence ≤ -0.35 暂停，已拒绝时只接受用户明确重开 |
+| 附加数据读取上限 | `lib/mamo-memory.ts` | 800 ms，失败时不展示新卡片，保留普通对话和回放 |
+
 ## 11. 主要数据表
 
 | 表 | 用途 |
@@ -433,3 +442,17 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 - `all`：记录所有人，**仅限非生产环境**；生产环境里会自动降级为 `admin`
 
 无痕倾诉的对话永远不记录。记录失败只会打一条警告，不会影响聊天。
+
+## 15. Mamo
+
+**安装**　按 `migrations/install-order.json` 先执行 `companion_pets.sql`，后执行 `mamo_journey.sql`。已有前者的实例只需追加后者。迁移按原领养时间和用户时区确定本地日期，保留旧昵称及手记设置。已标记的旧记录不会反复补写。数据库先于应用上线，旧版直接领养入口会失效。
+
+**触发**　`runCompanionTurn` 并行加载 `mamo_context`，将当前 Knapp 阶段、情绪、安全策略和已隔离的最近聊天交给 `decideMamo`。初识只回应用户的发现，探索期可在相关闲聊中提起一次，深化、融合和联结期在明确兴趣下才可邀请。危机、倾诉、低落、疏离、无痕和任务场景均让出空间。当前对话或近期倾诉有风险时只温和回应主动提问。点击推迟或在话题内明确拒绝会留下持久选择，只有用户明确要求领养才重开。没有新的 LLM 请求或关系加分。
+
+**下发**　固定规则在首条 system 的摘要之前。昵称、互动和当轮权限仅进历史之后的动态 system。模型只生成 Amara 正文，服务端对候选正文做清理和邀请判断。审核通过后，涉及状态变更的轮次通过 `finish_mamo_turn` 在同一事务中调用原 `finish_companion_turn` 并写入 `chat_turns.mamo_effect`。普通轮次继续使用原 RPC。SSE 在 DONE 前发送可选的 `mamo: {turnId, effect}` 事件，聊天正文、历史摘要和模型输入中没有控制标签。重试和历史分页按 assistant 消息 ID 批量恢复事件。前端只在最后一个气泡展示完后显示取名卡，过期、被打断、被拒绝的邀请不能用于领养。
+
+**操作**　`/api/pet?companion_id=…` 按登录用户校验档案。POST 的 adopt / decline 需要有效的 turn_id，领养另外提供 nickname。pat / nap / wake / letter 使用 event_id 幂等写入。PATCH 保留原 name 和 show_in_chronicles 两种修改，DELETE 删除领养、关联事件及自动宠物记忆，保留聊天。前端共享按账号、档案和会员隔离的 SWR 缓存。只有已领养的档案显示导航和宠物页。聊天与宠物页的 The Day We Met Mamo 共用原记录，关系手记额外要求对应会员权限和展示开关。
+
+**记忆**　固定物种名 Mamo 和专属昵称 `companion_pets.name` 分开。服务端的 `change_mamo` 锁定档案，事务内更新 `companion_pet_journey`、领养记录、`companion_pet_events` 与现有 `memory_summaries`。只有确认的操作能写入来源为 pet_event 的 `mamo.identity`（语义）和 `mamo.play`（情节）。改名归档旧版本，保留领养日，相同日期连续相同动作只留一条有效摘要。记忆关闭时只保留管理宠物所需的状态，不记录互动事件或写入新摘要。无痕轮次不会变更旅程。撤回身份记忆后不会自动从管理页重新导入。通用事实提取继续执行原文证据、风险、撤回和用户归属检查。
+
+回归入口为 `tests/mamo.test.ts`、`tests/mamo-sql.test.cjs`、`tests/pet.test.ts` 和 `tests/account-export.test.ts`。

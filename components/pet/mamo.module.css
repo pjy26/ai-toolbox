@@ -49,3 +49,36 @@
   40%, 65% { opacity: 1; }
   to { transform: translate(5px,-10px); opacity: .24; }
 }
+
+.logoEar, .peek { display: none; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .logoEar {
+    display: block;
+    position: absolute;
+    top: calc(50% - 11px);
+    left: -4px;
+    width: 11px;
+    color: #9e4323;
+    transform-origin: top right;
+    animation: perk 2.8s ease-in-out 1.3s both;
+  }
+  .peek {
+    display: block;
+    position: absolute;
+    top: 35%;
+    left: 0;
+    z-index: 1;
+    animation: peek 2s ease-in-out both;
+  }
+}
+@keyframes perk {
+  0%, 100% { transform: scale(.1); opacity: 0; }
+  22%, 72% { transform: scale(1); opacity: 1; }
+  38%, 60% { transform: rotate(19deg); }
+  49% { transform: rotate(-8deg); }
+}
+@keyframes peek {
+  0%, 100% { transform: translateX(-105%) rotate(0); }
+  30%, 68% { transform: translateX(-35%) rotate(18deg); }
+  50% { transform: translateX(-32%) rotate(14deg); }
+}

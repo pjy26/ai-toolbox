@@ -1,3 +1,4 @@
+import { mentionsMamo } from "@/lib/mamo-policy";
 import { NextResponse } from "next/server";
 import { getAuthUser, getMembershipStatus } from "@/lib/auth";
 import { scanWaffoContent } from "@/lib/content-safety";
@@ -78,7 +79,7 @@ export async function GET(req: Request) {
         return Boolean(await scanWaffoContent(text, requestedLocale, "output"));
       },
     });
-    return json(result);
+    return json({ suggestions: result.suggestions.filter(item => !mentionsMamo(item.text)) });
   } catch (error) {
     if (error instanceof CompanionSuggestionsNotFoundError) {
       return json({ error: "陪伴角色不存在" }, 404);

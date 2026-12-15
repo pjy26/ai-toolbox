@@ -400,7 +400,6 @@ test("Distress cue encourages gentle check-in on ongoing burdens, Day-1 Chronicl
     persona: "gentle",
     companion_gender: "女",
     nickname: "小晚",
-    companion_name: "Amara",
     current_time: "2026-12-11 Friday",
     last_chat_context: "刚刚聊过",
     emotion_state: null,

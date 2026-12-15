@@ -1,6 +1,7 @@
 export const CHAT_TIME_CLUSTER_MS = 5 * 60 * 1000;
 
 export type ChatTimelineMessage = {
+  mamo?: import("./pet").MamoPresentation;
   id?: string;
   localId: string;
   role: "user" | "assistant";

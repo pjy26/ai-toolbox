@@ -1,3 +1,4 @@
+import { readMamoPresentation, type MamoPresentation } from "./pet";
 import { memoryTextSimilarity, normalizeMemoryText } from "./memory-reliability";
 import { getChatRhythmConfig, type ArchMode } from "./amara-config";
 import {
@@ -312,6 +313,7 @@ export async function readSavedReply(
   response: Response,
   fallback: string,
   onChunk?: (delta: string, fullText: string) => void,
+  onMamo?: (mamo: MamoPresentation) => void,
 ): Promise<string> {
   let text = "";
   let sawDone = false;
@@ -325,6 +327,8 @@ export async function readSavedReply(
     }
     const event = JSON.parse(raw);
     if (event.error) throw Error(event.error);
+    const mamo = readMamoPresentation(event.mamo);
+    if (mamo) onMamo?.(mamo);
     const delta = event.choices?.[0]?.delta?.content || "";
     if (delta) {
       text += delta;

@@ -6,6 +6,9 @@ import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useEffect, useState } from "react";
 import { ArrowRight, BookOpen, Check, CloudMoon, Home, LockKeyhole, Mail, Menu, MessageCircle, Network, PawPrint, Settings, Sparkles, UsersRound, X } from "lucide-react";
 import { PageLoader } from "@/components/amara-ui";
+import { MamoEasterEgg } from "@/components/pet/mamo-easter-egg";
+import { useConsoleQuery } from "@/components/console-query";
+import type { PetResponse } from "@/lib/pet";
 import { AmaraLogo } from "@/components/amara-brand";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { useMembership } from "@/components/membership-provider";
@@ -41,10 +44,11 @@ const mobileLabels = {
   zh: { chat: "对话", today: "今天", about: "记忆", people: "人物", moments: "手记", pet: "宠物", dreams: "梦境", letters: "信件", insights: "关于你", settings: "设置" },
 };
 
-function Wordmark() {
+function Wordmark({ surprise = false }: { surprise?: boolean }) {
   return (
-    <Link href="/app" className="inline-flex min-h-10 items-center" aria-label="Amara home">
+    <Link href="/app" className="relative inline-flex min-h-10 items-center" aria-label="Amara home">
       <AmaraLogo height={26} decorative />
+      {surprise && <MamoEasterEgg variant="ear" />}
     </Link>
   );
 }
@@ -59,6 +63,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { session, isLoading } = useSessionContext();
   const { locale } = useLocale();
   const membership = useMembership();
+  const { data: petState } = useConsoleQuery<PetResponse>("/api/pet");
+  const surprise = Boolean(petState && !petState.pet && !petState.declined);
   const copy = consoleCopy[locale];
   const relationship = relationshipCopy[locale];
   const [unreadLetters, setUnreadLetters] = useState(false);
@@ -126,7 +132,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   // Hide unpurchasable Premium route from primary nav for non-Premium accounts
-  const visibleNavigation = navigation.filter((item) => item.key !== "insights" || membership.tier === "premium");
+  const visibleNavigation = navigation.filter((item) =>
+    (item.key !== "pet" || Boolean(petState?.pet)) &&
+    (item.key !== "insights" || membership.tier === "premium"));
 
   const labelFor = (item: NavItem, mobile: boolean) => {
     if (mobile) return mobileLabels[locale][item.key];
@@ -174,7 +182,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col overflow-y-auto border-r border-[#ded7cc] bg-[#f3eee6] px-5 py-8 md:flex">
-        <Wordmark />
+        <Wordmark surprise={surprise} />
         <nav className="mt-8 space-y-1" aria-label="Main navigation">{visibleNavigation.map((item) => renderLink(item))}</nav>
         <div className="mt-auto pt-6">
           {membership.tier === "free" && (
@@ -190,7 +198,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <header className="flex h-16 items-center justify-between border-b border-[#ded7cc] bg-[#f8f5ef] px-5 md:hidden">
-        <Wordmark />
+        <Wordmark surprise={surprise} />
         <LocaleToggle className="!min-h-9 !px-1 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />
       </header>
 

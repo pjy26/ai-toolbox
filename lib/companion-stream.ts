@@ -1,5 +1,6 @@
 import { contentSafetyMessage, contentSafetyUnavailableMessage, type ContentReview } from "@/lib/content-safety";
 import type { CompanionGenerationResult } from "@/lib/companion-model";
+import type { MamoPresentation } from "./pet";
 import { normalizeChatReply } from "@/lib/chat-reply";
 
 const KNOWN_MODEL_ERROR_CODES = new Set([
@@ -28,7 +29,7 @@ interface CompanionStreamOptions {
   /** Soft catchphrase repeat check: tries regenerating once, falls back cleanly on timeout/soft-repeat instead of failing the turn. */
   isSoftRepeated?: (text: string) => boolean;
   review: (text: string) => Promise<ContentReview>;
-  onPersist: (text: string) => Promise<void>;
+  onPersist: (text: string) => Promise<void | MamoPresentation>;
   onError?: (reason: string) => Promise<void>;
   heartbeatIntervalMs?: number;
 }
@@ -142,11 +143,12 @@ export function createCompanionStream({
         }
 
         phase = "persist";
-        await onPersist(assistantFull);
+        const mamo = await onPersist(assistantFull);
         stopHeartbeat();
         for (let offset = 0; offset < assistantFull.length; offset += 24) {
           send({ choices: [{ delta: { content: assistantFull.slice(offset, offset + 24) } }] });
         }
+        if (mamo) send({ mamo });
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
       } catch (error) {

@@ -7,6 +7,8 @@ function generation(text: string) {
     attempts: 1,
     fallbackUsed: false,
     durationMs: 1,
+    firstTokenMs: null,
+    thinkingMode: "disabled" as const,
     finishReason: "stop",
     sawReasoning: false,
     usage: null,

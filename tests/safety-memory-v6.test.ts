@@ -377,6 +377,8 @@ test("P2-02: Repetition guard avoids 4-char false positives, soft-repeat degrade
       attempts: 1,
       fallbackUsed: false,
       durationMs: 10,
+      firstTokenMs: null,
+      thinkingMode: "disabled",
       finishReason: "stop",
       sawReasoning: false,
       usage: null,

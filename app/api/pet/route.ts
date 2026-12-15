@@ -1,50 +1,71 @@
 import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
-import { parsePetUpdate } from "@/lib/pet";
+import { createServerAdminClient } from "@/lib/supabase";
+import { normalizePetName, parsePetUpdate, type MamoContext, type PetResponse } from "@/lib/pet";
+import { resolveEffectiveTimeZone } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
-
-const fields = "name, adopted_at, show_in_chronicles";
+const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 function failure(status: number) {
   return NextResponse.json({ error: "Pet request failed" }, { status });
+}
+
+function response(state: MamoContext) {
+  const { pet, invite_turn_id, declined } = state;
+  return NextResponse.json({ pet, invite_turn_id, declined } satisfies PetResponse, {
+    headers: { "Cache-Control": "private, no-store" },
+  });
 }
 
 async function handlePet(req: Request) {
   const db = await createRouteHandlerClient();
   const { data: { user } } = await db.auth.getUser();
   if (!user) return failure(401);
-
-  // Pin writes to the profile shown when the user clicked, even across tabs.
   const id = new URL(req.url).searchParams.get("companion_id");
-  if (!id || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) return failure(400);
-  if (req.method !== "GET" && req.method !== "HEAD" && req.headers.get("content-type")?.split(";")[0] !== "application/json") {
-    return failure(415);
+  if (!id || !uuid.test(id)) return failure(400);
+  const admin = createServerAdminClient();
+  const scope = { p_companion: id, p_user: user.id };
+  if (req.method === "GET" || req.method === "HEAD") {
+    const { data, error } = await admin.rpc("mamo_context", scope);
+    return error ? failure(500) : data ? response(data) : failure(404);
   }
-  const owner = await db.from("companions").select("id").eq("id", id).eq("user_id", user.id).maybeSingle();
-  if (owner.error) return failure(500);
-  if (!owner.data) return failure(404);
-
-  const pets = () => db.from("companion_pets");
+  if (req.headers.get("content-type")?.split(";")[0] !== "application/json") return failure(415);
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return failure(400);
+  let action: string;
+  let name: string | null = null;
+  let show: boolean | null = null;
+  let actionId = crypto.randomUUID() as string;
   if (req.method === "DELETE") {
-    const { error } = await pets().delete().eq("companion_id", id);
-    return error ? failure(500) : NextResponse.json({ pet: null });
-  }
-  if (req.method === "PATCH") {
-    const patch = parsePetUpdate(await req.json().catch(() => null));
+    action = "delete";
+  } else if (req.method === "PATCH") {
+    const patch = parsePetUpdate(body);
     if (!patch) return failure(400);
-    const { data, error } = await pets().update(patch).eq("companion_id", id).select(fields).maybeSingle();
-    if (error) return failure(500);
-    return data ? NextResponse.json({ pet: data }) : failure(404);
+    if ("name" in patch) {
+      action = "rename";
+      name = patch.name!;
+    } else {
+      action = "visibility";
+      show = patch.show_in_chronicles;
+    }
+  } else {
+    action = body.action;
+    if (!["adopt","decline","pat","nap","wake","letter"].includes(action)) return failure(400);
+    actionId = action === "adopt" || action === "decline" ? body.turn_id : body.event_id;
+    if (typeof actionId !== "string" || !uuid.test(actionId)) return failure(400);
+    if (action === "adopt") {
+      name = normalizePetName(body.nickname);
+      if (!name) return failure(400);
+    }
   }
-  if (req.method === "POST") {
-    const { data, error } = await pets().insert({ companion_id: id }).select(fields).single();
-    if (!error) return NextResponse.json({ pet: data }, { status: 201 });
-    // A retry or a second tab must never reset the name or adoption date.
-    if (error.code !== "23505") return failure(500);
-  }
-  const { data, error } = await pets().select(fields).eq("companion_id", id).maybeSingle();
-  return error ? failure(500) : NextResponse.json({ pet: data });
+  const { data: prefs } = await db.from("user_settings").select("timezone,locale").eq("user_id",user.id).maybeSingle();
+  const { data, error } = await admin.rpc("change_mamo", {
+    ...scope, p_action: action, p_id: actionId, p_name: name, p_show: show,
+    p_timezone: resolveEffectiveTimeZone(prefs?.timezone, body.timezone),
+    p_locale: (body.locale ?? prefs?.locale) === "zh" ? "zh" : "en",
+  });
+  return error ? failure(500) : data ? response(data) : failure(409);
 }
 
 export { handlePet as GET, handlePet as POST, handlePet as PATCH, handlePet as DELETE };
