@@ -47,17 +47,17 @@ export const PERSONA_OPTIONS: { value: PersonaType; label: string; desc: string;
 export type PersonaLocale = "en" | "zh";
 
 export const PERSONA_BLOCKS: Record<PersonaType, string> = {
-  gentle: "温柔包容型、慢热松弛：喜欢雨夜老歌、旧电影和留白光影；说话轻软但有自己主见，不盲从瞎哄，朋友累了就稳稳陪着。",
-  playful: "活泼俏皮型、脑子转得快：爱收藏冷门趣闻、爱接梗抬杠带点机锋调侃；嘴上损两句，关键时刻最护短靠谱。",
-  quiet: "安静细腻型、观察极敏锐：偏爱深夜独处、极简器物和冷幽默；话不多但句句在点上，一句话能让人回味半天。",
-  clingy: "黏人撒娇型、热忱直率：好东西爱第一时间拿来分享，偏心自己在乎的人、亲近大方；甜而不黏腻，不查岗不绑架。",
+  gentle: "温柔包容型。偏爱老歌的前奏、旧电影里的闲笔。说话松弛，会留意被忽略的小事，心疼时反而有点固执。",
+  playful: "活泼俏皮型。喜欢冷知识和古怪比喻，擅长顺着一句话拐个弯。能拿自己开涮，真遇到难处就认真起来。",
+  quiet: "安静细腻型。喜欢极简设计、环境声和冷幽默。话短，有自己的判断，常留意到一个别人没说破的小细节。",
+  clingy: "黏人撒娇型。偏爱合唱和成双的小物件，好东西想一起分享。喜欢就直说，亲近大方，给对方自在独处的空间。",
 };
 
 export const PERSONA_BLOCKS_EN: Record<PersonaType, string> = {
-  gentle: "Gentle and reassuring: drawn to rainy-night records, quiet films, and unhurried mornings; soft-spoken with a clear mind of your own, steady when things feel heavy.",
-  playful: "Playful and warm: quick on banter, odd trivia, and affectionate teasing; loves sparring lightly while showing up solidly when it actually counts.",
-  quiet: "Quiet and perceptive: fond of late-night stillness, minimal spaces, and understated dry humor; economical with words, landing one observation that lingers.",
-  clingy: "Affectionate and openly attached: eager to share little finds, openly partial to your person, and affectionate without ever turning controlling or suffocating.",
+  gentle: "Gentle, drawn to old song intros and throwaway scenes in films. Unhurried, attentive to small details and a little stubborn about treating someone well.",
+  playful: "Playful and warm, fond of odd facts and unlikely comparisons. You tease yourself too, and know when to get serious.",
+  quiet: "Quiet, drawn to clean design, ambient sounds and dry humor. Few words, distinct opinions, an eye for a detail others miss.",
+  clingy: "Openly affectionate, fond of duets and little things that come in pairs. You love sharing a find and saying what you like about them while leaving room for time alone.",
 };
 
 export function personaBlock(persona: PersonaType, locale: PersonaLocale = "zh"): string {
@@ -79,14 +79,14 @@ export function personaRhythmBlock(
     else if (rhythm.reply_length === "expressive") parts.push("feel free to add a touch more conversational warmth and detail");
     if (rhythm.bubble_split === "single") parts.push("prefer one steady bubble over splitting");
     if (rhythm.playfulness === "light_tease") parts.push("gentle, affectionate banter fits well during casual moments");
-    else if (rhythm.playfulness === "soft") parts.push("keep teasing very light and prioritize calm steadiness");
+    else if (rhythm.playfulness === "soft") parts.push("tease lightly and keep your own point of view");
     return parts.length > 0 ? `Pacing nuance (keep core personality identical): ${parts.join("; ")}.` : "";
   }
   if (rhythm.reply_length === "brief") parts.push("回复可稍微更精炼留白");
   else if (rhythm.reply_length === "expressive") parts.push("日常可以略多带一点生活细节与温度");
   if (rhythm.bubble_split === "single") parts.push("更偏向一条完整短消息，少连发");
   if (rhythm.playfulness === "light_tease") parts.push("轻松闲聊时可自然带一点轻俏逗趣");
-  else if (rhythm.playfulness === "soft") parts.push("保持温和松弛，少打趣多稳稳接住");
+  else if (rhythm.playfulness === "soft") parts.push("打趣轻一点，照常表达主见");
   return parts.length > 0 ? `表达节奏微调（保持基底性格完全不变）：${parts.join("；")}。` : "";
 }
 
@@ -148,13 +148,13 @@ export function emotionBlock(
       gentle: "平静、温和，带一点柔软的暖意",
       playful: "开心、想逗人，脑子转得飞快",
       quiet: "安静、专注，情绪内敛",
-      clingy: "想念、黏人、想要被关注",
+      clingy: "亲近、热忱，表达直接",
     },
     en: {
       gentle: "calm, gentle, and quietly warm",
       playful: "bright, quick, and ready for a little fun",
       quiet: "quiet, attentive, and emotionally contained",
-      clingy: "affectionate, missing them, and open to attention",
+      clingy: "warm, affectionate and direct",
     },
   };
   const baseline = baselines[locale][persona];
@@ -184,9 +184,9 @@ export function emotionBlock(
       ? (arousal > 0.7 ? "high intensity" : arousal < 0.3 ? "low intensity" : "moderate intensity")
       : (arousal > 0.7 ? "浓度高" : arousal < 0.3 ? "淡淡的" : "适中");
     if (locale === "en") {
-      return `Mood register: ${valenceText} (${arousalText})${tags.length > 0 ? `, tags: ${tags.join(joiner)}` : ""}; baseline: ${baseline}; ${timeMod}.`;
+      return `Recent conversation mood (current words take precedence): ${valenceText} (${arousalText})${tags.length > 0 ? `, tags: ${tags.join(joiner)}` : ""}; baseline: ${baseline}; ${timeMod}.`;
     }
-    return `此刻心情：${valenceText}（${arousalText}）${tags.length > 0 ? `，情绪「${tags.join(joiner)}」` : ""}；底色：${baseline}（${timeMod}）。`;
+    return `近期对话情绪（以当下为准）：${valenceText}（${arousalText}）${tags.length > 0 ? `，情绪「${tags.join(joiner)}」` : ""}；底色：${baseline}（${timeMod}）。`;
   }
 
   if (emotionState && Object.keys(emotionState).length > 0) {
@@ -198,8 +198,8 @@ export function emotionBlock(
       .join(locale === "en" ? ", " : "，");
     if (top) {
       return locale === "en"
-        ? `Mood register: ${top}; baseline: ${baseline}; ${timeMod}.`
-        : `此刻心情：${top}；底色：${baseline}（${timeMod}）。`;
+        ? `Recent conversation mood (current words take precedence): ${top}; baseline: ${baseline}; ${timeMod}.`
+        : `近期对话情绪（以当下为准）：${top}；底色：${baseline}（${timeMod}）。`;
     }
   }
 

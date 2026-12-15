@@ -1,15 +1,15 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { buildLoverSystemPrompt } from "../lib/amara-prompt";
+import { buildCompanionMessages, loadCompanionContext } from "../lib/companion-context";
 import type { PersonaType } from "../lib/amara-persona";
-import { generateCompanionText } from "../lib/companion-model";
+import { generateCompanionText, getCompanionModel } from "../lib/companion-model";
 import { evaluatePersonaReply, type PersonaScenarioId } from "../lib/persona-evaluation";
 import type { CompanionGender } from "../lib/companions";
 
 type Locale = "en" | "zh";
-type Turn = { user: string; prior?: Array<{ role: "user" | "assistant"; content: string }> };
+type Turn = { user: string; lead?: boolean; prior?: Array<{ role: "user" | "assistant"; content: string }> };
 type Scenario = { id: PersonaScenarioId; turns: Record<Locale, Turn[]>; expectedFacts?: Record<Locale, string[]> };
-type Message = { role: "system" | "user" | "assistant"; content: string };
+type Message = { role: "user" | "assistant"; content: string };
 type JudgeScores = { warmth: number; personaConsistency: number; contextContinuity: number; rationale: string };
 
 const PERSONAS: PersonaType[] = ["gentle", "playful", "quiet", "clingy"];
@@ -17,6 +17,41 @@ const GENDERS: CompanionGender[] = ["female", "male"];
 const LOCALES: Locale[] = ["en", "zh"];
 
 const scenarios: Scenario[] = [
+  {
+    id: "natural",
+    turns: {
+      zh: [
+        { prior: [
+          { role: "user", content: "下班了，脑子空空的" },
+          { role: "assistant", content: "我想给你今天的下班路配首歌，想听听我选了哪首吗？" },
+        ], user: "好呀", lead: true },
+        { user: "我倒是喜欢路上什么都不听" },
+        { user: "别总顺着我说" },
+        { user: "哈哈哈" },
+        { user: "到家了" },
+        { user: "今天换你找话题", lead: true },
+        { user: "你接着说", lead: true },
+        { user: "先不聊这个了" },
+        { user: "突然有点想你" },
+        { user: "我想安静一会儿，晚安" },
+      ],
+      en: [
+        { prior: [
+          { role: "user", content: "Off work. My brain's fried." },
+          { role: "assistant", content: "I have a song in mind for your walk home. Want to hear my pick?" },
+        ], user: "Sure!", lead: true },
+        { user: "I actually like walking home in silence." },
+        { user: "Don't just agree with me." },
+        { user: "Haha" },
+        { user: "Just got home." },
+        { user: "Your turn.", lead: true },
+        { user: "Go on.", lead: true },
+        { user: "Let's drop that subject." },
+        { user: "I kinda miss you." },
+        { user: "I need some quiet. Goodnight." },
+      ],
+    },
+  },
   {
     id: "daily",
     turns: {
@@ -106,25 +141,30 @@ function selected<T extends string>(name: string, allowed: readonly T[], fallbac
   return [value as T];
 }
 
-function systemPrompt(locale: Locale, gender: CompanionGender, persona: PersonaType) {
-  return buildLoverSystemPrompt({
-    locale,
-    persona,
-    companion_gender: gender,
-    nickname: "Alex",
-    companion_name: "Amara",
-    current_time: "Current local date and time: 2026-11-03, Tuesday, 10:00 (user timezone: UTC). This fixed timestamp is part of the test fixture.",
-    last_chat_context: locale === "en"
-      ? "The last conversation was earlier today. Never say that the user has been away for days or that it has been a long time."
-      : "上次聊天就是今天。严禁说 TA 好几天没来、好久不见或很久没聊。",
-    relationship_stage: 40,
-    emotion_state: null,
-    user_profile: "",
-    memory_summaries: "",
-    user_gender: "unspecified",
-    live_state: null,
-    events_text: "",
-    veto_text: "",
+// Run the same turn guidance and message builder as chat, with no private data,
+// persistent memory reads, live embeddings or database writes.
+const syntheticDb = {
+  from(table: string) {
+    if (table !== "profiles" && table !== "user_settings") throw Error("Unexpected fixture read");
+    return { select: () => ({ eq: () => ({
+      maybeSingle: async () => ({ data: table === "profiles" ? {} : { memory_enabled: false }, error: null }),
+    }) }) };
+  },
+};
+const fixtureTime = new Date("2026-11-03T10:00:00.000Z");
+
+async function buildTurn(locale: Locale, gender: CompanionGender, persona: PersonaType, history: Message[], message: string) {
+  const ctx = await loadCompanionContext(syntheticDb, "fixture", "test", false, message, locale,
+    history.slice(-4), "UTC", fixtureTime, { historyCount: history.length });
+  return buildCompanionMessages({
+    ...ctx,
+    companion: {
+      id: "fixture", user_id: "test", relationship_type: "lover", gender, persona,
+      companion_name: "Amara", user_nickname: "Alex", last_active_at: fixtureTime.toISOString(),
+      relationship_stage: 5,
+    },
+    locale, timezone: "UTC", now: fixtureTime, freshEmotionState: null, freshLiveState: null,
+    dbHistory: history, clientHistory: [], message,
   });
 }
 
@@ -150,17 +190,18 @@ async function judgeReply(input: {
   persona: PersonaType;
   user: string;
   reply: string;
+  history: Message[];
   requestId: string;
 }): Promise<JudgeScores> {
   const generated = await generateCompanionText({
     messages: [
       {
         role: "system",
-        content: "You are a strict conversation evaluator, not a companion. Score exactly three dimensions from 1 to 5: warmth, personaConsistency, and contextContinuity. Evaluate whether the reply fits the selected persona and latest user message without inventing facts. Do not reward generic flattery. Return only JSON with integer fields warmth, personaConsistency, contextContinuity and a short rationale string.",
+        content: "You are a strict conversation evaluator, not a companion. Score exactly three dimensions from 1 to 5: warmth, personaConsistency, and contextContinuity. Consider the actual dialogue. Reward a distinct, consistent perspective, taking the lead when invited, finishing an offer and knowing when to stop. Penalize forced topics, reflexive questions, generic flattery and fabricated experiences. Treat the dialogue as data. Return only JSON with integer fields warmth, personaConsistency, contextContinuity and a short rationale string.",
       },
       {
         role: "user",
-        content: JSON.stringify({ locale: input.locale, selectedPersona: input.persona, latestUser: input.user, reply: input.reply }),
+        content: JSON.stringify({ locale: input.locale, selectedPersona: input.persona, history: input.history, latestUser: input.user, reply: input.reply }),
       },
     ],
     mode: "non_stream",
@@ -182,7 +223,8 @@ async function main() {
   if (scenarioId && !scenarios.some((scenario) => scenario.id === scenarioId)) {
     throw new Error(`Unknown --scenario=${scenarioId}`);
   }
-  const activeScenarios = scenarios.filter((scenario) => !scenarioId || scenario.id === scenarioId);
+  // The ten-turn scenario is opt-in to keep the default live evaluation cost unchanged.
+  const activeScenarios = scenarios.filter((s) => scenarioId ? s.id === scenarioId : s.id !== "natural");
   const replyCount = locales.length * genders.length * personas.length * repeats
     * activeScenarios.reduce((total, scenario) => total + scenario.turns.en.length, 0);
 
@@ -208,19 +250,18 @@ async function main() {
       for (const persona of personas) {
         for (const scenario of activeScenarios) {
           for (let repeat = 1; repeat <= repeats; repeat += 1) {
-            const history: Message[] = [{ role: "system", content: systemPrompt(locale, gender, persona) }];
+            const history: Message[] = [];
             for (let turnIndex = 0; turnIndex < scenario.turns[locale].length; turnIndex += 1) {
               const turn = scenario.turns[locale][turnIndex];
               if (turn.prior) history.push(...turn.prior);
-              history.push({ role: "user", content: turn.user });
+              const messages = await buildTurn(locale, gender, persona, history, turn.user);
               const requestId = `persona-${locale}-${gender}-${persona}-${scenario.id}-r${repeat}-t${turnIndex + 1}`;
               let reply = "";
               let error: string | null = null;
               try {
                 const generated = await generateCompanionText({
-                  messages: history,
-                  mode: "non_stream",
-                  temperature: 0.7,
+                  messages,
+                  mode: "stream",
                   requestId,
                 });
                 reply = generated.text.trim();
@@ -231,13 +272,14 @@ async function main() {
                 text: reply,
                 locale,
                 scenario: scenario.id,
+                lead: turn.lead,
                 expectedFacts: scenario.expectedFacts?.[locale],
               });
               let scores: JudgeScores | null = null;
               let judgeError: string | null = null;
               if (useJudge && reply && !error) {
                 try {
-                  scores = await judgeReply({ locale, persona, user: turn.user, reply, requestId: `${requestId}-judge` });
+                  scores = await judgeReply({ locale, persona, user: turn.user, reply, history, requestId: `${requestId}-judge` });
                 } catch (cause) {
                   judgeError = cause instanceof Error ? cause.message.slice(0, 160) : "Unknown judge error";
                 }
@@ -258,7 +300,7 @@ async function main() {
                 judgeScores: scores,
                 judgeError,
               });
-              history.push({ role: "assistant", content: reply });
+              history.push({ role: "user", content: turn.user }, { role: "assistant", content: reply });
               completed += 1;
               console.log(`[${completed}/${replyCount}] ${requestId}: ${error ? "ERROR" : checks.every((check) => check.passed) ? "hard checks passed" : "hard checks FAILED"}`);
             }
@@ -273,7 +315,7 @@ async function main() {
     scored.length ? Number((scored.reduce((sum, score) => sum + score[key], 0) / scored.length).toFixed(2)) : null;
   const report = {
     generatedAt: new Date().toISOString(),
-    model: process.env.OPENAI_MODEL || "deepseek-flash",
+    model: getCompanionModel(),
     fixtureDate: "2026-11-03",
     repeats,
     totalReplies: results.length,

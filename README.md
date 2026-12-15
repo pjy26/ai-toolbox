@@ -89,7 +89,7 @@ These are burst limits, not lifetime Free conversation quotas.
 
 ### Persona stability evaluation
 
-The synthetic runner covers both locales, both independent companion genders, all four personas, and eight scenarios: everyday conversation, tiredness, happiness, respecting refusal, AI identity, same-day time grounding, no-memory honesty, and previous-session context. It repeats cases and checks language, length, question count, identity, time, and supplied facts.
+The synthetic runner covers both locales, both companion genders, all four personas and nine scenarios. The opt-in ten-turn `natural` scenario checks how Amara follows through on an invitation, offers a view, takes the lead and respects a pause. Each turn uses the chat prompt builder with synthetic history and persistent memory disabled.
 
 ```bash
 # Preview the matrix without API calls
@@ -100,6 +100,9 @@ npx tsx scripts/persona-stability.ts --live --repeats=2
 
 # Optional model-assisted 1–5 rubric scores (additional model calls)
 npx tsx scripts/persona-stability.ts --live --repeats=2 --judge
+
+# Preview the ten-turn exchange. Add --live for generated replies.
+npx tsx scripts/persona-stability.ts --scenario=natural --locale=zh --gender=male --persona=gentle --repeats=1
 
 # Narrow a run while iterating
 npx tsx scripts/persona-stability.ts --live --locale=en --gender=female --persona=gentle --scenario=time_interval

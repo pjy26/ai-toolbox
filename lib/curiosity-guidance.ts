@@ -3,6 +3,7 @@ import {
   type InteractionDecision,
   type InteractionEvent,
 } from "./interaction-policy";
+import { CONVERSATION_GAP_MARKER_MS, type ConversationGapMessage } from "./conversation-context";
 import { isPureFillerMessage } from "./memory-retrieval";
 import { normalizeMemoryText } from "./memory-reliability";
 
@@ -26,6 +27,8 @@ import { normalizeMemoryText } from "./memory-reliability";
 
 export type ConversationAction =
   | "respond"
+  | "continue_offer"
+  | "take_turn"
   | "share_view"
   | "ask_detail"
   | "reflect"
@@ -74,7 +77,6 @@ export interface CuriosityTurnSignal {
   knownReason: null;
   boundary: "explicit_decline" | "no_probe" | null;
   consecutiveAssistantQuestions: number;
-  userShortStreak: number;
   topicShifted: boolean;
   isLowInitiativeSmallTalk: boolean;
 }
@@ -94,7 +96,7 @@ export interface CuriosityDecision {
 // =====================================================================
 
 const EXPLICIT_DECLINE_PATTERN =
-  /(?:不想聊(?:这个|这事|这些|了)?|别聊(?:这个|这事|这些)|先不(?:聊|谈|提|说)(?:这个|这事|了)?|不愿(?:意)?(?:讨论|聊|提|说)|别问(?:这个|这事|这些|了)|算了不说了|跳过这个|\b(?:don't\s+want\s+to\s+talk\s+about|rather\s+not\s+(?:talk|discuss)|skip\s+this\s+topic|let's\s+drop\s+(?:it|this)|not\s+ready\s+to\s+talk)\b)/i;
+  /(?:不想说话|别找话题|不用找话题|别硬聊|想静静|想安静一下|不想聊(?:这个|这事|这些|了)?|别聊(?:这个|这事|这些)|先不(?:聊|谈|提|说)(?:这个|这事|了)?|不愿(?:意)?(?:讨论|聊|提|说)|别问(?:这个|这事|这些|了)|算了不说了|跳过这个|\b(?:don't\s+want\s+to\s+talk|i\s+need\s+quiet|rather\s+not\s+(?:talk|discuss)|skip\s+this\s+topic|let's\s+drop\s+(?:it|this|that|the\s+(?:subject|topic))|not\s+ready\s+to\s+talk)\b)/i;
 
 const EXPLICIT_TOPIC_SHIFT_PATTERN =
   /(?:不说(?:这个|这些|那个)了|不提(?:这个|那个)了|换个话题|说点别的|聊点别的|对了[，,\s]|顺便一提|不说工作了|不说家里了|\b(?:anyway|by\s+the\s+way|changing\s+the\s+subject|on\s+another\s+note|let's\s+talk\s+about\s+something\s+else)\b)/i;
@@ -168,8 +170,60 @@ export function classifyTopicDomain(text: string): TopicDomain {
   return "general";
 }
 
+// A short "yes" only accepts an offer made by Amara in the immediately preceding turn.
+// Match the speaker as well as the action: "想听吗" and "你想说吗" have opposite roles.
+const OFFER_TO_SHARE =
+  /(?:想不想听|要听(?:听)?吗|想听(?:听|看|一下|下)?(?:这个|我[^。！？，,.!?]{0,12})?(?:吗|么|不|[?？])|要不要听|要不要我.{0,6}(?:讲|说|分享|编|选|猜|念)|我(?:来|给你|跟你|先|帮你).{0,4}(?:讲|说|分享|编|选|猜|念).{0,24}(?:好不好|好吗|吗|[?？])|\b(?:want to hear|wanna hear|shall i (?:tell|share|read|pick)|want me to (?:tell|share|read|pick)|can i (?:tell|share|read))\b)/i;
+// Resolve the last clause so "我不想说话，你讲吧" and "你讲吧，算了不聊了"
+// have different outcomes. Don't turn a bare acknowledgment into a topic.
+const ACCEPT_OFFER =
+  /^(?:嗯+|好+(?:的|呀|啊|哇|吧|嘞|哒)?|行啊?|可以呀?|来吧?|想听(?:听)?|想|听听|(?:yes|yeah|sure|ok(?:ay)?|go ahead|please)(?:,? please)?)$/i;
+const INVITE_SPEECH =
+  /^(?:(?:那|今天|这次|现在)?(?:换|轮到)?你(?:来|先)?(?:说|讲|聊)(?:说|讲|点什么|点啥|点什么好玩的)?(?:吧|啊|呀|嘛|就好|就行)?|说吧|说来听听|说说看|讲吧|talk to me|you talk|you go first)$/i;
+const INVITE_TOPIC =
+  /^(?:(?:那|今天|这次)?(?:换你了|你来吧|你定吧|你决定)|(?:今天|这次)?(?:换|轮到)?你(?:来)?(?:找个?话题|开个?头|带我聊聊)|你(?:就)?(?:没|有)什么想(?:跟|和|对)我(?:说|分享)的吗|(?:我)?不想每次都(?:得|是)?我找话题|your turn|you pick(?: a topic)?|tell me something(?: interesting)?)$/i;
+const CONTINUE_THREAD =
+  /^(?:你?(?:接着|继续)(?:说|讲)(?:吧|呀)?|然后呢|后来呢|go on|keep going|what happened next)$/i;
+const ASK_THEIR_VIEW =
+  /^(?:(?:那|换成|如果是)?你呢|你(?:自己|本人)?(?:怎么想(?:的)?|怎么看|觉得呢|会怎么选|有什么想法)|(?:你)?(?:别|不要)(?:老是|总是|总|一直|光)?(?:顺着|附和|迎合)我(?:说)?(?:啊|呀|了)?|(?:and|what about|how about) you|what do you (?:really )?think|what's your take|(?:don't|stop) (?:just )?(?:agree|agreeing) with me)$/i;
+const REACH_OUT =
+  /^(?:我?(?:突然)?(?:有点儿?|好|很|挺)?想你(?:了|啦|呀|啊)?|没事[，, ]*(?:就是|就)?想叫你一声|(?:i )?(?:kinda |really )?miss(?:ed)? you|just wanted to say hi)$/i;
+
+function lastRequest(message: string): string {
+  const text = message.trim().replace(/[。.!！~～…?？\s]+$/u, "")
+    .replace(/[，,。]\s*(?:我听着|我听|我在听|i'll listen|i'm listening)$/i, "");
+  return text.split(/[，,。！？!?\n]+/).at(-1)!.trim();
+}
+
+const OPENING_ACTIONS = {
+  continueOffer: "continue_offer",
+  continueThread: "take_turn",
+  takeTurn: "take_turn",
+  ownView: "share_view",
+  hereNow: "share_view",
+  bored: "share_view",
+  warmth: "respond",
+} as const satisfies Record<string, ConversationAction>;
+
+function conversationalOpening(message: string, history: ConversationGapMessage[]) {
+  const text = message.trim().replace(/[。.!！~～…\s]+$/u, "");
+  const request = lastRequest(message);
+  const previous = history.at(-1);
+  if (previous?.role === "assistant" && (ACCEPT_OFFER.test(text) || INVITE_SPEECH.test(request)) &&
+      OFFER_TO_SHARE.test(previous.content.slice(-100))) {
+    return "continueOffer";
+  }
+  if (CONTINUE_THREAD.test(request) && previous?.role === "assistant") return "continueThread";
+  if (ASK_THEIR_VIEW.test(request)) return "ownView";
+  if (INVITE_SPEECH.test(request) || INVITE_TOPIC.test(request)) return "takeTurn";
+  if (REACH_OUT.test(text)) return "warmth";
+  if (/^(?:我?(?:好|有点|真|太)?无聊(?:啊|了|死了)?|(?:i'm |i am )?(?:so )?bored)$/i.test(text)) return "bored";
+  if (/^(?:你?(?:现在)?在(?:干嘛|干什么|做什么|忙什么)(?:呀|呢|啊)?|what are you (?:doing|up to)(?: right now)?)$/i.test(request)) return "hereNow";
+  return null;
+}
+
 const QUESTION_MARK_PATTERN =
-  /[?？]|(?:吗|呢|还是.{1,10}|哪一?(?:个|句|种|家|所)|怎么(?:样|想|办)|是不是|有没有|为什么)[。！!\s]*$/;
+  /[?？]|(?:吗|(?:^|[，,。！!\s])(?:那)?你呢|你觉得呢|然后呢|后来呢|哪一?(?:个|句|种|家|所)|怎么(?:样|想|办)|是不是|有没有|为什么)[。！!\s]*$/;
 
 export function isAssistantQuestionMessage(content: string): boolean {
   const clean = (content || "").trim();
@@ -186,23 +240,6 @@ function countConsecutiveTrailingQuestions(
   let count = 0;
   for (let i = assistantReplies.length - 1; i >= 0; i -= 1) {
     if (isAssistantQuestionMessage(assistantReplies[i].content)) {
-      count += 1;
-    } else {
-      break;
-    }
-  }
-  return count;
-}
-
-function countTrailingShortUserTurns(
-  history: Array<{ role: string; content: string }>,
-): number {
-  const userMsgs = history
-    .filter((m) => m.role === "user" && typeof m.content === "string" && m.content.trim())
-    .slice(-3);
-  let count = 0;
-  for (let i = userMsgs.length - 1; i >= 0; i -= 1) {
-    if (Array.from(userMsgs[i].content.trim()).length <= 10) {
       count += 1;
     } else {
       break;
@@ -244,7 +281,6 @@ export function extractCuriosityTurnSignal(input: {
 
   const topicDomain = classifyTopicDomain(clean);
   const consecutiveAssistantQuestions = countConsecutiveTrailingQuestions(history);
-  const userShortStreak = countTrailingShortUserTurns(history);
 
   const lastAssistant = [...history]
     .reverse()
@@ -305,7 +341,6 @@ export function extractCuriosityTurnSignal(input: {
     knownReason: null,
     boundary,
     consecutiveAssistantQuestions,
-    userShortStreak,
     topicShifted,
     isLowInitiativeSmallTalk,
   };
@@ -440,36 +475,57 @@ export function resolveTopicFamiliarity(input: {
 
 const CURIOSITY_HINTS: Record<"zh" | "en", Record<string, string>> = {
   zh: {
-    decline: "对方表示暂不展开这个话题，顺势收住并尊重边界，不追问也不解释原因。",
+    continueThread: "TA 想听下文。把你刚才那个想法接着讲下去，带一点新内容，不重复开头或另起话题。",
+    listenInstead: "放下 TA 不想聊的事。这次 TA 想听你讲，轻松说一点自己的想法，不盘问也不催回应。",
+    continueOffer: "TA 接了你刚才的提议。把刚才想说的内容直接说出来，不再征求一次同意，别换题。",
+    ownView: "就刚才聊的说说你自己。涉及选择就说出偏爱和理由，接得上自己之前的看法，不刻意唱反调。",
+    takeTurn: "这次由你往下聊。优先顺着还没说完的细节说点自己的想法。没有现成话头，就挑一件你真有偏爱的小事直接聊，不把选题丢回去，不列菜单。",
+    bored: "可以顺着眼下的情境说个你自己的小念头，没合适的也可以陪着犯懒。别突然出题、列活动清单或追问想聊什么。",
+    warmth: "用你自己的口吻让 TA 听见这句话哪里打动了你。可以很短，别急着转题或索取回应。",
+    hereNow: "从此刻对话里你正在留意的东西说起，随口说就好。别编造线下活动，也不必反问。",
+    decline: "尊重边界，停下 TA 叫停的部分，不追问。只有 TA 明确邀请你讲别的时才顺着新方向说。",
+    noProbe: "TA 这次不想被追问。若想听你讲，直接分享看法，不反问。",
     topicBounded: "这个话题对方此前表达过克制边界，顺着当下轻接一句就好，不追问展开。",
-    topicShift: "对方换了新话题，自然跟着新话题聊，不拉回刚才那件事。",
+    topicShift: "自然跟着新话题聊。如果只说了想换话题，由你轻松起个头。不拉回刚才的事。",
     questionFatigueSpace: "最近已经连续问过几个问题，本轮不要再提问，直接稳稳接住或自然留白。",
-    questionFatigueView: "最近已经问过几个问题，本轮别再反问；可以顺口分享一点你的看法或审美，说到这儿就好。",
+    questionFatigueView: "本轮不要再提问。顺着这件事说一点你留意到的细节或自己的看法，别硬转题。一句短话也可以。",
     vulnerabilitySpace: "对方在袒露脆弱或自我怀疑，稳稳接住这份感受并主动留白，不急着分析、讲道理或追问，允许停在这里。",
     contrastReflect: "值得留意的是对方话里有一点期待与实际感受的落差；可以顺着这份落差轻轻聊一句，原因留给对方自己解释，不替对方下结论。",
-    recallMemory: "背景里有与当下自然相关的真实共同记忆，顺口时可轻轻接续一句，不生硬复述档案，也留给对方决定是否展开。",
+    recallMemory: "只在确有联系时，从记录里一件小事或共同记忆接到眼下，说出你的反应或新看法。分清是谁说的，没把握就略过。",
+    detailView: "哪处具体细节让你在意，可以就那一点讲讲你的感受，别把话题变成盘问或分析。",
     shareView: "对方在分享个人偏好或兴趣，可以先自然分享一点你自己的审美、画面感或看法，不必用提问推动对话（不虚构现实出门经历）。",
-    askDetail: "对方主动提到了一个具体细节，若顺口可只顺着这个细节轻轻好奇一句，不推断背后原因，也不必追深。",
+    askDetail: "TA 分享了一个具体细节。说说它让你想到什么，真想知道时再轻问一句。不猜背后的原因。",
     sensitiveRestraint: "这个领域目前交流较少，顺着对方刚刚说的话温和接住即可，不贸然追问隐私或原因。",
   },
   en: {
-    decline: "They signaled they do not want to go into this topic—step back warmly and leave it there without probing.",
+    continueThread: "Carry your last thought forward with a new detail. Don't repeat your opening or change subjects.",
+    listenInstead: "Drop the part they declined. They invited you to speak, so share a thought of your own without probing or asking them to respond.",
+    continueOffer: "They accepted your offer. Follow through on exactly what you offered, without another permission check or a new topic.",
+    ownView: "Answer for yourself on the current subject. When there is a choice, say which you prefer and why. Keep continuity with earlier views. No forced disagreement.",
+    takeTurn: "Take the conversational lead. Follow a live detail with your own thought, or share a small specific preference if there is no thread. Start directly without offering a menu or asking them to pick.",
+    bored: "A passing thought about this moment can be enough. It's fine to idle together. Skip the random icebreaker, list of activities or asking them to pick a topic.",
+    warmth: "Show how their words landed with you in your own voice. It can be brief. No pivot or demand for a response.",
+    hereNow: "Say what's catching your attention in this conversation right now. No invented offline activity or obligatory return question.",
+    decline: "Respect their boundary and drop the subject without probing. Only move on to another subject if they invite it.",
+    noProbe: "They don't want questions right now. If they invite your take, give it directly.",
     topicBounded: "They have a boundary around this topic—respond lightly to what they shared without probing further.",
-    topicShift: "They pivoted to a new topic—follow their lead naturally and do not pull back to the previous subject.",
+    topicShift: "Follow the new topic. If they only asked to change subjects, gently start something else yourself. Leave the old subject alone.",
     questionFatigueSpace: "Several questions have already been asked in a row—do not ask another question this turn; respond warmly and leave space.",
-    questionFatigueView: "Avoid asking another question this turn; share a brief genuine view or taste of your own and let it land.",
+    questionFatigueView: "Skip another question. A brief personal take or observation about this same moment is enough. No need to change subjects.",
     vulnerabilitySpace: "They are sharing real vulnerability—hold the feeling steadily and leave breathing room without rushing to analyze, fix, or interrogate.",
     contrastReflect: "Notice the subtle gap between expectation and how they actually feel; reflect that contrast lightly and let them explain the reason in their own words.",
-    recallMemory: "A real shared memory in background context connects naturally here—continue the thread lightly if it fits, without reciting records or pushing them to expand.",
+    recallMemory: "If a specific recorded detail genuinely fits, offer your own reaction to it now. Keep the speakers distinct and skip the callback if unsure.",
+    detailView: "Let one detail that caught your attention bring out a personal reaction. No probing or analysis.",
     shareView: "They are sharing personal taste or an interest—share a brief, genuine aesthetic or viewpoint of your own first without relying on a question (never invent real-world outings).",
-    askDetail: "They volunteered a concrete detail—if natural, show light curiosity about just that one detail without inferring deeper causes.",
+    askDetail: "Share what this particular detail brings to mind. Only ask if genuinely curious, without inventing a cause.",
     sensitiveRestraint: "This topic has little prior depth—meet what they just said gently without probing into private reasons.",
   },
 };
 
 export interface DecideCuriosityInput {
   message: string;
-  recentHistory?: Array<{ role: string; content: string }>;
+  recentHistory?: ConversationGapMessage[];
+  historyCount?: number;
   interactionDecision?: InteractionDecision | null;
   interactionEvents?: InteractionEvent[];
   activeMemorySummaries?: Array<{ summary: string; memory_key?: string | null }>;
@@ -487,9 +543,13 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
   const locale = input.locale === "en" ? "en" : "zh";
   const hints = CURIOSITY_HINTS[locale];
 
+  const nowMs = input.nowMs ?? Date.now();
+  const history = (input.recentHistory || []).filter((item) =>
+    !item.created_at || nowMs - Date.parse(item.created_at) < CONVERSATION_GAP_MARKER_MS,
+  );
   const signal = extractCuriosityTurnSignal({
     message: input.message,
-    recentHistory: input.recentHistory,
+    recentHistory: history,
     crisisMode: input.crisisMode,
     distressMode: input.distressMode,
     ephemeralMode: input.ephemeralMode,
@@ -499,13 +559,13 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
     topicDomain: signal.topicDomain,
     interactionEvents: input.interactionEvents,
     activeMemorySummaries: input.activeMemorySummaries,
-    recentHistoryCount: input.recentHistory?.length ?? 0,
+    recentHistoryCount: input.historyCount ?? input.recentHistory?.length ?? 0,
     turnSeq: input.turnSeq,
     nowMs: input.nowMs,
   });
 
-  // 1) Crisis, ephemeral, or mid-turn pure filler -> bypass completely
-  if (input.crisisMode || input.ephemeralMode || input.lightMidTurn) {
+  // 1) No curiosity cues during crisis or off-the-record turns.
+  if (input.crisisMode || input.ephemeralMode) {
     return { action: "respond", hint: null, trace: "bypass", signal, familiarity };
   }
 
@@ -514,8 +574,14 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
     return { action: "respond", hint: null, trace: "current_priority", signal, familiarity };
   }
 
-  // 3) Current-turn explicit decline -> stop expanding immediately
+  // An explicit request for us to speak can coexist with closing the previous topic.
   if (signal.intent === "decline" || signal.boundary === "explicit_decline") {
+    const request = lastRequest(input.message);
+    if (!input.distressMode && (!input.interactionDecision?.hint || input.interactionDecision.trace === "optional") &&
+        (INVITE_SPEECH.test(request) || INVITE_TOPIC.test(request) ||
+          /^(?:换个话题|说点别的|聊点别的|let's talk about something else)(?:吧)?$/i.test(request))) {
+      return { action: "take_turn", hint: hints.listenInstead, trace: "listen_instead", signal, familiarity };
+    }
     return {
       action: "give_space",
       hint: hints.decline,
@@ -523,6 +589,10 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
       signal,
       familiarity,
     };
+  }
+
+  if (signal.boundary === "no_probe" && !input.interactionDecision?.hint) {
+    return { action: "give_space", hint: hints.noProbe, trace: "no_probe", signal, familiarity };
   }
 
   // 4) User shifted topic -> follow the new topic, do not drag back
@@ -568,28 +638,29 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
     };
   }
 
-  // 7) Anti-interview question fatigue guard:
-  //    Never ask another question after >= 2 consecutive assistant questions
-  //    (or 1 question followed by a terse user reply).
-  const userMsgLen = Array.from((input.message || "").trim()).length;
-  const questionFatigue =
-    signal.consecutiveAssistantQuestions >= 2 ||
-    (signal.consecutiveAssistantQuestions >= 1 && userMsgLen <= 10 && signal.userShortStreak >= 1);
-
-  if (questionFatigue) {
-    if (signal.interestingDetail === "personal_taste" || familiarity === "preferred_share_view") {
-      return {
-        action: "share_view",
-        hint: hints.questionFatigueView,
-        trace: "question_fatigue_share_view",
-        signal,
-        familiarity,
-      };
+  // 7) Respond to an invitation before interpreting brevity as fatigue. A short
+  // acknowledgment without an outstanding offer never starts a topic on its own.
+  if (!input.distressMode && !signal.boundary && signal.intent !== "vent" &&
+      signal.interestingDetail !== "vulnerability") {
+    const opening = conversationalOpening(input.message, history);
+    if (opening) {
+      const action = OPENING_ACTIONS[opening];
+      return { action, hint: hints[opening], trace: opening, signal, familiarity };
     }
+  }
+  const acknowledgment = input.lightMidTurn || isPureFillerMessage(input.message);
+  if (acknowledgment && signal.consecutiveAssistantQuestions < 2) {
+    return { action: "respond", hint: null, trace: "acknowledgment", signal, familiarity };
+  }
+
+  // Pause the questions, not the exchange. A single short answer isn't a rejection.
+  if (signal.consecutiveAssistantQuestions >= 2) {
+    const quiet = acknowledgment || input.distressMode || signal.intent === "vent" ||
+      signal.interestingDetail === "vulnerability" || familiarity === "unfamiliar_sensitive";
     return {
-      action: "give_space",
-      hint: hints.questionFatigueSpace,
-      trace: "question_fatigue_space",
+      action: quiet ? "give_space" : "share_view",
+      hint: quiet ? hints.questionFatigueSpace : hints.questionFatigueView,
+      trace: quiet ? "question_fatigue_space" : "question_fatigue_share_view",
       signal,
       familiarity,
     };
@@ -617,6 +688,10 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
     };
   }
 
+  if (input.distressMode || signal.intent === "vent") {
+    return { action: "respond", hint: null, trace: "listen", signal, familiarity };
+  }
+
   // 10) User explicitly prefers Amara sharing her own views in this domain
   if (familiarity === "preferred_share_view" && !signal.isLowInitiativeSmallTalk) {
     return {
@@ -628,15 +703,14 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
     };
   }
 
-  // 11) Genuine shared memory matched on a non-bounded, non-trivial turn -> natural recall continuation
-  //     Only nudge recall when the turn carries a memory-continuation cue (e.g. revisiting a place/topic)
-  //     or the domain is already familiar and the user isn't just venting/small-talking.
+  // 11) A follow-up can invite a callback before a domain is familiar.
+  const followsUp = /还是没|终于|总算|后来|又去|上回|上次|之前说的|\b(?:finally|still haven't|last time|ended up)\b/i.test(input.message);
   const recallWarranted =
-    Boolean(input.hasRelevantSharedMemory) &&
+    signal.intent === "share" && Boolean(input.hasRelevantSharedMemory) &&
     !signal.isLowInitiativeSmallTalk &&
     familiarity !== "unfamiliar_sensitive" &&
     familiarity !== "new_acquaintance" &&
-    (signal.interestingDetail === "specific_moment" || familiarity === "familiar");
+    (signal.interestingDetail === "specific_moment" || followsUp || familiarity === "familiar");
 
   if (recallWarranted && signal.interestingDetail !== "personal_taste") {
     return {
@@ -670,9 +744,8 @@ export function decideCuriosityGuidance(input: DecideCuriosityInput): CuriosityD
         familiarity,
       };
     }
-    if (familiarity === "new_acquaintance") {
-      // First-time acquaintance: keep it light and natural rather than deep probing
-      return { action: "respond", hint: null, trace: "new_acquaintance_light", signal, familiarity };
+    if (familiarity === "new_acquaintance" || signal.consecutiveAssistantQuestions > 0) {
+      return { action: "share_view", hint: hints.detailView, trace: "detail_view", signal, familiarity };
     }
     return {
       action: "ask_detail",

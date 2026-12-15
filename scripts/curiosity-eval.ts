@@ -102,7 +102,7 @@ export const CURIOSITY_EVAL_SCENARIOS: CuriosityScenarioFixture[] = [
     ],
     memories: WORK_MEMS,
     interactionRows: [],
-    expectedAction: "give_space",
+    expectedAction: "share_view",
     expectHintPresent: true,
   },
   {

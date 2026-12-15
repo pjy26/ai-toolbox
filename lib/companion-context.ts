@@ -21,10 +21,16 @@ import {
   getInteractionLearningMode,
   getInteractionReadTimeoutMs,
   getMemoryRetrievalConfig,
+  getPromptArchMode,
   type ArchMode,
   type CuriosityGuidanceMode,
+  type DigitalInnerLifeMode,
   type InteractionLearningMode,
 } from "@/lib/amara-config";
+import {
+  decideDigitalInnerLife,
+  type DigitalInnerLifeDecision,
+} from "@/lib/digital-inner-life";
 import {
   classifyInteractionTurn,
   decideInteractionPolicy,
@@ -544,6 +550,8 @@ export async function loadCompanionContext(
   now: Date = new Date(),
   options?: {
     lastActiveAt?: string | null;
+    /** Only a short slice is needed for pacing, but it cannot measure familiarity. */
+    historyCount?: number;
     memoryMode?: ArchMode;
     interactionMode?: InteractionLearningMode;
     curiosityMode?: CuriosityGuidanceMode;
@@ -565,6 +573,7 @@ export async function loadCompanionContext(
   let vetoText = "";
   let backgroundContextCues = "";
   let recalledMemoryIds: string[] = [];
+  let relatedDetails: MemoryCueCandidate[] = [];
   let memoryTokenCount = 0;
   let interactionHint: string | null = null;
   let interactionDecision: InteractionDecision | null = null;
@@ -950,6 +959,12 @@ export async function loadCompanionContext(
         minRelevanceScore: adaptiveBudget.minRelevanceScore,
       });
       backgroundContextCues = selected.formattedText;
+      // A pinned rule or a generic profile match alone isn't a shared story.
+      const tokens = extractCueTokens(message);
+      relatedDetails = selected.cues.filter((cue) =>
+        !cue.isCare && (cue.source === "event" || cue.source === "semantic" ||
+          lexicalRelevance(tokens, cue.text) > 0),
+      );
       recalledMemoryIds = selected.recalledIds;
       memoryTokenCount = selected.tokenCount;
     }
@@ -1057,16 +1072,23 @@ export async function loadCompanionContext(
     curiosityDecision = decideCuriosityGuidance({
       message,
       recentHistory,
+      historyCount: options?.historyCount,
+      distressMode: isDistressedTurn(message),
       interactionDecision,
       interactionEvents: memoryEnabled ? loadedInteractionEvents : [],
       activeMemorySummaries: memoryEnabled ? loadedActiveRows : [],
-      hasRelevantSharedMemory: Boolean(memoryEnabled && backgroundContextCues.trim()),
+      hasRelevantSharedMemory: relatedDetails.some((cue) => backgroundContextCues.includes(cue.text)),
       ephemeralMode: options?.ephemeralMode,
       turnSeq: resolvedEffectiveSeq,
       nowMs: now.getTime(),
       locale,
     });
-    if (!interactionHint && curiosityDecision.hint) {
+    // A new explicit stop or topic change also overrides an older optional joke
+    // or communication preference. Never displace a current request or repair.
+    const changedDirection = curiosityDecision.signal.boundary === "explicit_decline" ||
+      curiosityDecision.signal.topicShifted;
+    const oldStyle = interactionDecision?.trace === "preference" || interactionDecision?.trace === "optional";
+    if (curiosityDecision.hint && (!interactionHint || (changedDirection && oldStyle))) {
       interactionHint = curiosityDecision.hint;
     }
   }
@@ -1114,6 +1136,9 @@ export function buildCompanionMessages({
   interactionDecision,
   interactionMatchedScope,
   curiosityDecision,
+  innerLifeDecision,
+  innerLifeMode,
+  turnSeq,
   promptMode,
   memoryMode,
   understandingAnchor,
@@ -1151,6 +1176,9 @@ export function buildCompanionMessages({
   interactionDecision?: InteractionDecision | null;
   interactionMatchedScope?: MatchedScopeResult | null;
   curiosityDecision?: CuriosityDecision | null;
+  innerLifeDecision?: DigitalInnerLifeDecision | null;
+  innerLifeMode?: DigitalInnerLifeMode;
+  turnSeq?: number | null;
   promptMode?: ArchMode;
   memoryMode?: ArchMode;
   understandingAnchor?: string | null;
@@ -1347,15 +1375,45 @@ export function buildCompanionMessages({
     }
   }
 
+  const effectivePromptMode = promptMode ?? getPromptArchMode();
+  const resolvedInnerLife =
+    effectivePromptMode === "legacy"
+      ? null
+      : innerLifeDecision !== undefined
+        ? innerLifeDecision
+        : decideDigitalInnerLife({
+            persona: companion.persona || "gentle",
+            companionId: companion.id,
+            locale,
+            timezone,
+            now,
+            daysApart,
+            message,
+            recentHistory: dbHistory,
+            turnSeq,
+            emotionState: freshEmotionState,
+            curiosityDecision,
+            interactionDecision,
+            crisisMode: turnPolicy.crisisMode,
+            ungroundedBeliefMode: turnPolicy.ungroundedBeliefMode,
+            distressMode: turnPolicy.distressMode,
+            ephemeralMode: turnPolicy.ephemeralMode,
+            sessionRestCue: turnPolicy.sessionRestCue,
+            lightMidTurn,
+            hasDreamHandoff: Boolean(dreamContext),
+            hasLetterHandoff: Boolean(letterContext),
+            hasDreamOrLetterResidue: Boolean(dreamResidue?.trim() || letterResidue?.trim()),
+            innerLifeMode,
+          });
+
   const statePrompt = `${buildLoverStatePrompt({
     locale,
     persona: companion.persona || "gentle",
     companion_gender: companion.gender || "不限",
     nickname: companion.user_nickname || "",
+    now,
     current_time: currentTime,
     last_chat_context: lastChat,
-    relationship_stage: companion.relationship_stage || 5,
-    relationship_state: companion.relationship_state || null,
     persona_rhythm: companion.persona_rhythm || null,
     emotion_state: freshEmotionState,
     timezone,
@@ -1382,10 +1440,13 @@ export function buildCompanionMessages({
     crisis_confirmed_region: crisisState.userConfirmedRegion,
     ungrounded_belief_mode: turnPolicy.ungroundedBeliefMode,
     background_context_cues: resolvedBackgroundCues,
+    inner_life_block: resolvedInnerLife?.promptBlock ?? null,
     interaction_hint:
-      turnPolicy.crisisMode ||
-      (turnPolicy.distressMode &&
-        (interactionDecision?.trace === "optional" || curiosityDecision?.action === "ask_detail"))
+      turnPolicy.crisisMode || turnPolicy.ungroundedBeliefMode ||
+      (turnPolicy.distressMode && (
+        interactionDecision?.trace === "optional" ||
+        (curiosityDecision?.hint && curiosityDecision.action !== "give_space" && interactionHint === curiosityDecision.hint)
+      ))
         ? null
         : (interactionHint ?? null),
     prompt_mode: promptMode,

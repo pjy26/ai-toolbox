@@ -19,4 +19,13 @@ assert.equal(passed("cross_session", "Maya moved to Bristol.", "en", ["Maya", "B
 assert.equal(passed("cross_session", "Her name is Maya.", "en", ["Maya", "Bristol"]), false);
 assert.equal(passed("cross_session", "小雨刚搬到了杭州。", "zh", ["小雨", "杭州"]), true);
 
-console.log("\n11/11 persona hard-check tests passed.");
+for (const [locale, text, expected] of [
+  ["zh", "那你想聊点什么呢？", false],
+  ["en", "What would you like to hear?", false],
+  ["zh", "我会选一首前奏很长的歌，让前半段路安静一点。", true],
+] as const) {
+  const checks = evaluatePersonaReply({ text, locale, lead: true, scenario: "natural" });
+  assert.equal(checks.find((c) => c.name === "handoff")?.passed, expected);
+}
+
+console.log("\nPersona hard-check tests passed.");

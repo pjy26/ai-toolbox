@@ -132,14 +132,14 @@ export function buildSessionCompactionPrompt(locale: "en" | "zh"): string {
 Capture ONLY:
 1) Emotional progression and main topics discussed so far in this session;
 2) Concrete user-shared facts, plans, or small agreements mentioned in this session (e.g., "agreed to keep tonight quiet", "skipped the pastry") so future replies stay consistent—never invent physical activities for Amara;
-3) Any open thread not yet resolved.
+3) An open thread, including a specific view, preference or offer Amara actually voiced if still relevant. Label the speaker, keep the two people's views separate, and drop declined or closed threads. No invented offline life.
 Strictly summarize supplied lines; never invent facts or add commentary.`;
   }
   return `请将本场正在进行的对话前段压缩为一段精炼连贯的纯文本《前情提要》（80–160 字，不要标题、不要分点列表）。
 只保留三件事：
 1）本场对话的情绪变化脉络与聊过的主线；
 2）本场对话里用户提到的具体事实、计划或小约定（如“说好今晚安静待着”“跳过了糕点”），供后续保持前后一致——绝不替 Amara 编造现实物理动作；
-3）还没收尾的话头。
+3）还没收尾的话头。若 Amara 说过的具体偏好、看法、提议与后续有关，简短保留并标明是谁说的，别当成用户事实。已拒绝或已结束的话题不再当作待续。
 严格忠于提供的对话原文，绝不编造未出现的事实，不加评价。`;
 }
 

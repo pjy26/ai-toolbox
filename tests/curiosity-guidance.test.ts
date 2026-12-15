@@ -4,6 +4,7 @@ import {
   classifyTopicDomain,
   decideCuriosityGuidance,
   extractCuriosityTurnSignal,
+  isAssistantQuestionMessage,
   resolveTopicFamiliarity,
 } from "../lib/curiosity-guidance";
 import { validateInteractionCandidates } from "../lib/interaction-extraction";
@@ -13,6 +14,7 @@ import {
   type CompanionRow,
 } from "../lib/companion-context";
 import { buildCorePersonaPrompt, countChineseChars } from "../lib/amara-prompt";
+import { createInitialKnappState } from "../lib/knapp-relationship";
 import type { InteractionEvent } from "../lib/interaction-policy";
 
 const NOW = new Date("2026-12-13T12:00:00.000Z");
@@ -102,7 +104,7 @@ test("Phase 2 curiosity guidance covers all 14 required scenarios accurately wit
   });
   assert.equal(s4.signal.consecutiveAssistantQuestions, 2);
   assert.notEqual(s4.action, "ask_detail");
-  assert.equal(s4.action, "give_space");
+  assert.equal(s4.action, "share_view");
   assert.match(s4.hint || "", /不要再提问/);
 
   // 5) 用户突然转移话题 -> change_topic (follow new topic, never drag back)
@@ -271,6 +273,135 @@ test("Phase 2 curiosity guidance covers all 14 required scenarios accurately wit
   assert.equal(s14.signal.isLowInitiativeSmallTalk, true);
   assert.equal(s14.action, "respond");
   assert.equal(s14.hint, null);
+});
+
+const offerHistory = [
+  { role: "user", content: "好无聊" },
+  { role: "assistant", content: "我想到个主意，想听吗？" },
+];
+
+test("An accepted offer stays with Amara, even after two questions or in light mode", () => {
+  for (const message of ["好呀", "好啊！", "你说", "嗯嗯", "想听", "可以"]) {
+    const result = decideCuriosityGuidance({
+      message, lightMidTurn: true,
+      recentHistory: [{ role: "assistant", content: "到家了吗？" }, ...offerHistory],
+    });
+    assert.equal(result.action, "continue_offer", message);
+    assert.match(result.hint!, /直接说出来/);
+  }
+  const pick = decideCuriosityGuidance({
+    message: "好呀",
+    recentHistory: [{ role: "assistant", content: "我想给你今天的下班路配首歌，想听听我选了哪首吗？" }],
+  });
+  assert.equal(pick.action, "continue_offer");
+  const en = decideCuriosityGuidance({
+    message: "Sure!", locale: "en",
+    recentHistory: [{ role: "assistant", content: "I have a theory. Want to hear it?" }],
+  });
+  assert.equal(en.action, "continue_offer");
+  assert.match(en.hint!, /Follow through/);
+});
+
+test("A short reply is not an invitation by itself, and older offers expire", () => {
+  for (const content of ["早点休息。", "你想说吗？", "你想跟我讲讲吗？", "明天见。", "Want to talk about it?"]) {
+    const result = decideCuriosityGuidance({
+      message: "好呀", recentHistory: [{ role: "assistant", content }],
+    });
+    assert.equal(result.hint, null, content);
+  }
+  for (const message of ["到家了", "下班了", "我去吃饭了", "哈哈哈", "嗯", "谢啦", "晚安", "没什么", "Just got home."]) {
+    assert.equal(decideCuriosityGuidance({ message }).hint, null, message);
+  }
+  const stale = offerHistory.map(item => ({ ...item, created_at: "2026-12-12T12:00:00Z" }));
+  assert.equal(decideCuriosityGuidance({ message: "好呀", recentHistory: stale, nowMs: NOW.getTime() }).hint, null);
+  assert.equal(decideCuriosityGuidance({ message: "好呀", recentHistory: [...offerHistory,
+    { role: "user", content: "先不了" }, { role: "assistant", content: "好，早点休息。" },
+  ] }).hint, null);
+});
+
+test("Affection, a request for a view, and an invitation to lead are distinct", () => {
+  for (const text of ["我在呢。", "还早着呢", "我想你呢", "我还是喜欢红色。"]) {
+    assert.equal(isAssistantQuestionMessage(text), false, text);
+  }
+  for (const text of ["今天累吗", "你呢", "那你呢？", "后来呢"]) {
+    assert.equal(isAssistantQuestionMessage(text), true, text);
+  }
+  const warm = decideCuriosityGuidance({
+    message: "想你了", recentHistory: [{ role: "user", content: "在吗" }, { role: "assistant", content: "我在呢。" }],
+  });
+  assert.equal(warm.signal.consecutiveAssistantQuestions, 0);
+  assert.equal(warm.trace, "warmth");
+  assert.match(warm.hint!, /别急着转题/);
+  assert.equal(decideCuriosityGuidance({ message: "突然有点想你" }).trace, "warmth");
+  assert.equal(decideCuriosityGuidance({ message: "Let's drop that subject.", locale: "en" }).trace, "boundary_stop");
+  for (const message of ["那你呢", "我投蓝色，你呢？", "别总顺着我说", "你怎么看", "What about you?"]) {
+    const result = decideCuriosityGuidance({ message, recentHistory: offerHistory });
+    assert.equal(result.trace, "ownView", message);
+    assert.match(result.hint!, /不刻意唱反调/);
+  }
+  for (const message of ["你讲点什么吧", "今天换你找话题", "你说吧", "你就没什么想跟我说的吗", "Your turn."]) {
+    assert.equal(decideCuriosityGuidance({ message }).action, "take_turn", message);
+  }
+  assert.equal(decideCuriosityGuidance({ message: "在干嘛" }).trace, "hereNow");
+  assert.equal(decideCuriosityGuidance({ message: "好无聊" }).trace, "bored");
+});
+
+test("The final request distinguishes wanting to listen, wanting to continue and wanting quiet", () => {
+  for (const message of ["我不想说话，你说就好", "先不聊工作了，换个话题吧", "I don't want to talk, you talk, I'll listen."]) {
+    const result = decideCuriosityGuidance({ message, recentHistory: offerHistory });
+    assert.equal(result.trace, "listen_instead", message);
+  }
+  assert.equal(decideCuriosityGuidance({ message: "你说吧，我听着", recentHistory: offerHistory }).action, "continue_offer");
+  assert.equal(decideCuriosityGuidance({ message: "想听", recentHistory: [{ role: "assistant", content: "我有个故事，你要听吗？" }] }).action, "continue_offer");
+  assert.equal(decideCuriosityGuidance({ message: "你继续讲吧", recentHistory: offerHistory }).trace, "continueThread");
+  assert.equal(decideCuriosityGuidance({ message: "你说吧，算了我想静静" }).action, "give_space");
+  assert.equal(decideCuriosityGuidance({ message: "先不聊工作了，换个话题吧", distressMode: true }).action, "give_space");
+});
+
+test("No conversation starter during a pause, distress, private moment, or direct task", () => {
+  for (const message of ["先不聊了", "今天不想说话", "想静静", "好无聊，但别找话题", "别问细节", "I don't want to talk"]) {
+    const d = decideCuriosityGuidance({ message, recentHistory: offerHistory });
+    assert.ok(d.action === "give_space" || d.signal.intent === "leave", message);
+  }
+  for (const flags of [{ crisisMode: true }, { ephemeralMode: true }, { distressMode: true }]) {
+    for (const message of ["好呀", "今天换你找话题", "想你了"]) {
+      assert.equal(decideCuriosityGuidance({ message, ...flags, recentHistory: offerHistory }).hint, null);
+    }
+  }
+  assert.equal(decideCuriosityGuidance({ message: "帮我写一段开场白", recentHistory: offerHistory }).hint, null);
+  assert.equal(decideCuriosityGuidance({ message: "好无聊，换个话题吧" }).action, "change_topic");
+});
+
+test("Only an actual related detail can prompt a callback, not an unrelated pinned rule", async () => {
+  const memory = { id: "m1", memory_key: "ongoing.project", summary: "等项目上线就去吃火锅",
+    importance: 5, provenance: "message", effective_at: NOW.toISOString() };
+  const read = (row: typeof memory & { is_pinned?: boolean }) =>
+    loadCompanionContext(buildMockDb({ memories: [row] }), "c1", "u1", true, "项目今天还是没上线。",
+      "zh", [], "Asia/Shanghai", NOW, { curiosityMode: "v1", lastActiveAt: "2026-12-11T12:00:00Z" });
+  const relevant = await read(memory);
+  assert.equal(relevant.curiosityDecision?.action, "recall");
+  assert.match(relevant.interactionHint!, /新看法/);
+  const unrelated = await read({ ...memory, memory_key: "care.sleep", summary: "睡前不要提咖啡", is_pinned: true });
+  assert.match(unrelated.backgroundContextCues, /咖啡/);
+  assert.equal(unrelated.interactionHint, null);
+});
+
+test("Final messages deliver the invitation without relying on memory or stage and defer to safety", async () => {
+  const ctx = await loadCompanionContext(buildMockDb({ memoryEnabled: false }), "c1", "u1", true, "好呀",
+    "zh", offerHistory, "Asia/Shanghai", NOW, { curiosityMode: "v1", historyCount: 30 });
+  assert.equal(ctx.curiosityDecision?.familiarity, "neutral");
+  const make = (stage: number, mood: Record<string, number> | null = null, message = "好呀") =>
+    buildCompanionMessages({
+      ...ctx, companion: { ...TEST_COMPANION, relationship_stage: stage, relationship_state: createInitialKnappState(stage) },
+      freshEmotionState: mood, freshLiveState: null, message, dbHistory: offerHistory,
+      clientHistory: [], locale: "zh", timezone: "Asia/Shanghai", now: NOW, promptMode: "v2",
+    });
+  const first = make(5);
+  assert.deepEqual(first, make(95));
+  assert.match(String(first.at(-2)?.content), /直接说出来/);
+  assert.equal(first.at(-3)?.content, offerHistory[1].content);
+  assert.doesNotMatch(String(make(5, { valence: -0.8, arousal: 0.7 }).at(-2)?.content), /本轮回应方式/);
+  assert.doesNotMatch(String(make(5, null, "我觉得广播能读我的心，还一直在对我传个人讯号").at(-2)?.content), /直接说出来/);
 });
 
 // =====================================================================

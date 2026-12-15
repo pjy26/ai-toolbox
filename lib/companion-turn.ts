@@ -5,7 +5,8 @@ import { createServerAdminClient } from "@/lib/supabase";
 import { drainCompanionMemoryTurns } from "@/lib/memory-worker";
 import { matchCompanionPersona } from "@/lib/persona-matching";
 import { resolveKnappRelationshipState } from "@/lib/knapp-relationship";
-import { normalizeConversationLocale } from "@/lib/conversation-context";
+import { normalizeConversationLocale, daysSinceLastChat } from "@/lib/conversation-context";
+import { decideDigitalInnerLife } from "@/lib/digital-inner-life";
 import {
   contentSafetyMessage,
   reviewContentSafety,
@@ -507,6 +508,7 @@ export async function runCompanionTurn({
         new Date(),
         {
           lastActiveAt: companion.last_active_at || null,
+          historyCount: rawDbHistory.length,
           sessionId,
           turnSeq: currentTurnSeq,
           ephemeralMode,
@@ -602,9 +604,38 @@ export async function runCompanionTurn({
         valence: freshEmotionState?.valence,
         handoff: Boolean(dreamContext || letterContext), now: turnNow.getTime(),
       });
+      const lightMidTurn =
+        !effectiveTurnPolicy.crisisMode &&
+        dbHistory.length >= 2 &&
+        isPureFillerMessage(message) &&
+        !dreamContext &&
+        !letterContext;
+      const innerLifeDecision = decideDigitalInnerLife({
+        persona: companion.persona || "gentle",
+        companionId: companion_id,
+        locale,
+        timezone,
+        now: turnNow,
+        daysApart: daysSinceLastChat(companion.last_active_at, turnNow, timezone),
+        message,
+        recentHistory: dbHistory,
+        turnSeq: currentTurnSeq,
+        emotionState: freshEmotionState,
+        curiosityDecision,
+        interactionDecision,
+        crisisMode: effectiveTurnPolicy.crisisMode,
+        ungroundedBeliefMode: effectiveTurnPolicy.ungroundedBeliefMode,
+        distressMode: effectiveTurnPolicy.distressMode,
+        ephemeralMode: effectiveTurnPolicy.ephemeralMode,
+        sessionRestCue,
+        lightMidTurn,
+        hasDreamHandoff: Boolean(dreamContext),
+        hasLetterHandoff: Boolean(letterContext),
+        hasDreamOrLetterResidue: Boolean(dreamResidue?.trim() || letterResidue?.trim()),
+      });
       const messages = buildCompanionMessages({
         mamoInstruction: mamo.instruction,
-        companion: { ...companion, relationship_state: resolvedKnappState },
+        companion,
         userGender,
         profileText,
         memText,
@@ -620,6 +651,8 @@ export async function runCompanionTurn({
         interactionDecision,
         interactionMatchedScope,
         curiosityDecision,
+        innerLifeDecision,
+        turnSeq: currentTurnSeq,
         understandingAnchor: understandingAnchor || null,
         dreamResidue: dreamResidue || null,
         dreamContext,
@@ -636,6 +669,7 @@ export async function runCompanionTurn({
         timezone,
         ephemeralMode,
         sessionRestCue,
+        now: turnNow,
       });
       const requestId = crypto.randomUUID();
       const generationStartedAt = Date.now();
@@ -772,6 +806,13 @@ export async function runCompanionTurn({
                   has_hint: Boolean(curiosityDecision.hint),
                 }
               : null,
+            inner_life_decision: {
+              level: innerLifeDecision.level,
+              seed_id: innerLifeDecision.seedId,
+              time_bucket: innerLifeDecision.timeBucket,
+              day_mood: innerLifeDecision.dayMood,
+              trace: innerLifeDecision.trace,
+            },
           },
         },
       });

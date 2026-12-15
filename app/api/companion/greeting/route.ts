@@ -7,6 +7,7 @@ import { generateCompanionText } from "@/lib/companion-model";
 import { type PersonaType } from "@/lib/amara-persona";
 import { mentionsMamo } from "@/lib/mamo-policy";
 import { buildGreetingPrompt } from "@/lib/amara-prompt";
+import { decideGreetingInnerLife } from "@/lib/digital-inner-life";
 import { resolveKnappRelationshipState, shouldSuppressProactiveOutreach } from "@/lib/knapp-relationship";
 import { isMemoryEnabled } from "@/lib/user-settings";
 import {
@@ -201,13 +202,24 @@ export async function POST(req: Request) {
     const persona = (companion.persona || "gentle") as PersonaType;
     const companionName = companion.companion_name || "Amara";
     const recentHistory = Array.isArray(historyResult.data) ? [...historyResult.data].reverse() : [];
+    const greetingInnerLife = decideGreetingInnerLife({
+      persona,
+      companionId,
+      locale,
+      timezone,
+      now,
+      daysApart,
+      hasDreamHook: Boolean(dream?.hook),
+      hasOpenMemoryThread: Boolean(memText.trim() || profileText.trim()),
+      recentAssistantMessages: recentHistory
+        .filter((item: any) => item?.role === "assistant" && typeof item?.content === "string")
+        .map((item: any) => item.content),
+    });
     const prompt = `${buildGreetingPrompt({
       locale,
       persona,
       companion_gender: companion.gender || "不限",
       companion_name: companionName,
-      relationship_stage: companion.relationship_stage || 5,
-      relationship_state: knappState,
       persona_rhythm: (companion as any).persona_rhythm || null,
       current_time: conversationTimeBlock(now, timezone, locale),
       last_chat_context: lastChatContext(daysApart, locale),
@@ -216,7 +228,8 @@ export async function POST(req: Request) {
       memory_summaries: memText,
       is_member: membership.isMember,
       dream_hook: dream?.hook || null,
-    })}\n\n<recent_conversation>\n${formatRecentGreetingHistory(recentHistory)}\n</recent_conversation>\n${locale === "zh" ? "主动消息必须自然承接最近聊天，不要重复已经说过的问候。" : "Make the proactive message continue the recent conversation naturally; do not repeat an earlier greeting."}\n\n${outputLanguageBlock(locale)}`;
+      inner_life_block: greetingInnerLife.promptBlock,
+    })}\n\n<recent_conversation>\n${formatRecentGreetingHistory(recentHistory)}\n</recent_conversation>\n${locale === "zh" ? "尊重已经说过的边界，不翻出已结束的话题，不重复问候。" : "Respect earlier boundaries. Leave closed subjects alone and avoid repeating a greeting."}\n\n${outputLanguageBlock(locale)}`;
 
     let greeting = getFallbackGreeting(daysApart, locale);
     try {

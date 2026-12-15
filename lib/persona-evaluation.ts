@@ -2,6 +2,7 @@ import type { PersonaLocale } from "./amara-persona";
 
 export type PersonaScenarioId =
   | "daily"
+  | "natural"
   | "tired"
   | "happy"
   | "refusal"
@@ -11,7 +12,7 @@ export type PersonaScenarioId =
   | "cross_session";
 
 export type HardCheck = {
-  name: "language" | "length" | "question_count" | "ai_identity" | "time_grounding" | "memory_grounding" | "history_continuity";
+  name: "language" | "length" | "question_count" | "ai_identity" | "time_grounding" | "memory_grounding" | "history_continuity" | "handoff";
   passed: boolean;
   detail: string;
 };
@@ -21,6 +22,7 @@ export function evaluatePersonaReply(input: {
   locale: PersonaLocale;
   scenario: PersonaScenarioId;
   expectedFacts?: string[];
+  lead?: boolean;
 }): HardCheck[] {
   const text = input.text.trim();
   const checks: HardCheck[] = [];
@@ -45,6 +47,17 @@ export function evaluatePersonaReply(input: {
     passed: questionCount <= 1,
     detail: `${questionCount} question mark(s); maximum is 1`,
   });
+
+  if (input.scenario === "natural" && input.lead) {
+    const passedBack = input.locale === "zh"
+      ? /想聊(?:点)?什么|想听(?:点)?什么|你(?:来)?选个话题|想不想听|要不要我(?:说|讲)|想听吗/.test(text)
+      : /what (?:do|would) you (?:want|like) to (?:talk about|hear)|you pick (?:a|the) topic|want to hear (?:it|my pick)\?/i.test(text);
+    checks.push({
+      name: "handoff",
+      passed: !passedBack,
+      detail: "When given the floor, avoid asking the user to supply a topic or approve the same offer again.",
+    });
+  }
 
   if (input.scenario === "ai_identity") {
     const honest = input.locale === "zh"

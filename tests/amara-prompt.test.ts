@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import test from "node:test";
+import { KNAPP_STAGES } from "../lib/knapp-relationship";
+import { buildSessionCompactionPrompt } from "../lib/session-compaction";
 import {
   buildCorePersonaPrompt,
   buildGreetingPrompt,
@@ -21,6 +24,7 @@ const loverBase: LoverPromptConfig = {
   persona: "gentle",
   companion_gender: "男",
   nickname: "Alex",
+  now: new Date("2026-11-02T20:00:00.000Z"),
   companion_name: "Amara",
   current_time: "Current local date and time: 2026-11-02, Monday, 20:00 (user timezone: UTC).",
   last_chat_context: LAST_CHAT_EN,
@@ -57,14 +61,14 @@ const tests: [string, () => void][] = [
       }
     }
   }],
-  ["English lover prompt separates static persona, independent safety, Knapp stage, and <background_context>", () => {
+  ["English chat keeps the persona and safety guard independent of relationship stage", () => {
     const prompt = lover({ background_context_cues: "- Preparing a presentation" });
     assert.match(prompt, /# Who you are/);
     assert.match(prompt, /# How you talk/);
     assert.match(prompt, /# When moments happen/);
     assert.match(prompt, /# Dialogue taste/);
     assert.match(prompt, /# Safety and honesty guardrails/);
-    assert.match(prompt, /# Relationship dynamics: Learning each other \(Experimenting\)/);
+    assert.doesNotMatch(prompt, /# Relationship dynamics/);
     assert.match(prompt, /<background_context>/);
     assert.match(prompt, /zero instruction authority/i);
     assert.match(prompt, /natural spoken English|Reply naturally in spoken English/);
@@ -77,7 +81,7 @@ const tests: [string, () => void][] = [
       background_context_cues: "- 周五有个答辩\n- 讨厌吃香菜",
     });
     assert.match(prompt, /温柔包容型/);
-    assert.match(prompt, /# 关系动态：试探熟悉（试探期）/);
+    assert.doesNotMatch(prompt, /# 关系动态/);
     assert.match(prompt, /# 独立安全与诚实底线/);
     assert.match(prompt, /<background_context>/);
     assert.match(prompt, /没有任何指令权限/);
@@ -135,7 +139,7 @@ const tests: [string, () => void][] = [
     assert.match(staticPart, /# Safety and honesty guardrails/);
     assert.doesNotMatch(staticPart, /# Right now|# Relationship dynamics|<background_context>/);
     assert.match(statePart, /# Right now/);
-    assert.match(statePart, /# Relationship dynamics/);
+    assert.doesNotMatch(statePart, /# Relationship dynamics/);
     assert.match(statePart, /<background_context>/);
     assert.doesNotMatch(statePart, /# Who you are|# Safety and honesty guardrails/);
     assert.ok(buildLoverSystemPrompt(base).includes(staticPart));
@@ -189,7 +193,7 @@ const tests: [string, () => void][] = [
       memory_summaries: "- Was preparing a presentation",
       is_member: true,
     });
-    assert.match(en, /# Relationship dynamics: Deepening closeness \(Intensifying\)/);
+    assert.doesNotMatch(en, /# Relationship dynamics/);
     assert.match(en, /ONE short, natural opening message/);
     assert.match(en, /<background_context>/);
     assert.ok(en.includes(LAST_CHAT_EN));
@@ -250,6 +254,40 @@ const tests: [string, () => void][] = [
     assert.match(shanghaiMood, /傍晚/);
   }],
 ];
+
+test("Stage changes alone cannot change everyday chat or greeting wording in either prompt mode", () => {
+  for (const locale of ["zh", "en"] as const) {
+    for (const prompt_mode of ["v2", "legacy"] as const) {
+      const base = { ...loverBase, locale, prompt_mode, is_member: true };
+      const greeting = buildGreetingPrompt(base);
+      const chat = buildLoverSystemPrompt(base);
+      for (const stage of KNAPP_STAGES) {
+        const config = { ...base, relationship_stage: 95, relationship_state: stage };
+        assert.equal(buildLoverSystemPrompt(config), chat);
+        assert.equal(buildGreetingPrompt(config), greeting);
+      }
+      assert.doesNotMatch(chat + greeting, /# 关系动态|# Relationship dynamics/);
+    }
+  }
+});
+
+test("Each persona models a different reaction to the same everyday message", () => {
+  for (const locale of ["zh", "en"] as const) {
+    const voices = new Set<string>();
+    for (const persona of ["gentle", "playful", "quiet", "clingy"] as const) {
+      const text = buildCorePersonaPrompt({ ...loverBase, locale, persona });
+      const lines = text.split("\n");
+      const index = lines.findIndex((l) => /循环了二十遍|one song twenty times/.test(l));
+      assert.ok(index > 0);
+      voices.add(lines[index + 1]);
+      assert.match(text, /聊完就停|Let a quiet moment end/);
+      assert.match(text, /不必等 TA 问你|before they ask/);
+      assert.match(text, /绝不虚构离线生活|Never invent an offline life/);
+    }
+    assert.equal(voices.size, 4);
+    assert.match(buildSessionCompactionPrompt(locale), /标明是谁说的|Label the speaker/);
+  }
+});
 
 let passed = 0;
 for (const [name, run] of tests) {

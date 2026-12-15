@@ -1,14 +1,11 @@
 import {
   emotionBlock,
   personaRhythmBlock,
-  stageBlock,
   userGenderBlock,
   type PersonaLocale,
-  type PersonaRhythmProfile,
   type PersonaType,
 } from "./amara-persona";
 import { getLocalDate } from "./timezone";
-import type { KnappRelationshipState, KnappStage } from "./knapp-relationship";
 import type { GreetingPromptConfig, LoverPromptConfig } from "./amara-prompt";
 
 export const LEGACY_PERSONA_BLOCKS: Record<PersonaType, string> = {
@@ -275,8 +272,6 @@ export function buildLegacyLoverStatePrompt(config: Omit<LoverPromptConfig, "com
     nickname,
     current_time,
     last_chat_context,
-    relationship_stage,
-    relationship_state,
     persona_rhythm,
     emotion_state,
     user_profile,
@@ -353,7 +348,6 @@ export function buildLegacyLoverStatePrompt(config: Omit<LoverPromptConfig, "com
   const liveLine = legacyLiveStateBlock(live_state, locale);
   const genderLine = userGenderBlock(user_gender || "", locale);
   const rhythmLine = personaRhythmBlock(persona_rhythm, locale);
-  const activeStageSource = relationship_state ?? relationship_stage ?? 5;
 
   const turnCues: string[] = [];
   if (crisis_mode) {
@@ -397,7 +391,6 @@ export function buildLegacyLoverStatePrompt(config: Omit<LoverPromptConfig, "com
     );
   }
   const turnCueBlock = turnCues.length > 0 ? `\n${turnCues.join("\n\n")}\n` : "";
-  const effectiveStageBlock = crisis_mode ? "" : stageBlock(activeStageSource, locale);
   const effectiveRhythmLine = crisis_mode ? "" : rhythmLine;
   const effectiveDreamBlock = crisis_mode ? "" : dreamBlock;
   const effectiveLetterBlock = crisis_mode ? "" : letterBlock;
@@ -422,9 +415,9 @@ export function buildLegacyLoverStatePrompt(config: Omit<LoverPromptConfig, "com
     return `# Right now
 ${current_time}
 ${last_chat_context}
-${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Date(), locale, timezone || "UTC")}${effectiveRhythmLine ? `\n${effectiveRhythmLine}` : ""}
+${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, config.now, locale, timezone || "UTC")}${effectiveRhythmLine ? `\n${effectiveRhythmLine}` : ""}
 
-${effectiveStageBlock}${events_text && !crisis_mode ? `\nShared moments:\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}${turnCueBlock}
+${events_text && !crisis_mode ? `\nShared moments:\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}${turnCueBlock}
 # User & memory context
 Address: ${nickname ? `"${nickname}"` : "none supplied"}
 ${coreCareParts.length > 0 ? `\n${coreCareParts.join("\n")}\n` : ""}${recordParts.length > 0 ? `\n${recordParts.join("\n")}\n` : ""}${effectiveDreamBlock}${effectiveLetterBlock}
@@ -449,9 +442,9 @@ Reply in natural spoken English.`;
   return `# 此刻
 ${current_time}
 ${last_chat_context}
-${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, new Date(), locale, timezone || "Asia/Shanghai")}${effectiveRhythmLine ? `\n${effectiveRhythmLine}` : ""}
+${liveLine ? `${liveLine}\n` : ""}${emotionBlock(persona, emotion_state, config.now, locale, timezone || "Asia/Shanghai")}${effectiveRhythmLine ? `\n${effectiveRhythmLine}` : ""}
 
-${effectiveStageBlock}${events_text && !crisis_mode ? `\n共同事件：\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}${turnCueBlock}
+${events_text && !crisis_mode ? `\n共同事件：\n${events_text}` : ""}${genderLine ? `\n${genderLine}` : ""}${turnCueBlock}
 # 用户与记忆上下文
 称呼：${nickname ? `「${nickname}」` : "暂无"}
 ${coreCarePartsZh.length > 0 ? `\n${coreCarePartsZh.join("\n")}\n` : ""}${recordPartsZh.length > 0 ? `\n${recordPartsZh.join("\n")}\n` : ""}${effectiveDreamBlock}${effectiveLetterBlock}
@@ -473,8 +466,6 @@ export function buildLegacyGreetingPrompt(config: GreetingPromptConfig): string 
     persona,
     companion_gender,
     companion_name,
-    relationship_stage,
-    relationship_state,
     persona_rhythm,
     current_time,
     last_chat_context,
@@ -485,7 +476,6 @@ export function buildLegacyGreetingPrompt(config: GreetingPromptConfig): string 
   } = config;
   const hasMemories = Boolean(user_profile || memory_summaries);
   const cleanDreamHook = typeof dream_hook === "string" ? dream_hook.trim() : "";
-  const activeStageSource = relationship_state ?? relationship_stage ?? 5;
   const rhythmLine = personaRhythmBlock(persona_rhythm, locale);
 
   if (locale === "en") {
@@ -496,7 +486,7 @@ ${legacyCompanionExpressionBlock(companion_gender, locale)}
 ${current_time}
 ${last_chat_context}
 ${legacyLiveStateBlock(live_state, locale)}
-${stageBlock(activeStageSource, locale)}${rhythmLine ? `\n${rhythmLine}` : ""}
+${rhythmLine}
 
 # Personality
 ${legacyPersonaBlock(persona, locale)}
@@ -515,7 +505,7 @@ ${legacyCompanionExpressionBlock(companion_gender, locale)}
 ${current_time}
 ${last_chat_context}
 ${legacyLiveStateBlock(live_state, locale)}
-${stageBlock(activeStageSource, locale)}${rhythmLine ? `\n${rhythmLine}` : ""}
+${rhythmLine}
 
 # 性格
 ${legacyPersonaBlock(persona, locale)}

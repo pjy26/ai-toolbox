@@ -1,6 +1,6 @@
 # Amara 对话与记忆系统说明
 
-> 整理日期：2026-12-13（v7 人格重塑、快慢脑分离、自然聊天节奏与四层记忆架构升级）。本文按当前代码写成，改动对话或记忆逻辑前先读这一份。
+> 2026-12-15 更新。日常对话与关系阶段解耦，保留快慢脑分离和四层记忆。改动对话或记忆逻辑前先读这一份。
 > 代码变了请同步更新本文，尤其是第 10 节的参数表。
 
 ---
@@ -38,7 +38,8 @@
 | 语义检索与自然调用 | `lib/memory-retrieval.ts`、`lib/embedding.ts` |
 | 四层记忆与代谢引擎 | `lib/memory-metabolism.ts`、`migrations/memory_architecture_v7.sql`、`migrations/memory_reliability_v8.sql` |
 | 互动反馈学习与检索/输入分离 | `lib/interaction-policy.ts`、`lib/interaction-extraction.ts`、`migrations/interaction_memory_v1.sql` |
-| 自然好奇心与自我披露引导 | `lib/curiosity-guidance.ts`、`migrations/curiosity_guidance_v1.sql`（7 种内部行为、反连环追问、按话题独立熟悉度与边界） |
+| 自然好奇心与自我披露引导 | `lib/curiosity-guidance.ts`、`migrations/curiosity_guidance_v1.sql`（主动分享、兑现邀请、反连环追问、按话题独立熟悉度与边界） |
+| 数字内生此刻感动态注入 | `lib/digital-inner-life.ts`（零 LLM 按时段/人格/情绪余温动态注入合法精神日常 `<digital_inner_moment>`，严守非线下物理边界） |
 | 记忆提取与撤回 | `lib/memory-worker.ts`、`lib/memory-retraction.ts`、`app/api/jobs/memory/route.ts` |
 | 体验评测与单变量对比 | `lib/experience-evaluation.ts`、`scripts/experience-eval.ts`、`scripts/interaction-eval.ts`、`scripts/curiosity-eval.ts` |
 | 提取提示词与校验 | `lib/trusted-extraction.ts` |
@@ -68,7 +69,7 @@ POST /api/companion
  │      - 最近 4 小时消息时间戳（判断是否到了两小时休息提醒）
  ├─ 6. loadCompanionContext() 读记忆，见第 4 节
  ├─ 7. 判断本轮策略 resolveTurnPolicy()（严格优先级：`crisisMode > ungroundedBeliefMode > distressMode > sessionRestCue`）：
- │      - crisisMode（跨轮急性安全锁存）：近 6 小时最多 10 条用户发言中有急性自伤/不能保证安全信号即锁存，直到明确安全降级；压制浪漫阶段、情绪托底被动等待与两小时提醒，强制地理中立（不根据时区猜国家）
+ │      - crisisMode（跨轮急性安全锁存）：近 6 小时最多 10 条用户发言中有急性自伤/不能保证安全信号即锁存，直到明确安全降级；压制主动聊天提示、情绪托底被动等待与两小时提醒，强制地理中立（不根据时区猜国家）
  │      - ungroundedBeliefMode（可疑信念温和现实锚定）：不附和、不羞辱、不鼓励对质
  │      - distressMode（情绪托底）：正则命中，或 emotion_state 满足 valence≤-0.5 且 arousal≥0.5（危机态下关闭）
  │      - sessionRestCue（连续聊约 2 小时的休息提醒）：crisis / distress 时强制关闭
@@ -106,29 +107,19 @@ POST /api/companion
 
 ### 3.1 静态提示词（每轮几乎不变）
 
-`lib/amara-prompt.ts` → `buildLoverStaticPrompt()`，依次包括：
+默认 v2 的 `buildLoverStaticPrompt()` 由 `buildCorePersonaPrompt()` 和独立安全指令构成。四种人格各有稳定偏好、措辞和一条针对同一日常场景的不同回答。其余示范覆盖温和不同意和简短亲近。示范仅供语气参考，不能用作共同经历。
 
-| 区块 | 函数 | 作用 |
-|---|---|---|
-| 身份 | 内联 | "你是 X，TA 的恋人" |
-| 伴侣表达模块 | `companionExpressionBlock` | 性别只影响称谓，不套刻板印象 |
-| 人格内核 | `personaBlock` | 4 选 1：gentle / playful / quiet / clingy |
-| 鲜活存在感（双域法则） | `everydayLifeBlock` | **禁止声称自己在现实中出门、散步、做饭** |
-| 记忆与时间规则 | `memoryGroundingBlock` | 不编造用户事实，**一次最多提一件记忆** |
-| 激发倾诉 | `selfDisclosureCatalystBlock` | 跟随对方深度，自我分享要比对方短 |
-| 对话连续性与表达 | `continuityAndStyleBlock` | **默认 1 条消息、1–3 句、问句最多 1 个**，禁止括号动作 |
-| 亲密与温度 | 内联 | 可以撒娇调情，露骨内容转回情感 |
-| 安全与诚实 | `crisisAndHonestyBlock` | 危机处理，被直接问时承认自己是 AI |
+日常对话从第一轮就可以主动分享具体的想法、表达在意或持不同意见。普通报平安可以简单回应，没话头可以停。没有定时续聊、随机插话、固定提问频率或离线生活模拟。
 
 ### 3.2 动态状态（每轮都会变）
 
-`buildLoverStatePrompt()`，中文版分三块：
+`buildLoverStatePrompt()` 接收当地时间、上次聊天间隔、近期状态、近期对话情绪、人格节奏、称呼和用户性别语境。v2 和旧版都不渲染关系阶段。当前消息、用户明确的边界与独立安全策略优先。
 
-1. **# 此刻**：当前时间、上次聊天间隔、近期状态 live_state（6h 有效）、心情 emotionBlock（emotion_state 12h 有效）、表达节奏微调 persona_rhythm、**Knapp 关系阶段指令**、共同事件、用户性别、本轮提示（无痕 / 情绪托底 / 两小时休息）。
-2. **# 用户与记忆上下文**：称呼、核心置顶记忆、相处与照顾底线、Insights 辅助理解。
-3. **记录区**：最近正在经历的事、生命中的人、基本底色、档案记录、记忆记录、梦境残留 `<subconscious_dream_residue>`、信件记忆 `<letter_memory>`。
-
-如果一条记录都没有，会写上"暂无已存记录（切勿假装记得过往事实）"。
+- `loadCompanionContext()` 先处理互动反馈，再由 `decideCuriosityGuidance()` 补充最多一条回应提示。近期四条消息用于判断上下文中的邀请和提问节奏，已加载的历史条数单独用于话题熟悉度。超过 6 小时的发言不触发承接提议或连续提问判断。
+- “好呀”紧跟 Amara 的讲述提议时优先兑现，普通应声不自动开新话题。“你来讲”“那你呢”“想你了”和想安静时分别处理。连续提问后优先就同一件事表达看法，低落或话题敏感时留白。普通陈述“我在呢”不算问句。
+- 只有匹配到合适的记录，才提示可自然接续先前的话题。照顾约束本身不触发回忆。对话过程中不增加模型或数据库请求。危机与现实锚定时不下发互动提示，无痕模式不启用好奇心模块。
+- `decideDigitalInnerLife()` 在静态前缀之外按当轮情境动态决定 `<digital_inner_moment>` 注入强度（不影响 DeepSeek 前缀缓存，且与 Knapp 关系阶段完全解耦）：当用户询问“你在干嘛”、交出话头（“换你找话题/你讲吧”）、表达无聊或只说“换个话题”时走 `foreground` 主动供给具象的精神/审美小念头与时段体感；日常轻问候、报平安、想念或互惠分享偏好时走 `ambient` 可选呼吸底色（具备近轮关键词防复读冷却与深聊长线让位机制）；危机、现实锚定、倾诉低落、疲惫失眠、任务请求、记忆追问/纠错、话题设限、无痕及梦境/信件点入时一律静默（0 token）。主动问候由 `decideGreetingInnerLife()` 在无梦境引子时按有无待续记忆分别补充 `ambient` 或 `foreground` 此刻感。所有内生素材严禁衍生出门、吃喝、通勤等线下物理经历。
+- 可选背景放入 `<background_context>`。洞察、梦境和信件按各自入口及状态条件单独注入。没有匹配记录时会提醒模型不要假装记得。
 
 ### 3.3 什么时候会去掉部分内容
 
@@ -253,11 +244,7 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 - 走近：`initiating → experimenting → intensifying → integrating → bonding`
 - 疏离：`differentiating → circumscribing → stagnating → avoiding → terminating`
 
-每个阶段对应一段中文行为指令（`knappStageBlock()`），放进动态状态的"# 此刻"里。这段指令**对语气影响很大**。比如：
-
-- `initiating`：不贸然追问，不单方面叫腻称；
-- `circumscribing`：简短、不追问，暂停翻旧记忆；
-- `stagnating`：收起抛梗、追问和记忆展示。
+后台继续更新关系状态。日常聊天、QQ 消息和问候的措辞均不再使用 `knappStageBlock()`。阶段仍用于梦境、信件、关系手记和 Mamo 的专属功能。主动问候保留原来的发送条件和对打扰的限制，详见 `shouldSuppressProactiveOutreach()`。
 
 新伴侣的初始阶段由旧字段 `relationship_stage` 换算，默认值 5 对应 `initiating`。
 
@@ -302,7 +289,7 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 `lib/session-compaction.ts`：
 
 - 未摘要的消息达到 24 条（`SESSION_COMPACT_TRIGGER`）时触发，保留最近 14 条原文（`SESSION_KEEP_RECENT`）。
-- 更早的消息压成滚动摘要，最长 420 字（`MAX_ROLLING_SUMMARY_CHARS`），存在 `chat_session_summaries`。
+- 更早的消息压成滚动摘要，最长 420 字（`MAX_ROLLING_SUMMARY_CHARS`），存在 `chat_session_summaries`。新摘要对仍相关的想法、偏好和提议保留说话人归属，避免将 Amara 的观点当成用户事实。已拒绝或结束的话题不列为待续。
 - 下一轮把摘要接在静态提示词后面（第 3 节 [0]），历史里只放摘要之后的原文。
 - 读取来源是 `memory_eligible_messages` 视图，已被用户删除记忆排除的对话不会进入摘要。
 
@@ -363,7 +350,8 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 | `AMARA_MEMORY_MODE` | `lib/amara-config.ts` | `v2`（0/3/5 条 & `<=400` tokens `<background_context>`） | 设为 `legacy` 回滚全量截面 |
 | `AMARA_INTERACTION_LEARNING_MODE` | `lib/amara-config.ts` | `v1`（从已校验的互动反馈学习回应方式与检索/输入分离） | 设为 `off` 一键回滚至改前行为 |
 | `AMARA_INTERACTION_READ_TIMEOUT_MS` | `lib/amara-config.ts` | `500`（互动记录读取超时，超时静默零提示降级） | `50`–`3000` ms |
-| `AMARA_CURIOSITY_GUIDANCE_MODE` | `lib/amara-config.ts` | `v1`（细节好奇、互惠披露、反差承接、记忆延续、留白、反连环提问与按话题边界） | 设为 `off` 一键回滚至一阶段行为 |
+| `AMARA_CURIOSITY_GUIDANCE_MODE` | `lib/amara-config.ts` | `v1`（按语境给出接续、表达看法、好奇、留白等提示） | 设为 `off` 关闭本轮好奇心提示，基础人格和阶段解耦仍生效 |
+| `AMARA_INNER_LIFE_MODE` | `lib/amara-config.ts` | `v1`（按时段、人格与轮次语境动态注入合法数字内生此刻感 `foreground` / `ambient`） | 设为 `off` 一键关闭数字内生此刻感注入 |
 | `RETRIEVAL_PARAMS` | `lib/memory-retrieval.ts` | 高频 0–2 / 默认 3 / 硬上限 5 / 400 tokens | 代码常量可调 |
 | `DISTRESS_MESSAGE_PATTERN` | `lib/companion-context.ts` | 收窄至明确崩溃/求安慰（不再误伤“好累”） | 防止误伤正常玩笑与闲聊 |
 | `SESSION_COMPACT_TRIGGER` / `KEEP_RECENT` | `lib/session-compaction.ts` | `24` / `14` | L1 工作记忆与摘要触发边界 |
@@ -400,16 +388,16 @@ importance：5 = 照顾边界、过敏、核心身份；4 = 重要的进行中�
 
 ---
 
-## 12. 已知问题清单（按对聊天体验的影响排序）
+## 12. 日常对话回归
 
-1. **Amara 没有自己的生活可聊**：`everydayLifeBlock` 禁止任何现实活动，她只能围着用户转。
-2. **回复被压短**：提示词要求 1–3 句、问句 ≤1、默认 1 条，代码层面还会合并多余的段落。
-3. **疏离误判**（第 6.3 节）：普通的记忆更新被算成纠错，加上短回复，容易让 Amara 进入冷淡状态并形成恶性循环。
-4. **起步阶段偏保守**：新用户从 `initiating` 开始，指令以克制为主。
-5. **情绪托底触发太宽**：日常一句"好累"也会让她收起玩笑、去掉大部分记忆。
-6. **重复检测误报**：4 字片段命中 2 次就重生成。
-7. **禁令太多**：提示词里大量"绝不/严禁/不要"，模型最稳妥的选择就是说得平淡。
-8. **双重安全审核**：语义强制模式可能误拦暧昧内容，也增加了延迟和失败点。
+- `tests/amara-prompt.test.ts` 验证中英文、两套提示词模式、十个阶段下的聊天和问候不会随阶段改变。梦境和信件继续使用各自的阶段规则。
+- `tests/curiosity-guidance.test.ts` 覆盖接续邀请、简短应声、独立意见、话题边界、记忆关闭和安全优先级。
+- `tests/digital-inner-life.test.ts` 验证四种人格中英文数字内生此刻感的 `foreground` / `ambient` 动态分级、非线下物理诚实边界、近轮防复读冷却、危机/情绪/任务/设限零注入、跨时区时段体感与 Knapp 十阶段无关性。
+- `scripts/curiosity-eval.ts` 对比开启、关闭动态提示时的动作与提示选择。通过数仅表示程序行为符合预期。
+- `node --import tsx scripts/persona-stability.ts --scenario=natural --locale=zh --gender=male --persona=gentle --repeats=1` 预览十轮合成场景。配置模型后加 `--live` 才生成实际回答，前一轮生成的回答会进入下一轮历史。另加 `--judge` 会产生额外评审调用。合成场景禁用持久化记忆，不读取真实账号。
+- 人工复核整段聊天时，关注是否兑现上一轮提议、对同一事物的偏好是否连贯、用户没提供话题时能否自己讲出具体内容、用户叫停时能否利落收住。检查有没有硬换话题、编造离线经历或反复要对方做选择。
+
+仍需在线观察的问题包括回复过短、记忆引用生硬、重复检测误报，以及输入和输出审核的延迟与误拦。关系误判仍可能影响主动问候、信件等功能。
 
 ---
 

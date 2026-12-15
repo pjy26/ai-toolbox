@@ -6,6 +6,7 @@
 export type ArchMode = "v2" | "legacy";
 export type InteractionLearningMode = "v1" | "off";
 export type CuriosityGuidanceMode = "v1" | "off";
+export type DigitalInnerLifeMode = "v1" | "off";
 export type FastThinkingMode = "disabled" | "low" | "auto";
 export type SlowThinkingMode = "disabled" | "low" | "enabled";
 
@@ -198,6 +199,21 @@ export function getInteractionReadTimeoutMs(): number {
  */
 export function getCuriosityGuidanceMode(): CuriosityGuidanceMode {
   const raw = process.env.AMARA_CURIOSITY_GUIDANCE_MODE?.trim().toLowerCase();
+  if (raw === "off" || raw === "0" || raw === "false" || raw === "disabled") {
+    return "off";
+  }
+  return "v1";
+}
+
+/**
+ * Rollback switch for legitimate digital endogenous inner-life injection:
+ * - "v1" (default): dynamic time-aware & persona-matched digital inner-moment cues
+ *   (`foreground` when handed the floor / asked what Amara is up to; `ambient` on casual
+ *   turns with anti-echo cooldown; `off` on crisis/distress/tasks/boundaries/handoffs).
+ * - "off": instant zero-downtime rollback to zero inner-life injection.
+ */
+export function getDigitalInnerLifeMode(): DigitalInnerLifeMode {
+  const raw = process.env.AMARA_INNER_LIFE_MODE?.trim().toLowerCase();
   if (raw === "off" || raw === "0" || raw === "false" || raw === "disabled") {
     return "off";
   }
