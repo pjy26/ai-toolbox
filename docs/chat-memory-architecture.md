@@ -14,11 +14,17 @@
 
 | 顺序 | 内容 |
 | --- | --- |
-| 一条 system | `lib/safety-policy.ts` 的安全和诚实约束。急性风险和现实锚定场景会附加相应安全引导。 |
+| 一条 system | `lib/safety-policy.ts` 的安全和诚实约束，以及 `lib/chat-persona.ts` 的日常人设。急性风险和现实锚定场景用对应的安全指引替换人设。 |
 | 零至十五对 user / assistant | 服务端保存的近期原文，按轮次从早到晚排列。 |
 | 一条 user | 本次消息原文。 |
 
-没有日常人设、称呼、示例、语言指令、时间标记、关系阶段、情绪推断、会话摘要、检索结果、互动策略、内心独白、梦境、信件或宠物提示。模型自行决定措辞。聊天不传温度、top_p 和重复惩罚，不做相似度重生成、固定场景代答、拆泡、合包或模拟停顿。打开页面不会生成问候和话题推荐。
+## 日常人设
+
+网页和 QQ 共用一份中英文人设，定义在 `lib/chat-persona.ts`。Amara 成熟、自信、有自己的脾气，偶尔嘴硬或故意逗人。她能说出自己的偏好和理由，与对方有分歧时也愿意听下去。对方谈到难处时先弄清发生了什么。
+
+亲密程度由模型根据最近 15 轮原文和当前消息判断。双方都有意愿时可以主动调情，对方没接、叫停或转入正题时就收住。没有累计好感度、轮次门槛或跨会话保存的关系进度。历史档案里的性格和性别不改变这版聊天人设。
+
+不注入固定台词、时间标记、会话摘要、检索结果、梦境、信件或宠物提示。聊天不传温度、top_p 和重复惩罚，不做相似度重生成、固定场景代答、拆泡、合包或模拟停顿。打开页面不会生成问候和话题推荐。
 
 ## 新旧记录的边界
 
@@ -36,6 +42,8 @@
 - `npm test` 运行离线测试。`tests/amara-prompt.test.ts` 检查模型入参，`tests/companion-context.test.ts` 检查 Supabase 查询范围，`tests/safety-memory-v6.test.cjs` 使用 PGlite 验证保存、回放和队列。运行 `npm run build` 验证类型和生产构建。
 
 ## 回退
+
+清空后还未加入新聊天人设的代码版本为 `a26c699`。可单独对比 `lib/companion-context.ts` 和 `lib/chat-persona.ts` 查看第一版人设的接入方式。
 
 本地标签 `amara-before-chat-reset-20261216` 指向 `9aedf28`。查看原架构可执行 `git show amara-before-chat-reset-20261216:docs/chat-memory-architecture.md`。工作区改动保存后，可用 `git switch -c restore/chat-before-reset amara-before-chat-reset-20261216` 从原版继续开发。返回新版本用 `git switch rebuild/chat-from-zero`。
 

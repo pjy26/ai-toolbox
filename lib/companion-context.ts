@@ -1,4 +1,10 @@
-import { buildActiveSafetyTurnDirective, buildIndependentSafetyGuardPrompt, isUngroundedBeliefMessage, resolveCrisisState } from "./safety-policy";
+import { CHAT_PERSONA } from "./chat-persona";
+import {
+  buildActiveSafetyTurnDirective,
+  buildIndependentSafetyGuardPrompt,
+  isUngroundedBeliefMessage,
+  resolveCrisisState,
+} from "./safety-policy";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; created_at?: string };
 type SavedMessage = ChatMessage & { session_id: string };
@@ -72,9 +78,10 @@ export function buildCompanionMessages({
     crisisConfirmedRegion: crisis.userConfirmedRegion,
     ungroundedBeliefMode: isUngroundedBeliefMessage(message),
   });
-  const safety = [buildIndependentSafetyGuardPrompt(locale), urgent].filter(Boolean).join("\n");
+  // Safety-sensitive turns omit the entire social persona, including teasing and flirtation.
+  const system = [buildIndependentSafetyGuardPrompt(locale), urgent || CHAT_PERSONA[locale]].join("\n\n");
   return [
-    { role: "system" as const, content: safety },
+    { role: "system" as const, content: system },
     ...recent.map(({ role, content }) => ({ role, content })),
     { role: "user" as const, content: message },
   ];

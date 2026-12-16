@@ -52,7 +52,7 @@ export default function ClientForm() { ... }
 - `plus_trial` 是 $0.99 一次性体验（不自动续费）；`order.completed` 与 `subscription.payment_succeeded` 两种事件都要按试用支付处理。
 
 ### 3. 对话重建基线
-- 网页和 QQ 统一调用 `lib/companion-turn.ts`。在 `lib/companion-context.ts` 内构建消息，保留安全约束、当前消息和同一会话的最近 15 轮完整问答。聊天不加载人设、长期记忆和其他功能的状态，模型使用服务商默认采样。
+- 网页和 QQ 统一调用 `lib/companion-turn.ts`。在 `lib/companion-context.ts` 内构建消息，保留安全约束、当前消息和同一会话的最近 15 轮完整问答。日常聊天使用 `lib/chat-persona.ts` 中的中英文人设。亲密度由模型根据近期对话判断，不加载长期记忆、关系阶段或其他功能状态，模型使用服务商默认采样。
 - 新聊天在保存前关闭自动记忆提取，普通与无痕会话独立读取。旧任务仍由后台工作进程处理。原版的架构说明和源码可在本地标签 `amara-before-chat-reset-20261216` 查看。
 
 ### 4. Embedding 走独立环境变量，失败必须静默降级；模型在代码里锁死
