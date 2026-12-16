@@ -1,23 +1,11 @@
-/**
- * Centralized, testable, rollback-friendly runtime configuration for Amara's
- * prompt architecture, fast/slow brain split, chat rhythm, and memory recall.
- */
-
 export type ArchMode = "v2" | "legacy";
 export type InteractionLearningMode = "v1" | "off";
-export type CuriosityGuidanceMode = "v1" | "off";
-export type DigitalInnerLifeMode = "v1" | "off";
 export type FastThinkingMode = "disabled" | "low" | "auto";
 export type SlowThinkingMode = "disabled" | "low" | "enabled";
 
 export interface FastBrainConfig {
   model: string;
   thinkingMode: FastThinkingMode;
-  temperature: number;
-  regenerateTemperature: number;
-  topP: number;
-  frequencyPenalty: number;
-  presencePenalty: number;
   maxTokens: number;
 }
 
@@ -26,18 +14,6 @@ export interface SlowBrainConfig {
   thinkingMode: SlowThinkingMode;
   temperature: number;
   maxTokens: number;
-}
-
-export interface ChatRhythmConfig {
-  mode: ArchMode;
-  initialPauseMinMs: number;
-  initialPauseMaxMs: number;
-  bubblePauseMinMs: number;
-  bubblePauseMaxMs: number;
-  maxBubbles: 1 | 2 | 3 | 4;
-  burstDebounceMs: number;
-  burstTypingExtensionMs: number;
-  burstMaxWaitMs: number;
 }
 
 export interface MemoryRetrievalConfig {
@@ -62,10 +38,6 @@ function readNumEnv(keys: string[], fallback: number, min: number, max: number):
   return fallback;
 }
 
-export function getPromptArchMode(): ArchMode {
-  return process.env.AMARA_PROMPT_MODE?.trim().toLowerCase() === "legacy" ? "legacy" : "v2";
-}
-
 export function getFastBrainConfig(): FastBrainConfig {
   const model =
     process.env.COMPANION_FAST_MODEL?.trim() ||
@@ -80,11 +52,6 @@ export function getFastBrainConfig(): FastBrainConfig {
   return {
     model,
     thinkingMode,
-    temperature: readNumEnv(["COMPANION_FAST_TEMPERATURE"], 0.85, 0, 1.5),
-    regenerateTemperature: readNumEnv(["COMPANION_FAST_REGEN_TEMPERATURE"], 0.92, 0, 1.5),
-    topP: readNumEnv(["COMPANION_FAST_TOP_P"], 0.92, 0.1, 1),
-    frequencyPenalty: readNumEnv(["COMPANION_FAST_FREQUENCY_PENALTY"], 0.25, -2, 2),
-    presencePenalty: readNumEnv(["COMPANION_FAST_PRESENCE_PENALTY"], 0.15, -2, 2),
     maxTokens: Math.round(readNumEnv(["COMPANION_FAST_MAX_TOKENS"], defaultMaxTokens, 100, 4096)),
   };
 }
@@ -107,56 +74,6 @@ export function getSlowBrainConfig(): SlowBrainConfig {
   };
 }
 
-export function getChatRhythmConfig(): ChatRhythmConfig {
-  const rawMode =
-    process.env.AMARA_RHYTHM_MODE?.trim().toLowerCase() ||
-    process.env.NEXT_PUBLIC_AMARA_RHYTHM_MODE?.trim().toLowerCase();
-  const mode: ArchMode = rawMode === "legacy" ? "legacy" : "v2";
-  const initialPauseMinMs = Math.round(
-    readNumEnv(["NEXT_PUBLIC_AMARA_INITIAL_PAUSE_MIN_MS", "AMARA_INITIAL_PAUSE_MIN_MS"], 800, 0, 10000),
-  );
-  const initialPauseMaxMs = Math.round(
-    readNumEnv(
-      ["NEXT_PUBLIC_AMARA_INITIAL_PAUSE_MAX_MS", "AMARA_INITIAL_PAUSE_MAX_MS"],
-      Math.max(2500, initialPauseMinMs),
-      initialPauseMinMs,
-      15000,
-    ),
-  );
-  const bubblePauseMinMs = Math.round(
-    readNumEnv(["NEXT_PUBLIC_AMARA_BUBBLE_PAUSE_MIN_MS", "AMARA_BUBBLE_PAUSE_MIN_MS"], 700, 0, 10000),
-  );
-  const bubblePauseMaxMs = Math.round(
-    readNumEnv(
-      ["NEXT_PUBLIC_AMARA_BUBBLE_PAUSE_MAX_MS", "AMARA_BUBBLE_PAUSE_MAX_MS"],
-      Math.max(2400, bubblePauseMinMs),
-      bubblePauseMinMs,
-      15000,
-    ),
-  );
-  const rawMaxBubbles = Math.round(
-    readNumEnv(["NEXT_PUBLIC_AMARA_MAX_BUBBLES", "AMARA_MAX_BUBBLES"], mode === "legacy" ? 2 : 4, 1, 4),
-  );
-  const maxBubbles = (rawMaxBubbles <= 1 ? 1 : rawMaxBubbles === 2 ? 2 : rawMaxBubbles === 3 ? 3 : 4) as 1 | 2 | 3 | 4;
-  return {
-    mode,
-    initialPauseMinMs,
-    initialPauseMaxMs,
-    bubblePauseMinMs,
-    bubblePauseMaxMs,
-    maxBubbles,
-    burstDebounceMs: Math.round(
-      readNumEnv(["NEXT_PUBLIC_AMARA_BURST_DEBOUNCE_MS", "AMARA_BURST_DEBOUNCE_MS"], 2000, 200, 8000),
-    ),
-    burstTypingExtensionMs: Math.round(
-      readNumEnv(["NEXT_PUBLIC_AMARA_BURST_EXTENSION_MS", "AMARA_BURST_EXTENSION_MS"], 1800, 200, 8000),
-    ),
-    burstMaxWaitMs: Math.round(
-      readNumEnv(["NEXT_PUBLIC_AMARA_BURST_MAX_WAIT_MS", "AMARA_BURST_MAX_WAIT_MS"], 5000, 1000, 15000),
-    ),
-  };
-}
-
 export function getMemoryRetrievalConfig(): MemoryRetrievalConfig {
   const mode: ArchMode =
     process.env.AMARA_MEMORY_MODE?.trim().toLowerCase() === "legacy" ? "legacy" : "v2";
@@ -173,47 +90,9 @@ export function getMemoryRetrievalConfig(): MemoryRetrievalConfig {
   };
 }
 
-/**
- * Rollback switch for interaction-feedback learning:
- * - "v1" (default): read verified interaction events, run deterministic policy, separate retrieval from prompt input.
- * - "off": instant zero-downtime rollback to pre-change behavior.
- */
+// Applies to the background worker for previously queued turns.
 export function getInteractionLearningMode(): InteractionLearningMode {
   const raw = process.env.AMARA_INTERACTION_LEARNING_MODE?.trim().toLowerCase();
-  if (raw === "off" || raw === "0" || raw === "false" || raw === "disabled") {
-    return "off";
-  }
-  return "v1";
-}
-
-export function getInteractionReadTimeoutMs(): number {
-  return Math.round(readNumEnv(["AMARA_INTERACTION_READ_TIMEOUT_MS"], 500, 50, 3000));
-}
-
-/**
- * Rollback switch for Phase 2 natural curiosity & self-disclosure guidance:
- * - "v1" (default): lightweight zero-LLM conversation guidance (detail curiosity,
- *   reciprocal self-disclosure, contrast reflection, memory continuation, leaving space,
- *   anti-interview question pacing, and per-topic familiarity/boundary isolation).
- * - "off": instant zero-downtime rollback to Phase 1 behavior.
- */
-export function getCuriosityGuidanceMode(): CuriosityGuidanceMode {
-  const raw = process.env.AMARA_CURIOSITY_GUIDANCE_MODE?.trim().toLowerCase();
-  if (raw === "off" || raw === "0" || raw === "false" || raw === "disabled") {
-    return "off";
-  }
-  return "v1";
-}
-
-/**
- * Rollback switch for legitimate digital endogenous inner-life injection:
- * - "v1" (default): dynamic time-aware & persona-matched digital inner-moment cues
- *   (`foreground` when handed the floor / asked what Amara is up to; `ambient` on casual
- *   turns with anti-echo cooldown; `off` on crisis/distress/tasks/boundaries/handoffs).
- * - "off": instant zero-downtime rollback to zero inner-life injection.
- */
-export function getDigitalInnerLifeMode(): DigitalInnerLifeMode {
-  const raw = process.env.AMARA_INNER_LIFE_MODE?.trim().toLowerCase();
   if (raw === "off" || raw === "0" || raw === "false" || raw === "disabled") {
     return "off";
   }

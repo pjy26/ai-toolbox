@@ -2,12 +2,54 @@ import { embedText } from "./embedding";
 import { getLocalDateAndHour } from "./timezone";
 import { matchesRetractionHashes, extractDistinctiveEntityTokens } from "./memory-retraction";
 import { normalizeMemoryText, isUnsafeRelationshipMemory } from "./memory-reliability";
-import {
-  isTrustedPreferenceValue,
-  type InteractionEvent,
-  type InteractionOp,
-  type InteractionPreferenceValue,
-} from "./interaction-policy";
+
+type InteractionOp =
+  | "adopt"
+  | "preference"
+  | "repair"
+  | "retire"
+  | "resetStyle"
+  | "pause"
+  | "resume"
+  | "erase";
+
+type InteractionPreferenceValue = "listen" | "start" | "celebrate" | "noProbe" | "shareView";
+
+interface InteractionEvent {
+  user: string;
+  companion: string;
+  topic: string;
+  scene: string;
+  seq: number;
+  op: InteractionOp;
+  verified: boolean;
+  sourceRole: "user" | "assistant" | "system";
+  sourceId?: string | null;
+  session?: string | null;
+  priorReplyId?: string | null;
+  originId?: string | null;
+  evidence?: string | null;
+  literal?: string | null;
+  meaning?: string | null;
+  value?: string | null;
+  explicitFuture?: boolean;
+  until?: number | null;
+  expiresAt?: string | null;
+  topicLabel?: string | null;
+  scopeOwner?: string | null;
+  scopeKeywords?: string[];
+  topicEmbedding?: unknown;
+}
+
+function isTrustedPreferenceValue(value: unknown): value is InteractionPreferenceValue {
+  return (
+    value === "listen" ||
+    value === "start" ||
+    value === "celebrate" ||
+    value === "noProbe" ||
+    value === "shareView"
+  );
+}
 
 /**
  * Slow-brain extraction instructions fragment, strict server-side verification gate,
@@ -418,7 +460,7 @@ export function mapInteractionRowToEvent(row: Record<string, any>): InteractionE
 /**
  * Loads verified interaction events for a companion with a strict read timeout.
  * On timeout, network glitch, or pre-migration DB, resolves cleanly to `timedOut: true` / `[]`
- * so foreground chat NEVER stalls or errors out.
+ * so a background task can still process a pending turn.
  */
 export async function loadCompanionInteractionEvents(
   db: any,

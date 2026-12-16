@@ -1,58 +1,32 @@
 "use client";
 
-import { useState, useRef, useEffect, useLayoutEffect, useCallback, useReducer, Suspense } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, Suspense } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Send, User, Crown, LogOut, ChevronRight, Mail, MoonStar, EyeOff, X } from "lucide-react";
-import { formatDate, type Dream } from "@/components/amara-ui";
-import { type LetterDetail } from "@/lib/letter";
-import { AdoptionCard } from "@/components/pet/adoption-card";
-import { Mamo } from "@/components/pet/mamo";
-import { MamoEasterEgg } from "@/components/pet/mamo-easter-egg";
-import { useConsoleQuery } from "@/components/console-query";
-import type { MamoPresentation, PetResponse } from "@/lib/pet";
+import { Send, User, Crown, LogOut, ChevronRight, EyeOff, X } from "lucide-react";
+import { formatDate } from "@/components/amara-ui";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
-import { normalizeChatReply, readSavedReply, replyBubbleDelay, splitChatReply } from "@/lib/chat-reply";
-import { computeInitialReplyPauseMs, planMidReplyInterruption } from "@/lib/chat-rhythm";
+import { readSavedReply } from "@/lib/chat-reply";
 import { recoverPersistedReply } from "@/lib/chat-recovery";
-import {
-  appendToUserBurst,
-  joinUserBurst,
-  nextUserBurstDelayMs,
-  type UserBurstDraft,
-} from "@/lib/chat-burst";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
 import { formatUsd, SUPPORT_EMAIL } from "@/lib/membership-plans";
 import { openWaffoCheckout } from "@/lib/waffo-browser";
 import { useCompanionSpace } from "@/components/companion-space";
 import { trackProductEvent } from "@/lib/product-events";
 import {
-  appendUniqueMessage,
   buildChatTimeline,
   isNearChatBottom,
   prependUniqueMessages,
   scrollTopAfterPrepend,
   type ChatTimelineMessage,
 } from "@/lib/chat-timeline";
-import {
-  initialSuggestionLatch,
-  normalizeChatSuggestions,
-  suggestionLatchReducer,
-  visibleChatSuggestions,
-  type ChatSuggestion,
-} from "@/lib/chat-suggestions-view";
 
 type Message = ChatTimelineMessage;
-type DreamContext = Pick<Dream, "id" | "title">;
-type LetterContext = Pick<LetterDetail, "id" | "title">;
-type SendReferences = { dream_id?: string; letter_id?: string; ephemeral?: boolean };
 type PendingTurn = {
   fingerprint: string;
   id: string;
   session: string | null;
-  dream_id?: string;
-  letter_id?: string;
   ephemeral?: boolean;
   locale: "en" | "zh";
 };
@@ -61,27 +35,11 @@ function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-function bubbleCornerClass(isUser: boolean, index: number, total: number): string {
-  if (total <= 1) {
-    return isUser ? "rounded-[18px] rounded-br-[5px]" : "rounded-[18px] rounded-bl-[5px]";
-  }
-  if (index === 0) {
-    return isUser ? "rounded-[18px] rounded-br-[6px]" : "rounded-[18px] rounded-bl-[6px]";
-  }
-  if (index === total - 1) {
-    return isUser
-      ? "rounded-[18px] rounded-tr-[6px] rounded-br-[5px]"
-      : "rounded-[18px] rounded-tl-[6px] rounded-bl-[5px]";
-  }
-  return isUser ? "rounded-[18px] rounded-r-[6px]" : "rounded-[18px] rounded-l-[6px]";
-}
-
 interface Companion {
   id: string;
   relationship_type: "friend" | "lover";
   companion_name: string | null;
   user_nickname: string | null;
-  persona?: string;
 }
 
 interface Quota {
@@ -112,98 +70,46 @@ function ChatInner() {
   localeRef.current = locale;
   const userId = session?.user.id || null;
   const { profiles, reloadProfiles } = useCompanionSpace();
-  const { data: petState, mutate: refreshPet } = useConsoleQuery<PetResponse>("/api/pet");
   const activeProfile = profiles?.companions.find((item) => item.id === profiles.activeCompanionId);
   const params = useSearchParams();
-  // Amara is a romantic companion only; the friend variant has been removed.
+  // The profile table requires a relationship type. It is never sent to the model.
   const role = "lover" as const;
 
   const [companion, setCompanion] = useState<Companion | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [amaraTyping, setAmaraTyping] = useState(false);
   const [slowReplyHint, setSlowReplyHint] = useState<"none" | "slow" | "recovering">("none");
   const [initLoading, setInitLoading] = useState(true);
   const [quota, setQuota] = useState<Quota | null>(null);
   const [showPaywall, setShowPaywall] = useState(false);
   const [showMyDrawer, setShowMyDrawer] = useState(false);
-  const [dreamContext, setDreamContext] = useState<DreamContext | null>(null);
-  const [letterContext, setLetterContext] = useState<LetterContext | null>(null);
   const [ephemeralMode, setEphemeralMode] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sendError, setSendError] = useState("");
   const [hasMore, setHasMore] = useState(false);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [suggestions, setSuggestions] = useState<ChatSuggestion[]>([]);
-  const [greetingSettled, setGreetingSettled] = useState(false);
-  const [greetingPresent, setGreetingPresent] = useState(false);
-  const [placeholderIndex, setPlaceholderIndex] = useState(0);
   const [timeZone, setTimeZone] = useState("UTC");
-  const [suggestionLatch, dispatchSuggestionLatch] = useReducer(suggestionLatchReducer, initialSuggestionLatch);
   const [showPaySuccess, setShowPaySuccess] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef("");
   const sessionIdRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
   const pendingRef = useRef<PendingTurn | null>(null);
-  const draftBurstRef = useRef<UserBurstDraft | null>(null);
-  const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initRunRef = useRef(0);
-  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const revealRef = useRef<{
-    localId: string;
-    turnId?: string;
-    fullText: string;
-    bubbles: string[];
-    revealedCount: number;
-    runId: number;
-  } | null>(null);
-  const inFlightTurnRef = useRef<{
-    turnId: string;
-    userKey: string;
-    userText: string;
-    startedAt: number;
-    references: SendReferences;
-  } | null>(null);
-  const supersededTurnIdRef = useRef<string | null>(null);
-  const flushBurstRef = useRef<() => Promise<void>>(async () => {});
-  const scheduleBurstFlushRef = useRef<(immediate?: boolean) => void>(() => {});
   const companionRef = useRef<Companion | null>(null);
   const initialBottomRef = useRef(false);
   const prependScrollRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const followBottomRef = useRef(true);
   const historyLoadingRef = useRef(false);
   const activeSendAbortRef = useRef<AbortController | null>(null);
-  const activeGreetingAbortRef = useRef<AbortController | null>(null);
-  const userSentInRunRef = useRef(false);
-  const suggestionRequestRef = useRef(0);
-  const suggestionLatchRef = useRef(false);
   companionRef.current = companion;
-  inputRef.current = input;
   sessionIdRef.current = sessionId;
-
-  const latchSuggestions = useCallback((type: "input" | "send") => {
-    suggestionLatchRef.current = true;
-    dispatchSuggestionLatch({ type });
-  }, []);
 
   useEffect(() => {
     const zone = browserTimeZone();
     setTimeZone(zone);
   }, []);
-
-  useEffect(() => {
-    setPlaceholderIndex(0);
-    const reduceMotion = typeof window.matchMedia === "function"
-      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduceMotion || copy.inputPlaceholders.length < 2) return;
-    const timer = setInterval(() => {
-      setPlaceholderIndex((current) => (current + 1) % copy.inputPlaceholders.length);
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [locale, copy.inputPlaceholders.length]);
 
   // 支付成功回跳：刷新配额 + 显示成功提示（5 秒后自动消失）
   useEffect(() => {
@@ -223,87 +129,9 @@ function ChatInner() {
     if (showPaywall) void trackProductEvent("paywall_viewed", { companionId: companion?.id, locale });
   }, [showPaywall]);
 
-  const dreamIdParam = params.get("dream") || params.get("dream_id");
-  useEffect(() => {
-    if (!dreamIdParam || !userId) return;
-    let active = true;
-    fetch(`/api/dreams/${encodeURIComponent(dreamIdParam)}`, { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data?.dream) return;
-        const d = data.dream as Dream;
-        setDreamContext(d);
-        const title = d.title || (localeRef.current === "zh" ? "那场梦" : "that dream");
-        setInput((prev) =>
-          prev.trim()
-            ? prev
-            : fillCopy(chatCopy[localeRef.current].dreamStarter, { title }),
-        );
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [dreamIdParam, userId]);
-
-  const letterIdParam = params.get("letter") || params.get("letter_id");
-  const letterQuoteParam = params.get("quote");
-  useEffect(() => {
-    if (!letterIdParam || !userId) return;
-    let active = true;
-    fetch(`/api/letters/${encodeURIComponent(letterIdParam)}`, { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data?.letter) return;
-        const letter = data.letter as LetterDetail;
-        setLetterContext(letter);
-        const title = letter.title || (localeRef.current === "zh" ? "那封信" : "your letter");
-        const cleanQuote = letterQuoteParam ? letterQuoteParam.trim().slice(0, 120) : "";
-        setInput((prev) =>
-          prev.trim()
-            ? prev
-            : cleanQuote
-              ? fillCopy(chatCopy[localeRef.current].letterQuoteStarter, { title, quote: cleanQuote })
-              : fillCopy(chatCopy[localeRef.current].letterStarter, { title }),
-        );
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [letterIdParam, letterQuoteParam, userId]);
-
-  /* ── 主线历史、开场白与分页 ── */
   const isCurrentCompanion = useCallback((runId: number, companionId: string) => (
     initRunRef.current === runId && companionRef.current?.id === companionId
   ), []);
-
-  /**
-   * Stops an in-progress bubble reveal cleanly when the user sends a follow-up mid-reply:
-   * - If still in initial pause (0 bubbles shown), removes the obsolete typing placeholder and returns
-   *   its turnId so the server can exclude the superseded turn.
-   * - If >=1 bubble was already shown, freezes on the shown bubbles without dumping remaining stale ones.
-   */
-  const interruptPendingReveal = useCallback((): string | null => {
-    const active = revealRef.current;
-    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
-    revealTimerRef.current = null;
-    revealRef.current = null;
-    setAmaraTyping(false);
-    if (!active || active.runId !== initRunRef.current) return null;
-    if (active.revealedCount <= 0) {
-      setMessages((current) => current.filter((message) => message.localId !== active.localId));
-      return active.turnId || null;
-    }
-    const frozenText = active.bubbles.slice(0, active.revealedCount).join("\n\n");
-    setMessages((current) => current.map((message) => (
-      message.localId === active.localId
-        ? { ...message, content: frozenText || message.content, typing: false }
-        : message
-    )));
-    return null;
-  }, []);
-
-  const clearBurstTimer = useCallback(() => {
-    if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
-    burstTimerRef.current = null;
-  }, []);
 
   const init = useCallback(async () => {
     if (!localeReady) return;
@@ -311,18 +139,9 @@ function ChatInner() {
     const isCurrent = () => initRunRef.current === runId;
     activeSendAbortRef.current?.abort();
     activeSendAbortRef.current = null;
-    activeGreetingAbortRef.current?.abort();
-    activeGreetingAbortRef.current = null;
-    userSentInRunRef.current = false;
-    clearBurstTimer();
-    draftBurstRef.current = null;
     sendingRef.current = false;
     pendingRef.current = null;
     historyLoadingRef.current = false;
-    suggestionRequestRef.current += 1;
-    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
-    revealTimerRef.current = null;
-    revealRef.current = null;
     prependScrollRef.current = null;
     initialBottomRef.current = false;
     followBottomRef.current = true;
@@ -330,17 +149,15 @@ function ChatInner() {
     sessionIdRef.current = null;
     setInitLoading(true);
     setCompanion(null);
+    setInput("");
+    setEphemeralMode(false);
     setMessages([]);
     setSessionId(null);
     setLoading(false);
-    setAmaraTyping(false);
     setSlowReplyHint("none");
     setHistoryLoading(false);
     setHasMore(false);
     setNextBefore(null);
-    setSuggestions([]);
-    setGreetingSettled(false);
-    setGreetingPresent(false);
     setSendError("");
 
     if (!userId) {
@@ -372,10 +189,8 @@ function ChatInner() {
 
       companionRef.current = c;
       setCompanion(c);
-      setInitLoading(false);
-      const timezone = browserTimeZone();
       const threadRes = await fetch(
-        `/api/companion/thread?companion_id=${encodeURIComponent(c.id)}&timezone=${encodeURIComponent(timezone)}&limit=40`,
+        `/api/companion/thread?companion_id=${encodeURIComponent(c.id)}&limit=40`,
         { cache: "no-store" },
       );
       if (!isCurrent()) return;
@@ -385,7 +200,6 @@ function ChatInner() {
         messages: Array<{ id: string; role: "user" | "assistant"; content: string; created_at?: string }>;
         has_more: boolean;
         next_before: string | null;
-        greeting_due: boolean;
       };
       if (!isCurrent() || !threadData.session_id || !Array.isArray(threadData.messages)) return;
 
@@ -401,92 +215,24 @@ function ChatInner() {
       initialBottomRef.current = true;
       followBottomRef.current = true;
       setMessages(history);
-
-      if (threadData.greeting_due && !userSentInRunRef.current) {
-        setAmaraTyping(true);
-        const greetController = new AbortController();
-        activeGreetingAbortRef.current = greetController;
-        try {
-          let storedLocale: string | null = null;
-          try { storedLocale = window.localStorage.getItem("amara-locale"); } catch { /* use provider locale */ }
-          const requestLocale = storedLocale === "zh" || storedLocale === "en" ? storedLocale : localeRef.current;
-          const greetRes = await fetch("/api/companion/greeting", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: greetController.signal,
-            body: JSON.stringify({ companion_id: c.id, locale: requestLocale, timezone }),
-          });
-          if (!isCurrent() || userSentInRunRef.current) {
-            if (isCurrent() && !sendingRef.current) setAmaraTyping(false);
-            return;
-          }
-          if (greetRes.ok) {
-            const greetData = await greetRes.json() as {
-              greeting: string | null;
-              session_id: string;
-              message_id?: string;
-              created_at?: string;
-            };
-            if (!isCurrent() || userSentInRunRef.current) {
-              if (isCurrent() && !sendingRef.current) setAmaraTyping(false);
-              return;
-            }
-            if (greetData.session_id) {
-              setSessionId(greetData.session_id);
-              sessionIdRef.current = greetData.session_id;
-            }
-            const greeting = typeof greetData.greeting === "string" ? greetData.greeting.trim() : "";
-            if (greeting) {
-              setGreetingPresent(true);
-              revealReplyBubbles(greeting, {
-                id: greetData.message_id,
-                created_at: greetData.created_at || new Date().toISOString(),
-              }, runId);
-            } else {
-              setAmaraTyping(false);
-            }
-          } else {
-            setAmaraTyping(false);
-          }
-        } catch (error) {
-          if (isCurrent()) {
-            if (!sendingRef.current) setAmaraTyping(false);
-            if (!(error instanceof Error && error.name === "AbortError")) {
-              console.error("开场白加载失败:", error);
-            }
-          }
-        } finally {
-          if (activeGreetingAbortRef.current === greetController) {
-            activeGreetingAbortRef.current = null;
-          }
-        }
-      }
     } catch (error) {
       if (!isCurrent()) return;
       console.error(error);
       setSendError(chatCopy[localeRef.current].errorGeneric);
     } finally {
       if (isCurrent()) {
-        setGreetingSettled(true);
         setInitLoading(false);
       }
     }
-  }, [userId, localeReady, role, activeProfile, reloadProfiles, clearBurstTimer]);
+  }, [userId, localeReady, role, activeProfile, reloadProfiles]);
 
   useEffect(() => {
     void init();
     return () => {
       initRunRef.current += 1;
       activeSendAbortRef.current?.abort();
-      activeGreetingAbortRef.current?.abort();
-      activeGreetingAbortRef.current = null;
-      clearBurstTimer();
-      draftBurstRef.current = null;
-      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
-      revealTimerRef.current = null;
-      revealRef.current = null;
     };
-  }, [init, clearBurstTimer]);
+  }, [init]);
 
   /* 首屏直接定位底部；分页只补偿高度差；流式跟随仅在用户仍接近底部时发生。 */
   useLayoutEffect(() => {
@@ -510,136 +256,7 @@ function ChatInner() {
       return;
     }
     if (followBottomRef.current) element.scrollTop = element.scrollHeight;
-  // Async suggestions change the viewport height after the first history paint.
-  }, [messages, suggestions.length, suggestionLatch.latched, petState?.invite_turn_id, petState?.pet]);
-
-  /**
-   * Reveal companion replies bubble-by-bubble with a configurable 800-2500ms initial
-   * typing pause (minus elapsed network time) and content-length dynamic pauses.
-   */
-  function revealReplyBubbles(
-    text: string,
-    server: { id?: string; turnId?: string; created_at: string; elapsedMs?: number; mamo?: MamoPresentation },
-    runId: number,
-    existingLocalId?: string,
-  ) {
-    if (runId !== initRunRef.current) return;
-    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
-    revealTimerRef.current = null;
-    revealRef.current = null;
-
-    const fullText = normalizeChatReply(text, 4);
-    const bubbles = splitChatReply(fullText);
-    const localId = existingLocalId || (server.id ? `server:${server.id}` : `greeting:${runId}`);
-    const reduceMotion = typeof window.matchMedia === "function"
-      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    const upsert = (content: string, typing: boolean) => {
-      const nextMessage: Message = {
-        id: server.id,
-        mamo: typing ? undefined : server.mamo,
-        localId,
-        role: "assistant",
-        content,
-        created_at: server.created_at,
-        animate: true,
-        typing,
-      };
-      setMessages((current) => {
-        if (current.some((item) => item.localId === localId)) {
-          return current.map((item) => item.localId === localId
-            ? { ...item, ...nextMessage, id: server.id || item.id }
-            : item);
-        }
-        return appendUniqueMessage(current, nextMessage);
-      });
-    };
-
-    if (reduceMotion || bubbles.length === 0) {
-      upsert(fullText, false);
-      setAmaraTyping(false);
-      if (draftBurstRef.current && !sendingRef.current) {
-        scheduleBurstFlushRef.current(false);
-      }
-      return;
-    }
-
-    const initialDelay = computeInitialReplyPauseMs(bubbles[0], {
-      elapsedMs: server.elapsedMs ?? 0,
-    });
-
-    const startBubbleSequence = () => {
-      if (runId !== initRunRef.current) return;
-      if (bubbles.length <= 1) {
-        revealTimerRef.current = null;
-        revealRef.current = null;
-        upsert(fullText, false);
-        setAmaraTyping(false);
-        if (draftBurstRef.current && !sendingRef.current) {
-          scheduleBurstFlushRef.current(false);
-        }
-        return;
-      }
-
-      upsert(bubbles[0], true);
-      setAmaraTyping(true);
-      revealRef.current = {
-        localId,
-        turnId: server.turnId,
-        fullText,
-        bubbles,
-        revealedCount: 1,
-        runId,
-      };
-
-      let nextIndex = 1;
-      const scheduleNext = () => {
-        const nextBubble = bubbles[nextIndex];
-        revealTimerRef.current = setTimeout(() => {
-          if (runId !== initRunRef.current || revealRef.current?.localId !== localId) return;
-          const shown = bubbles.slice(0, nextIndex + 1).join("\n\n");
-          const hasMoreBubbles = nextIndex + 1 < bubbles.length;
-          if (revealRef.current) {
-            revealRef.current.revealedCount = nextIndex + 1;
-          }
-          setMessages((current) => current.map((item) => (
-            item.localId === localId
-              ? { ...item, content: hasMoreBubbles ? shown : fullText, typing: hasMoreBubbles, mamo: hasMoreBubbles ? undefined : server.mamo }
-              : item
-          )));
-          nextIndex += 1;
-          if (hasMoreBubbles) {
-            scheduleNext();
-            return;
-          }
-          revealTimerRef.current = null;
-          revealRef.current = null;
-          setAmaraTyping(false);
-          if (draftBurstRef.current && !sendingRef.current) {
-            scheduleBurstFlushRef.current(false);
-          }
-        }, replyBubbleDelay(nextBubble));
-      };
-      scheduleNext();
-    };
-
-    if (initialDelay > 0) {
-      upsert("", true);
-      setAmaraTyping(true);
-      revealRef.current = {
-        localId,
-        turnId: server.turnId,
-        fullText,
-        bubbles,
-        revealedCount: 0,
-        runId,
-      };
-      revealTimerRef.current = setTimeout(startBubbleSequence, initialDelay);
-      return;
-    }
-
-    startBubbleSequence();
-  }
+  }, [messages]);
 
   const loadEarlier = useCallback(async () => {
     const companionId = companion?.id;
@@ -654,7 +271,7 @@ function ChatInner() {
     setHistoryLoading(true);
     try {
       const response = await fetch(
-        `/api/companion/thread?companion_id=${encodeURIComponent(companionId)}&timezone=${encodeURIComponent(browserTimeZone())}&limit=40&before=${encodeURIComponent(cursor)}`,
+        `/api/companion/thread?companion_id=${encodeURIComponent(companionId)}&limit=40&before=${encodeURIComponent(cursor)}`,
         { cache: "no-store" },
       );
       if (!response.ok) throw new Error("Could not load earlier messages");
@@ -667,6 +284,7 @@ function ChatInner() {
       const older = Array.isArray(data.messages) ? data.messages.map((message) => ({
         ...message,
         localId: `server:${message.id}`,
+        archived: cursor.startsWith("archive:"),
         animate: false,
       })) : [];
       const element = scrollRef.current;
@@ -690,59 +308,23 @@ function ChatInner() {
     const element = scrollRef.current;
     if (!element) return;
     followBottomRef.current = isNearChatBottom(element);
-    if (element.scrollTop <= 96) void loadEarlier();
+    if (element.scrollTop <= 96 && nextBefore !== "archive:") void loadEarlier();
   }
 
-  useEffect(() => {
-    const companionId = companion?.id;
-    if (!companionId || !greetingSettled || greetingPresent) {
-      setSuggestions([]);
-      return;
-    }
-    const runId = initRunRef.current;
-    const requestId = ++suggestionRequestRef.current;
-    const requestLocale = locale;
-    let active = true;
-    setSuggestions([]);
-    fetch(`/api/companion/suggestions?companion_id=${encodeURIComponent(companionId)}&locale=${requestLocale}&timezone=${encodeURIComponent(browserTimeZone())}`, { cache: "no-store" })
-      .then((response) => response.ok ? response.json() : null)
-      .then((data) => {
-        if (!active || requestId !== suggestionRequestRef.current || !isCurrentCompanion(runId, companionId)
-          || localeRef.current !== requestLocale || suggestionLatchRef.current) return;
-        const incoming = Array.isArray(data?.suggestions) ? data.suggestions as ChatSuggestion[] : [];
-        setSuggestions(normalizeChatSuggestions(incoming));
-      })
-      .catch(() => { /* Suggestions never block conversation. */ });
-    return () => { active = false; };
-  }, [companion?.id, locale, greetingSettled, greetingPresent, isCurrentCompanion]);
-
-  /* ── 发送：支持用户连续发多条短气泡（停手 2 秒合包），请求中允许排队追发 ── */
-  const flushBurst = useCallback(async () => {
-    const draft = draftBurstRef.current;
+  async function handleSend() {
+    const text = input;
     const companionId = companionRef.current?.id;
     const activeSessionId = sessionIdRef.current;
-    if (!draft || !companionId || !activeSessionId || sendingRef.current) return;
-
-    clearBurstTimer();
-    draftBurstRef.current = null;
-
-    const text = joinUserBurst(draft.parts);
-    if (!text) return;
+    if (!text.trim() || !companionId || !activeSessionId || sendingRef.current) return;
 
     const runId = initRunRef.current;
     const requestLocale = localeRef.current;
-    interruptPendingReveal();
     followBottomRef.current = true;
     sendingRef.current = true;
     setLoading(true);
+    setInput("");
     setSendError("");
-    const requestStartedAt = Date.now();
-    const supersedeTurnId = supersededTurnIdRef.current;
-    supersededTurnIdRef.current = null;
-
-    const activeDreamId = draft.references.dream_id;
-    const activeLetterId = draft.references.letter_id;
-    const activeEphemeral = Boolean(draft.references.ephemeral);
+    const activeEphemeral = ephemeralMode;
     const key = `amara_pending:${companionId}`;
     const controller = new AbortController();
     activeSendAbortRef.current = controller;
@@ -752,56 +334,27 @@ function ChatInner() {
         setSlowReplyHint((prev) => (prev === "none" ? "slow" : prev));
       }
     }, 12000);
-    const userKey = draft.localId;
+    const userKey = `user:${crypto.randomUUID()}`;
     let replyKey = "";
     let requestPayload = "";
     let turnId = "";
     let requestDispatched = false;
     let recoverableTransportError = false;
-    let rememberTurn: ((sid: string) => void) | null = null;
 
     const deliverSavedReply = (
       savedReply: string,
-      meta: { sessionId?: string | null; userMessageId?: string; replyId?: string; mamo?: MamoPresentation },
+      meta: { userMessageId?: string; replyId?: string },
     ) => {
-      if (meta.sessionId) {
-        setSessionId(meta.sessionId);
-        sessionIdRef.current = meta.sessionId;
-        rememberTurn?.(meta.sessionId);
-      }
-      if (meta.mamo?.effect === "invite" || petState?.invite_turn_id) void refreshPet();
-      const replyIso = new Date().toISOString();
-      setMessages((current) => {
-        let foundUser = false;
-        let foundReply = false;
-        const confirmed = current.map((message) => {
-          if (message.localId === userKey) {
-            foundUser = true;
-            return { ...message, id: meta.userMessageId, content: text };
-          }
-          if (message.localId === replyKey) {
-            foundReply = true;
-            return { ...message, id: meta.replyId, created_at: replyIso };
-          }
-          return message;
-        });
-        if (!foundUser) confirmed.push({ id: meta.userMessageId, localId: userKey, role: "user", content: text, created_at: draft.createdAt, animate: true });
-        if (!foundReply) confirmed.push({ id: meta.replyId, localId: replyKey, role: "assistant", content: "", created_at: replyIso, animate: true, typing: true });
-        return confirmed;
-      });
-      revealReplyBubbles(
-        savedReply,
-        {
-          id: meta.replyId,
-          mamo: meta.mamo,
-          turnId,
-          created_at: replyIso,
-          elapsedMs: Date.now() - requestStartedAt,
-        },
-        runId,
-        replyKey,
-      );
-      if (inFlightTurnRef.current?.turnId === turnId) inFlightTurnRef.current = null;
+      setMessages((current) => current.map((message) => {
+        if (message.localId === userKey) return { ...message, id: meta.userMessageId };
+        if (message.localId === replyKey) {
+          return {
+            ...message, id: meta.replyId, content: savedReply, typing: false,
+            created_at: new Date().toISOString(),
+          };
+        }
+        return message;
+      }));
       if (pendingRef.current?.id === turnId) pendingRef.current = null;
       try { sessionStorage.removeItem(key); } catch { /* private browsing */ }
     };
@@ -814,78 +367,33 @@ function ChatInner() {
       const retry = Boolean(pending
         && pending.fingerprint === fingerprint
         && pending.session === activeSessionId
-        && pending.dream_id === activeDreamId
-        && pending.letter_id === activeLetterId
         && Boolean(pending.ephemeral) === activeEphemeral
         && pending.locale === requestLocale);
       turnId = retry && pending ? pending.id : crypto.randomUUID();
       replyKey = `turn:${turnId}:assistant`;
-      const remember = (sid: string) => {
-        pendingRef.current = {
-          fingerprint,
-          id: turnId,
-          session: sid,
-          dream_id: activeDreamId,
-          letter_id: activeLetterId,
-          ephemeral: activeEphemeral || undefined,
-          locale: requestLocale,
-        };
-        try { sessionStorage.setItem(key, JSON.stringify(pendingRef.current)); } catch { /* use in-memory identity */ }
-      };
-      rememberTurn = remember;
-      remember(activeSessionId);
       if (!isCurrentCompanion(runId, companionId)) return;
+      pendingRef.current = {
+        fingerprint, id: turnId, session: activeSessionId,
+        ephemeral: activeEphemeral, locale: requestLocale,
+      };
+      try { sessionStorage.setItem(key, JSON.stringify(pendingRef.current)); } catch { /* private browsing */ }
 
-      const replyStartIso = new Date().toISOString();
-      setMessages((current) => {
-        const cleaned = current.filter((message) => message.localId !== replyKey);
-        const userIndex = cleaned.findIndex((message) => message.localId === userKey);
-        const typingPlaceholder: Message = {
-          localId: replyKey,
-          role: "assistant",
-          content: "",
-          created_at: replyStartIso,
-          animate: true,
-          typing: true,
-        };
-        if (userIndex >= 0) {
-          return [
-            ...cleaned.slice(0, userIndex + 1),
-            typingPlaceholder,
-            ...cleaned.slice(userIndex + 1),
-          ];
-        }
-        return [
-          ...cleaned,
-          { localId: userKey, role: "user", content: text, created_at: draft.createdAt, animate: true },
-          typingPlaceholder,
-        ];
-      });
+      const created_at = new Date().toISOString();
+      setMessages((current) => [
+        ...current,
+        { localId: userKey, role: "user", content: text, created_at, animate: true },
+        { localId: replyKey, role: "assistant", content: "", created_at, typing: true },
+      ]);
 
       requestPayload = JSON.stringify({
         message: text,
         companion_id: companionId,
         session_id: activeSessionId,
-        dream_id: activeDreamId || undefined,
-        letter_id: activeLetterId || undefined,
         ephemeral: activeEphemeral || undefined,
         client_turn_id: turnId,
-        supersede_turn_id: supersedeTurnId || undefined,
         locale: requestLocale,
         timezone: browserTimeZone(),
       });
-      inFlightTurnRef.current = {
-        turnId,
-        userKey,
-        userText: text,
-        startedAt: requestStartedAt,
-        references: {
-          dream_id: activeDreamId,
-          letter_id: activeLetterId,
-          ephemeral: activeEphemeral || undefined,
-        },
-      };
-
       const localizeServerError = (problem: { code?: string; error?: string }, status: number) => {
         const c = chatCopy[requestLocale];
         if (problem.code === "RATE_LIMITED" || status === 429) return c.rateLimitedError;
@@ -921,7 +429,8 @@ function ChatInner() {
         }
         busyPollAttempts += 1;
         await new Promise((resolve) => setTimeout(resolve, 2500));
-        if (!isCurrentCompanion(runId, companionId) || controller.signal.aborted) return;
+        if (!isCurrentCompanion(runId, companionId)) return;
+        controller.signal.throwIfAborted();
         response = await fetch("/api/companion", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -935,31 +444,14 @@ function ChatInner() {
         const problem = await response.json().catch(() => ({})) as { code?: string; error?: string };
         throw Error(localizeServerError(problem, response.status));
       }
-      const sid = response.headers.get("x-session-id");
-      if (sid) {
-        setSessionId(sid);
-        sessionIdRef.current = sid;
-        remember(sid);
-      }
-      // Persistence and output review complete before this stream arrives. Pop
-      // each saved bubble with a natural typing pause instead of a typewriter.
-      let mamo: MamoPresentation | undefined;
-      const savedReply = await readSavedReply(response, chatCopy[requestLocale].networkError, undefined,
-        event => { mamo = event; });
+      const savedReply = await readSavedReply(response, chatCopy[requestLocale].networkError);
       if (!isCurrentCompanion(runId, companionId)) return;
-
       deliverSavedReply(savedReply, {
-        mamo,
-        sessionId: sid,
         userMessageId: response.headers.get("x-user-message-id") || undefined,
         replyId: response.headers.get("x-reply-message-id") || undefined,
       });
     } catch (error) {
       if (!isCurrentCompanion(runId, companionId)) return;
-      if (controller.signal.aborted && inFlightTurnRef.current?.turnId !== turnId) {
-        // Intentionally aborted by mid-reply user follow-up; do not surface error or restore stale input.
-        return;
-      }
       const isTimeoutOrStreamDrop =
         recoverableTransportError &&
         requestDispatched &&
@@ -981,16 +473,8 @@ function ChatInner() {
         }
       }
       if (!isCurrentCompanion(runId, companionId)) return;
-      setAmaraTyping(false);
       setMessages((current) => current.filter((message) => message.localId !== userKey && message.localId !== replyKey));
-      // R3: Preserve the exact `\n\n` burst delimiter on restore so retrying keeps the same SHA-256 fingerprint & client_turn_id.
-      setInput((current) => (current.trim() ? current : joinUserBurst(draft.parts)));
-      if (activeDreamId) {
-        setDreamContext((current) => current || { id: activeDreamId, title: null });
-      }
-      if (activeLetterId) {
-        setLetterContext((current) => current || { id: activeLetterId, title: "" });
-      }
+      setInput((current) => current || text);
       setSendError(error instanceof Error && error.name !== "AbortError"
         ? error.message
         : chatCopy[requestLocale].networkError);
@@ -998,176 +482,12 @@ function ChatInner() {
       clearTimeout(timeout);
       clearTimeout(slowTimer);
       if (activeSendAbortRef.current === controller) activeSendAbortRef.current = null;
-      if (inFlightTurnRef.current?.turnId === turnId) inFlightTurnRef.current = null;
       if (isCurrentCompanion(runId, companionId)) {
         sendingRef.current = false;
         setLoading(false);
         setSlowReplyHint("none");
-        if (!revealRef.current) setAmaraTyping(false);
-        if (draftBurstRef.current && !revealRef.current) {
-          scheduleBurstFlushRef.current(false);
-        }
       }
     }
-  }, [clearBurstTimer, interruptPendingReveal, isCurrentCompanion, petState?.invite_turn_id, refreshPet]);
-
-  const scheduleBurstFlush = useCallback((immediate = false) => {
-    clearBurstTimer();
-    const draft = draftBurstRef.current;
-    if (!draft || sendingRef.current) return;
-
-    const delay = nextUserBurstDelayMs(draft, {
-      nowMs: Date.now(),
-      immediate,
-    });
-    if (delay === 0) {
-      void flushBurstRef.current();
-      return;
-    }
-
-    const runId = initRunRef.current;
-    const checkAndFlush = () => {
-      burstTimerRef.current = null;
-      if (runId !== initRunRef.current) return;
-      const latestDraft = draftBurstRef.current;
-      if (!latestDraft || sendingRef.current) return;
-      const extraDelay = nextUserBurstDelayMs(latestDraft, {
-        nowMs: Date.now(),
-        hasDraftInput: inputRef.current.trim().length > 0,
-      });
-      if (extraDelay > 0) {
-        burstTimerRef.current = setTimeout(checkAndFlush, extraDelay);
-        return;
-      }
-      void flushBurstRef.current();
-    };
-    burstTimerRef.current = setTimeout(checkAndFlush, delay);
-  }, [clearBurstTimer]);
-
-  flushBurstRef.current = flushBurst;
-  scheduleBurstFlushRef.current = scheduleBurstFlush;
-
-  const sendMessage = useCallback((
-    rawText: string,
-    references?: SendReferences,
-    options?: { immediate?: boolean },
-  ) => {
-    const text = rawText.trim();
-    const companionId = companionRef.current?.id;
-    const activeSessionId = sessionIdRef.current;
-    if (!text || !companionId || !activeSessionId) return;
-
-    // Cancel any in-flight proactive greeting so a stale opening line can never
-    // arrive and append below the user's message or Amara's live reply.
-    userSentInRunRef.current = true;
-    if (activeGreetingAbortRef.current) {
-      activeGreetingAbortRef.current.abort();
-      activeGreetingAbortRef.current = null;
-      setAmaraTyping(false);
-    }
-
-    latchSuggestions("send");
-    followBottomRef.current = true;
-    setSendError("");
-
-    const activeDream: DreamContext | null = references
-      ? references.dream_id
-        ? dreamContext?.id === references.dream_id ? dreamContext : { id: references.dream_id, title: null }
-        : null
-      : dreamContext;
-    const activeLetter: LetterContext | null = references
-      ? references.letter_id
-        ? letterContext?.id === references.letter_id ? letterContext : { id: references.letter_id, title: "" }
-        : null
-      : letterContext;
-    if (activeDream && dreamContext?.id === activeDream.id) setDreamContext(null);
-    if (activeLetter && letterContext?.id === activeLetter.id) setLetterContext(null);
-
-    if (!references) setInput("");
-
-    // Mid-reply interruption: if Amara is still generating, waiting in initial pause,
-    // or revealing bubbles, abort/freeze the outdated reply cleanly and merge any
-    // un-answered in-flight message with the user's new follow-up.
-    const inFlight = inFlightTurnRef.current;
-    const plan = planMidReplyInterruption({
-      inFlightTurnId: inFlight?.turnId || null,
-      inFlightUserText: inFlight?.userText || null,
-      pendingRevealReplyId: revealRef.current?.turnId || revealRef.current?.localId || null,
-      revealedBubbleCount: revealRef.current?.revealedCount ?? 0,
-      totalRevealBubbles: revealRef.current?.bubbles.length ?? 0,
-    });
-    if (plan.abortInFlightRequest && inFlight) {
-      inFlightTurnRef.current = null;
-      supersededTurnIdRef.current = plan.supersedeTurnId;
-      activeSendAbortRef.current?.abort();
-      activeSendAbortRef.current = null;
-      sendingRef.current = false;
-      setLoading(false);
-      setAmaraTyping(false);
-      setSlowReplyHint("none");
-      const staleReplyKey = `turn:${inFlight.turnId}:assistant`;
-      setMessages((current) => current.filter((m) => m.localId !== staleReplyKey && m.localId !== inFlight.userKey));
-      if (inFlight.userText && !draftBurstRef.current) {
-        draftBurstRef.current = appendToUserBurst(null, {
-          text: inFlight.userText,
-          nowMs: inFlight.startedAt,
-          nowIso: new Date(inFlight.startedAt).toISOString(),
-          createLocalId: () => inFlight.userKey,
-          references: inFlight.references,
-        });
-      }
-    } else if (plan.cancelPendingReveal) {
-      const discardedTurnId = interruptPendingReveal();
-      if (discardedTurnId) {
-        supersededTurnIdRef.current = discardedTurnId;
-      }
-    }
-
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const isNewBurst = !draftBurstRef.current;
-    const nextDraft = appendToUserBurst(draftBurstRef.current, {
-      text,
-      nowMs,
-      nowIso,
-      createLocalId: () => `burst:${crypto.randomUUID()}`,
-      references: {
-        dream_id: activeDream?.id || undefined,
-        letter_id: activeLetter?.id || undefined,
-        ephemeral: (references?.ephemeral ?? ephemeralMode) || undefined,
-      },
-    });
-    if (!nextDraft) return;
-    draftBurstRef.current = nextDraft;
-
-    const mergedContent = joinUserBurst(nextDraft.parts);
-    setMessages((current) => {
-      if (isNewBurst || !current.some((message) => message.localId === nextDraft.localId)) {
-        return [
-          ...current,
-          {
-            localId: nextDraft.localId,
-            role: "user",
-            content: mergedContent,
-            created_at: nextDraft.createdAt,
-            animate: true,
-          },
-        ];
-      }
-      return current.map((message) => (
-        message.localId === nextDraft.localId
-          ? { ...message, content: mergedContent, animate: true }
-          : message
-      ));
-    });
-
-    if (!sendingRef.current) {
-      scheduleBurstFlush(Boolean(options?.immediate));
-    }
-  }, [dreamContext, letterContext, ephemeralMode, interruptPendingReveal, latchSuggestions, scheduleBurstFlush]);
-
-  function handleSend() {
-    sendMessage(input);
   }
 
   const loadQuota = useCallback(async (): Promise<Quota | null> => {
@@ -1184,13 +504,6 @@ function ChatInner() {
   }, []);
 
   const timelineEntries = buildChatTimeline(messages, { locale, timeZone });
-  const shownSuggestions = visibleChatSuggestions({
-    greetingPresent,
-    latched: suggestionLatch.latched,
-    messages,
-    suggestions,
-  });
-
   if (!session) {
     return (
       <div className="flex h-screen h-[100dvh] items-center justify-center overflow-hidden px-6" style={{ background: "#F8F5EF" }}>
@@ -1202,7 +515,7 @@ function ChatInner() {
     );
   }
 
-  if (initLoading) return <ChatLoading surprise={Boolean(petState && !petState.pet && !petState.declined)} />;
+  if (initLoading) return <ChatLoading />;
 
   return (
     <div className="relative flex h-screen h-[100dvh] min-w-0 flex-col overflow-hidden" style={{ background: "#F8F5EF" }}>
@@ -1219,14 +532,14 @@ function ChatInner() {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-medium leading-tight" style={{ letterSpacing: 2.5, color: "#282621" }}>Amara</div>
-              <div className="mt-1 truncate text-[11px] font-light leading-tight transition-colors" style={{ letterSpacing: 1, color: (loading || amaraTyping) ? "#A34F3D" : "#756F66" }}>
-                {(loading || amaraTyping)
+              <div className="mt-1 truncate text-[11px] font-light leading-tight transition-colors" style={{ letterSpacing: 1, color: loading ? "#A34F3D" : "#756F66" }}>
+                {loading
                   ? (slowReplyHint === "recovering"
                       ? copy.recoveringReply
                       : slowReplyHint === "slow"
                         ? copy.slowThinking
                         : copy.typing)
-                  : copy.loverTagline}
+                  : copy.chatStatus}
               </div>
             </div>
           </div>
@@ -1267,11 +580,14 @@ function ChatInner() {
                 disabled={historyLoading}
                 className="min-h-11 rounded-full border border-[#DED7CC] bg-[#FFFDF8]/70 px-5 text-xs text-[#6E685F] transition hover:bg-[#F1ECE4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
               >
-                {historyLoading ? copy.loadingEarlier : copy.loadEarlier}
+                {historyLoading ? copy.loadingEarlier : nextBefore === "archive:" ? copy.openArchive : copy.loadEarlier}
               </button>
             </div>
           )}
           {timelineEntries.map((entry, entryIndex) => {
+            if (entry.type === "archive-end") {
+              return <p key={entry.key} className="my-6 border-t border-[#DED7CC] pt-4 text-center text-xs text-[#6E685F]">{copy.archiveEnd}</p>;
+            }
             if (entry.type === "date") {
               return (
                 <div key={entry.key} className="my-5 flex items-center gap-4 sm:my-6">
@@ -1284,8 +600,7 @@ function ChatInner() {
 
             const msg = entry.message;
             const isUser = msg.role === "user";
-            const bubbles = splitChatReply(msg.content);
-            const showTyping = !isUser && Boolean(msg.typing || bubbles.length === 0);
+            const showTyping = !isUser && Boolean(msg.typing);
             const prevEntry = entryIndex > 0 ? timelineEntries[entryIndex - 1] : null;
             const afterDate = prevEntry?.type === "date";
             const topGapClass = entryIndex === 0 || afterDate
@@ -1321,11 +636,10 @@ function ChatInner() {
                     className={`flex min-w-0 flex-col space-y-1.5 ${isUser ? "max-w-[84%] items-end sm:max-w-[520px]" : "max-w-[82%] items-start sm:max-w-[520px]"}`}
                     style={{ overflowWrap: "anywhere" }}
                   >
-                    {bubbles.map((bubble, index) => (
+                    {!showTyping && (
                       <div
-                        key={`${msg.localId}:bubble:${index}`}
                         data-chat-bubble={isUser ? "user" : "assistant"}
-                        className={`w-fit max-w-full px-3.5 py-2.5 motion-reduce:!animate-none sm:px-4 ${bubbleCornerClass(isUser, index, bubbles.length)} ${
+                        className={`w-fit max-w-full px-3.5 py-2.5 motion-reduce:!animate-none sm:px-4 ${isUser ? "rounded-[18px] rounded-br-[5px]" : "rounded-[18px] rounded-bl-[5px]"} ${
                           isUser
                             ? "bg-[#EAE2D7] text-[#2F2B25]"
                             : "border border-[#E5DDD1] bg-[#FFFDF8] text-[#302C26] shadow-[0_1px_2px_rgba(91,65,47,0.04)]"
@@ -1335,20 +649,9 @@ function ChatInner() {
                         }}
                       >
                         <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.68]" style={{ letterSpacing: 0.12 }}>
-                          {bubble}
+                          {msg.content}
                         </p>
                       </div>
-                    ))}
-                    {!isUser && !showTyping && msg.mamo && companion && (
-                      msg.mamo.effect === "invite"
-                        ? <AdoptionCard companionId={companion.id} turnId={msg.mamo.turnId}
-                            active={!ephemeralMode && entryIndex === timelineEntries.length - 1} />
-                        : petState?.pet && (
-                          <Link href="/pet" aria-label={locale === "zh" ? "打开宠物" : "Open Pet"}
-                            className="block w-fit rounded-xl focus-visible:ring-2 focus-visible:ring-brand">
-                            <Mamo pose={msg.mamo.effect} className="w-[76px] text-brand" />
-                          </Link>
-                        )
                     )}
                     {showTyping && (
                       <div
@@ -1379,64 +682,6 @@ function ChatInner() {
       {/* 输入框 */}
       <div className="relative z-10 shrink-0 border-t border-[#DED7CC]/70 px-3 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-[max(18px,env(safe-area-inset-bottom))] sm:pt-4" style={{ background: "rgba(241,236,228,0.88)", backdropFilter: "blur(18px)", WebkitBackdropFilter: "blur(18px)" }}>
         <div className="pointer-events-none absolute -top-5 left-0 right-0 h-5" style={{ background: "linear-gradient(180deg, transparent, rgba(241,236,228,0.88))" }} />
-        {shownSuggestions.length > 0 && (
-          <div className="mx-auto mb-3 flex w-full max-w-[720px] flex-wrap gap-2" role="group" aria-label={copy.suggestionsLabel}>
-            {shownSuggestions.map((suggestion, index) => (
-              <button
-                key={suggestion.id}
-                type="button"
-                disabled={!sessionId}
-                onClick={() => sendMessage(suggestion.text, {
-                  dream_id: suggestion.dream_id,
-                  letter_id: suggestion.letter_id,
-                }, { immediate: true })}
-                className="min-h-11 max-w-full rounded-full border px-4 py-2 text-left text-[13px] leading-5 text-[#5F5951] transition hover:border-[#C9B7A8] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
-                style={{
-                  background: ["#F3E9E1", "#E9EEE7", "#ECEAF3"][index % 3],
-                  borderColor: ["#E5D6CA", "#D5DFD2", "#DCD7E8"][index % 3],
-                }}
-              >
-                {suggestion.text}
-              </button>
-            ))}
-          </div>
-        )}
-        {dreamContext && (
-          <div className="mx-auto mb-2.5 flex w-full max-w-[720px] items-center justify-between gap-3 rounded-xl border border-[#d9c3b3] bg-[#faf2e8] px-3.5 py-2 text-xs text-[#6f483b]">
-            <span className="flex min-w-0 items-center gap-2">
-              <MoonStar className="h-3.5 w-3.5 shrink-0 text-[#a34f3d]" aria-hidden="true" />
-              <span className="truncate font-medium">
-                {copy.dreamBadge} · {dreamContext.title || (locale === "zh" ? "无题梦境" : "Untitled Dream")}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setDreamContext(null)}
-              aria-label={copy.cancel}
-              className="shrink-0 rounded-full p-1 text-[#8a6a5c] hover:bg-[#efe2d4] hover:text-[#5c362a]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-        {letterContext && (
-          <div className="mx-auto mb-2.5 flex w-full max-w-[720px] items-center justify-between gap-3 rounded-xl border border-[#d9c3b3] bg-[#fffaf1] px-3.5 py-2 text-xs text-[#6f483b]">
-            <span className="flex min-w-0 items-center gap-2">
-              <Mail className="h-3.5 w-3.5 shrink-0 text-[#a34f3d]" aria-hidden="true" />
-              <span className="truncate font-medium">
-                {copy.letterBadge} · {letterContext.title || (locale === "zh" ? "那封信" : "Your letter")}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setLetterContext(null)}
-              aria-label={copy.cancel}
-              className="shrink-0 rounded-full p-1 text-[#8a6a5c] hover:bg-[#efe2d4] hover:text-[#5c362a]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
         {ephemeralMode && (
           <div className="mx-auto mb-2.5 flex w-full max-w-[720px] items-center justify-between gap-3 rounded-xl border border-[#d6d0c6] bg-[#f4efe7] px-3.5 py-2 text-xs text-[#5d574f]">
             <span className="flex min-w-0 items-center gap-2">
@@ -1470,23 +715,24 @@ function ChatInner() {
           </button>
           <input
             value={input}
-            onChange={(event) => { latchSuggestions("input"); setInput(event.target.value); }}
+            onChange={(event) => setInput(event.target.value)}
+            maxLength={4000}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 handleSend();
               }
             }}
-            placeholder={copy.inputPlaceholders[placeholderIndex % copy.inputPlaceholders.length]}
+            placeholder={copy.inputPlaceholder}
             className="h-12 min-w-0 flex-1 rounded-l-[22px] bg-transparent px-4 text-base font-light leading-6 text-[#282621] outline-none placeholder:text-[#91887D] sm:px-5"
           />
           <button
             type="button"
             onClick={handleSend}
-            disabled={!input.trim() || !companion || !sessionId}
+            disabled={loading || !input.trim() || !companion || !sessionId}
             aria-label={copy.send}
             className="mr-1 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#A34F3D] bg-[#A34F3D] text-[#FFFDF8] transition duration-200 hover:-translate-y-px hover:bg-[#893F31] hover:shadow-[0_5px_16px_rgba(163,79,61,0.18)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:bg-[#A34F3D] disabled:hover:shadow-none disabled:active:scale-100 motion-reduce:transform-none"
-            style={{ opacity: !input.trim() || !companion || !sessionId ? 0.4 : 1 }}
+            style={{ opacity: loading || !input.trim() || !companion || !sessionId ? 0.4 : 1 }}
           >
             <Send className="h-[18px] w-[18px]" />
           </button>
@@ -1838,11 +1084,10 @@ function Paywall({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ChatLoading({ surprise = false }: { surprise?: boolean }) {
+function ChatLoading() {
   const { locale } = useLocale();
   return (
     <div className="relative flex h-screen h-[100dvh] min-w-0 flex-col overflow-hidden" style={{ background: "#F8F5EF" }} aria-busy="true">
-      {surprise && <MamoEasterEgg variant="peek" />}
       <p className="sr-only" role="status">{chatCopy[locale].approaching}</p>
       <div className="flex h-full min-h-0 flex-col animate-pulse motion-reduce:!animate-none" aria-hidden="true">
         <header className="shrink-0 border-b border-[#DED7CC]/80 px-3 pb-3 pt-[max(10px,env(safe-area-inset-top))] sm:px-5 sm:pt-3" style={{ background: "rgba(248,245,239,0.82)", backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" }}>

@@ -16,8 +16,6 @@ import {
   selectNextLetterMilestone,
 } from "@/lib/letter-policy";
 import { buildLetterSystemPrompt } from "@/lib/letter-generation";
-import { formatLetterResidueContent, selectRecentReadLetterResidue } from "@/lib/letter-residue";
-import { buildLoverSystemPrompt } from "@/lib/amara-prompt";
 
 test("parseLetterSpans parses handwritten crossed-out traces cleanly without leaking tildes", () => {
   const line = "你昨晚说要早睡的时候，我~~有点舍不得你走~~希望你真的有好好休息。";
@@ -152,59 +150,6 @@ test("selectNextLetterMilestone unlocks 30-day anniversary after stage milestone
   const richMaterial = { userMessageCount: 40, substantiveUserMessageCount: 20, contextRecordCount: 6 };
   assert.equal(selectNextLetterMilestone(85, richMaterial, used, 20), null);
   assert.equal(selectNextLetterMilestone(85, richMaterial, used, 35)?.key, ANNIVERSARY_MILESTONES[0].key);
-});
-
-test("24h read-letter residue stays compact and injects cleanly into <letter_memory>", () => {
-  const now = new Date("2026-11-26T12:00:00.000Z");
-  const selection = selectRecentReadLetterResidue(
-    [
-      {
-        id: "l-old",
-        title: "很久以前的信",
-        cognitive_summary: "旧心意",
-        read_at: "2026-11-20T10:00:00.000Z",
-      },
-      {
-        id: "l-fresh",
-        title: "给昨晚还在硬撑的你",
-        emotional_tag: "心疼",
-        cognitive_summary: "希望你别总一个人扛着，累的时候可以靠一会儿。",
-        read_at: "2026-11-26T08:00:00.000Z",
-        user_replied_at: "2026-11-26T09:00:00.000Z",
-      },
-    ],
-    { now },
-  );
-
-  assert.ok(selection);
-  assert.equal(selection.id, "l-fresh");
-  const residueText = formatLetterResidueContent(selection, "zh");
-  assert.match(residueText, /给昨晚还在硬撑的你/);
-  assert.match(residueText, /给你写了回信/);
-
-  const prompt = buildLoverSystemPrompt({
-    locale: "zh",
-    persona: "gentle",
-    companion_gender: "女",
-    nickname: "阿明",
-    companion_name: "Amara",
-    current_time: "2026年11月26日 晚上8点",
-    last_chat_context: "今天早些时候聊过",
-    relationship_stage: 35,
-    emotion_state: null,
-    user_profile: "",
-    memory_summaries: "",
-    letter_residue: residueText,
-    letter_context: {
-      title: "给昨晚还在硬撑的你",
-      written_setting: "凌晨两点，窗台刚停雨",
-      content: "我~~其实很想抱抱你~~希望你今晚能踏实睡个好觉。",
-    },
-  });
-
-  assert.match(prompt, /<letter_memory>/);
-  assert.match(prompt, /其实很想抱抱你/);
-  assert.match(prompt, /凌晨两点，窗台刚停雨/);
 });
 
 test("buildLetterSystemPrompt enforces strikethrough craft, subtext reading, and cognitive_summary", () => {

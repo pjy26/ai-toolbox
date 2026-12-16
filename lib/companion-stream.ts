@@ -1,7 +1,5 @@
 import { contentSafetyMessage, contentSafetyUnavailableMessage, type ContentReview } from "@/lib/content-safety";
 import type { CompanionGenerationResult } from "@/lib/companion-model";
-import type { MamoPresentation } from "./pet";
-import { normalizeChatReply } from "@/lib/chat-reply";
 
 const KNOWN_MODEL_ERROR_CODES = new Set([
   "MODEL_DEADLINE_EXCEEDED",
@@ -22,16 +20,8 @@ interface CompanionStreamOptions {
   locale: "en" | "zh";
   requestId: string;
   generate: () => Promise<Pick<CompanionGenerationResult, "text">>;
-  regenerate?: (instruction?: string) => Promise<CompanionGenerationResult>;
-  /** Reuse the single retry budget. An invalid interpretation must never be replayed on timeout. */
-  correction?: (text: string) => { instruction: string; fallback: string } | null;
-  formatReply?: (text: string) => string;
-  /** Hard near-exact duplicate check: fails closed if retry is still a duplicate. */
-  isRepeated?: (text: string) => boolean;
-  /** Soft catchphrase repeat check: tries regenerating once, falls back cleanly on timeout/soft-repeat instead of failing the turn. */
-  isSoftRepeated?: (text: string) => boolean;
   review: (text: string) => Promise<ContentReview>;
-  onPersist: (text: string) => Promise<void | MamoPresentation>;
+  onPersist: (text: string) => Promise<void>;
   onError?: (reason: string) => Promise<void>;
   heartbeatIntervalMs?: number;
 }
@@ -60,11 +50,6 @@ export function createCompanionStream({
   locale,
   requestId,
   generate,
-  regenerate,
-  correction,
-  formatReply = (text) => normalizeChatReply(text),
-  isRepeated,
-  isSoftRepeated,
   review,
   onPersist,
   onError,
@@ -95,9 +80,8 @@ export function createCompanionStream({
 
       let phase: "generate" | "review" | "persist" = "generate";
       try {
-        const generation = await generate();
-        let assistantFull = formatReply(generation.text);
-        if (!assistantFull) {
+        const { text: assistantFull } = await generate();
+        if (!assistantFull.trim()) {
           await onError?.("EMPTY_MODEL_RESPONSE");
           send({
             error: locale === "zh" ? "我这次没能组织好语言，请再发一次。" : "I couldn’t put my thoughts into words. Please send that again.",
@@ -107,33 +91,6 @@ export function createCompanionStream({
           return;
         }
 
-        const repair = correction?.(assistantFull);
-        if (regenerate && !repair && isRepeated?.(assistantFull)) {
-          const replacement = await regenerate();
-          assistantFull = formatReply(replacement.text);
-          if (!assistantFull || isRepeated(assistantFull)) {
-            await onError?.("REPEATED_MODEL_RESPONSE");
-            send({
-              error: locale === "zh" ? "我还在整理这句话，请再发一次。" : "I’m still finding the right words. Please send that again.",
-              code: "REPEATED_MODEL_RESPONSE",
-            });
-            controller.close();
-            return;
-          }
-        } else if (regenerate && (repair || isSoftRepeated?.(assistantFull))) {
-          try {
-            const replacement = await regenerate(repair?.instruction);
-            const candidate = formatReply(replacement.text);
-            if (candidate && !isRepeated?.(candidate)) {
-              assistantFull = candidate;
-            }
-          } catch {
-            // Keep the primary reply for the final check below.
-          }
-        }
-
-        // Check the selected candidate, including a failed retry, before review and storage.
-        assistantFull = correction?.(assistantFull)?.fallback ?? assistantFull;
         phase = "review";
         const outputReview = await review(assistantFull);
         if (outputReview.status !== "allowed") {
@@ -148,12 +105,11 @@ export function createCompanionStream({
         }
 
         phase = "persist";
-        const mamo = await onPersist(assistantFull);
+        await onPersist(assistantFull);
         stopHeartbeat();
         for (let offset = 0; offset < assistantFull.length; offset += 24) {
           send({ choices: [{ delta: { content: assistantFull.slice(offset, offset + 24) } }] });
         }
-        if (mamo) send({ mamo });
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
       } catch (error) {

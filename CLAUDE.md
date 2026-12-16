@@ -14,7 +14,7 @@
 ## 构建与测试命令
 ```bash
 npm run build   # Vercel 用的生产构建；语法/类型/导入错误会直接导致部署失败
-npm test        # node:test + tsx，纯离线单元测试（当前 172 个，含 PGlite 真实迁移回归）
+npm test        # node:test + tsx，纯离线单元测试（含 PGlite 真实迁移回归）
 ```
 - 本地 Node 20.9+（本机在 Node 22 验证）。
 - 没有 `.env.local` 时 `npm run build` 会在预渲染阶段报 `supabaseUrl and supabaseKey are required`。至少需要 `NEXT_PUBLIC_SUPABASE_URL` 与 `NEXT_PUBLIC_SUPABASE_ANON_KEY`；占位值只能让构建通过，不代表登录、聊天、支付可用。
@@ -51,9 +51,9 @@ export default function ClientForm() { ... }
 - 只有事件订单等于 `profiles.membership_provider_order_id` 时才允许改写会员权益，避免旧订阅的回调覆盖新订阅。
 - `plus_trial` 是 $0.99 一次性体验（不自动续费）；`order.completed` 与 `subscription.payment_succeeded` 两种事件都要按试用支付处理。
 
-### 3. 快慢脑分离架构（v7 默认快脑非思考，保留思考额度安全守卫）
-- **前台快脑（`lib/companion-model.ts`）**：默认走低延迟非思考模式（`COMPANION_FAST_THINKING_MODE=disabled`，`max_tokens: 800`，`temperature: 0.85`，`top_p: 0.92`，`frequency_penalty: 0.25`，`presence_penalty: 0.15`；若端点拒绝扩展采样参数自动 400/422 降级剥离参数重试一次）；`COMPANION_FAST_THINKING_MODE=low` 可一键回滚到推理思考模式（注意 v4 推理模式思考 token 与正文共享 `max_tokens`，仅允许一次 `thinking: disabled` 空正文回退）。
-- **后台慢脑（`lib/slow-brain.ts`）**：记忆提炼、事实冲突判断、Knapp Rubric 评估、会话压缩、人格校准统一走后台慢脑（默认 `thinking: low` / JSON 模式，不阻塞前台回复）。
+### 3. 对话重建基线
+- 网页和 QQ 统一调用 `lib/companion-turn.ts`。在 `lib/companion-context.ts` 内构建消息，保留安全约束、当前消息和同一会话的最近 15 轮完整问答。聊天不加载人设、长期记忆和其他功能的状态，模型使用服务商默认采样。
+- 新聊天在保存前关闭自动记忆提取，普通与无痕会话独立读取。旧任务仍由后台工作进程处理。原版的架构说明和源码可在本地标签 `amara-before-chat-reset-20261216` 查看。
 
 ### 4. Embedding 走独立环境变量，失败必须静默降级；模型在代码里锁死
 语义检索用 `lib/embedding.ts`（OpenAI 兼容端点，默认硅基流动 SiliconFlow 的 BAAI/bge-large-zh-v1.5，官方无条件免费、1024 维），环境变量是 `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL`，**不要复用 `OPENAI_BASE_URL`**（那个指向 DeepSeek，没有 embedding 能力）。**embedding 模型不写进环境变量，在代码里锁死**（`DEFAULT_MODEL`，不读 `EMBEDDING_MODEL`）：不同模型的向量空间不同，混进同一列检索就报废，换模型必须连数据库 vector 维度一起换并全量回填。embedding 失败/超时一律返回 null 走降级路径（importance 排序），不能让记忆检索拖垮聊天。
@@ -69,21 +69,18 @@ export default function ClientForm() { ... }
 - 判断统一走 `activeMembershipTier()`（`lib/admin-membership.ts`），服务端必须校验，不能只靠前端隐藏入口。
 - 夜间 Dream 任务对 Free 账号直接跳过（`lib/dream-nightly.ts` 会读 `profiles` 会员字段），改夜间逻辑时别绕过这层。
 
-### 7. 关系演进采用 Knapp 十阶段隐形引擎（已废除旧四层 `stageLabel` 与 `computeStageAdvance`）
-- 后台关系状态统一由 `lib/knapp-relationship.ts`（走近 5 阶段：`initiating → experimenting → intensifying → integrating → bonding` + 疏离 5 阶段：`differentiating → circumscribing → stagnating → avoiding → terminating`）与异步二元 Rubric 评判器 `lib/knapp-rubric.ts` 驱动，持久化在服务端专属列 `companions.relationship_state` 及审计表 `relationship_evaluations`（`migrations/knapp_relationship_v1.sql`）。
-- 晋升必须同时满足语义结晶与跨日时间发酵，绝不按消息频次或单一 `arousal` 机械加分；疏离态触发静默降频保护并抑制打扰性主动问候/信件，回归时平滑恢复至 `peak_stage` 而非清零。
-- `lib/persona-matching.ts` 绝不跨大类切换 `companions.persona`（守护 Rempel 可预测性），仅在 6 句后温和校准 `persona_rhythm`（回复长度、连发习惯、轻逗趣尺度）。
-- 聊天页支持「无痕倾诉（`ephemeral: true`）」，通过将 `chat_turns.allow_memory` 置为 `false` 保持当场对话连贯但完全不写入长期记忆、人物、瞬间与关系评估。
+### 7. 聊天与其他功能分离
+- 已有档案、Knapp 关系状态和用户记忆仍可供梦境、信件、关系手记等独立功能使用。网页与 QQ 对话不读取这些状态。查看其他会话记录不会切换当前发送目标。
+- 无痕倾诉仍保存原始聊天记录，不写入调试记录，普通对话不会读到无痕内容。
 
 ## 需要的环境变量（Vercel 后台已配置，本地放 `.env.local`）
 - 应用：`NEXT_PUBLIC_SITE_URL`、`NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - 服务端：`SUPABASE_SERVICE_ROLE_KEY`（仅服务端 admin 客户端使用，绝不能进入客户端 bundle）
 - 管理后台：`ADMIN_EMAILS`、`ADMIN_USER_IDS`（逗号分隔的 /admin 白名单）
 - 模型：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`COMPANION_FAST_THINKING_MODE`（默认 `disabled`，可设为 `low` 回滚）、`COMPANION_SLOW_MODEL`、`COMPANION_SLOW_THINKING_MODE`
-- 体验架构配置与回滚（可选，默认均为 `v2`）：`AMARA_PROMPT_MODE`（`v2`/`legacy`）、`AMARA_RHYTHM_MODE`（`v2`/`legacy`）、`AMARA_MEMORY_MODE`（`v2`/`legacy`）、`AMARA_INITIAL_PAUSE_MIN_MS`（默认 `800`）、`AMARA_INITIAL_PAUSE_MAX_MS`（默认 `2500`）
 - 语义检索：`EMBEDDING_API_KEY`、`EMBEDDING_BASE_URL`（模型锁死在代码里，不读 `EMBEDDING_MODEL`）
 - 支付：`WAFFO_MERCHANT_ID`、`WAFFO_STORE_ID`、`WAFFO_ENVIRONMENT`、`WAFFO_PRIVATE_KEY` 或 `WAFFO_PRIVATE_KEY_BASE64`、`WAFFO_PRODUCT_PLUS_TRIAL` / `WAFFO_PRODUCT_PLUS_MONTHLY` / `WAFFO_PRODUCT_PLUS_YEARLY` / `WAFFO_PRODUCT_PREMIUM_MONTHLY` / `WAFFO_PRODUCT_PREMIUM_YEARLY`
-- 调试（可选，默认关闭）：`COMPANION_PROMPT_DEBUG`（`1` 只记录指定账号 / `all` 仅开发环境记录所有人）、`COMPANION_PROMPT_DEBUG_USER_IDS`（不填就用 `ADMIN_USER_IDS`）。记录写入 `companion_prompt_debug`，在 `/admin/prompt-debug` 查看，见 `docs/chat-memory-architecture.md` 第 14 节。
+- 调试（可选，默认关闭）：`COMPANION_PROMPT_DEBUG`（`1` 只记录指定账号 / `all` 仅开发环境记录所有人）、`COMPANION_PROMPT_DEBUG_USER_IDS`（不填就用 `ADMIN_USER_IDS`）。记录写入 `companion_prompt_debug`，在 `/admin/prompt-debug` 查看，见 `docs/chat-memory-architecture.md` 的「配置与验证」。
 - 定时任务：`CRON_SECRET`（GitHub Actions 调用 `/api/jobs/nightly`）、`NIGHTLY_JOB_TOKEN`（备用令牌）、`LETTER_GENERATION_TOKEN`、`LETTER_AUTO_GENERATE`
 
 ## 修改代码后验证
@@ -97,4 +94,4 @@ export default function ClientForm() { ... }
 - `.env.local` 目前是占位值，只保证构建/测试能跑；联调前替换成 Vercel 的真实值。
 ### 8. 旧四层阶段引擎已废除，本节仅留会员边界备忘
 （历史条目：旧 `computeStageAdvance` / STAGE_AROUSAL_THRESHOLD / STAGE_DAILY_CAP 已被第 7 节的 Knapp 引擎取代，不要再按 arousal 机械加分改代码；stage_date / stage_day_count 列仍在表里但不再驱动晋升。）
-免费账号不限对话次数，使用基础记忆、今天、关于你和一位重要的人；瞬间、梦境、信件和多维记忆分析属于 Plus。extract 同样写入 arousal，并按会员等级限制重要人物和共同瞬间。
+免费账号不限对话次数，使用基础记忆、今天、关于你和一位重要的人；瞬间、梦境、信件和多维记忆分析属于 Plus。

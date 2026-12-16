@@ -6,8 +6,7 @@ import type { CompanionGenerationResult, CompanionUsage } from "@/lib/companion-
  *
  * When `COMPANION_PROMPT_DEBUG` is enabled, every chat turn for an allowed user stores the
  * exact `messages` array sent to DeepSeek, each raw model attempt, the final reply shown to
- * the user, and a compact meta snapshot (persona, Knapp stage, distress/rest cues, memory
- * line counts) into `companion_prompt_debug`. View it at /admin/prompt-debug.
+ * the user, and the request locale and history count into `companion_prompt_debug`. View it at /admin/prompt-debug.
  *
  * Modes:
  *   - unset / "0" / "off"   → disabled (default)
@@ -106,7 +105,7 @@ export function snapshotPromptMessages(messages: OpenAI.ChatCompletionMessagePar
 
 export interface PromptDebugAttempt {
   kind: "primary" | "regenerate";
-  temperature: number;
+  temperature: number | null;
   extra_system: string | null;
   text: string | null;
   finish_reason: string | null;
@@ -133,7 +132,7 @@ export interface PromptDebugRecorder {
   readonly enabled: boolean;
   recordAttempt(input: {
     kind: "primary" | "regenerate";
-    temperature: number;
+    temperature: number | null;
     extraSystem?: string | null;
     result?: CompanionGenerationResult;
     error?: unknown;

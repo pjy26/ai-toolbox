@@ -11,7 +11,7 @@ type MessageStats = {
 
 type Attempt = {
   kind: "primary" | "regenerate";
-  temperature: number;
+  temperature: number | null;
   extra_system: string | null;
   text: string | null;
   finish_reason: string | null;
@@ -99,7 +99,7 @@ function formatValue(value: unknown): string {
 }
 
 function roleLabel(role: string, index: number, total: number) {
-  if (role === "system" && index === 0) return "system · 静态提示词（+会话摘要）";
+  if (role === "system" && index === 0) return "system · 系统指令";
   if (role === "system" && index === total - 2) return "system · 动态状态（此刻/记忆）";
   if (role === "user" && index === total - 1) return "user · 本条消息";
   return role;
@@ -226,7 +226,7 @@ export default function PromptDebugPage() {
               <div className="mt-1 line-clamp-2">🙂 {record.user_message || "—"}</div>
               <div className="mt-1 line-clamp-2 text-neutral-500">💬 {record.final_reply || "—"}</div>
               <div className="mt-1 text-xs text-neutral-400">
-                {record.meta?.knapp_stage || "?"} · {record.message_stats?.total_chars ?? 0} 字
+                {record.meta?.knapp_stage ? `${record.meta.knapp_stage} · ` : ""}{record.message_stats?.total_chars ?? 0} 字
                 {record.meta?.distress_mode ? " · 托底" : ""}
               </div>
             </button>
@@ -250,15 +250,17 @@ export default function PromptDebugPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded border p-3 md:grid-cols-3">
-                {Object.entries(metaNames).map(([key, label]) => (
+                {Object.entries(metaNames).filter(([key]) => Object.hasOwn(detail.meta ?? {}, key)).map(([key, label]) => (
                   <div key={key} className="flex justify-between gap-2">
                     <span className="text-neutral-500">{label}</span>
                     <span className="font-mono">{formatValue(detail.meta?.[key])}</span>
                   </div>
                 ))}
-                <div className="col-span-full mt-1 text-xs text-neutral-500">
-                  放进提示词的记忆条数：{formatValue(detail.meta?.memory_lines)}
-                </div>
+                {detail.meta?.memory_lines && (
+                  <div className="col-span-full mt-1 text-xs text-neutral-500">
+                    记忆条数 {formatValue(detail.meta.memory_lines)}
+                  </div>
+                )}
                 {detail.meta?.persona_rhythm && (
                   <div className="col-span-full text-xs text-neutral-500">
                     节奏校准：{formatValue(detail.meta.persona_rhythm)}
@@ -276,9 +278,9 @@ export default function PromptDebugPage() {
                 {detail.attempts.map((attempt, index) => (
                   <div key={index} className="mb-3 border-l-2 border-neutral-200 pl-3 last:mb-0">
                     <div className="text-xs text-neutral-500">
-                      {attempt.kind === "primary" ? "首次生成" : "因重复而重生成"} · 温度 {attempt.temperature} · 结束原因{" "}
+                      {attempt.kind === "primary" ? "首次生成" : "因重复而重生成"} · 温度 {attempt.temperature ?? "模型默认"} · 结束原因{" "}
                       {attempt.finish_reason || "—"} · {attempt.duration_ms ?? "—"} ms
-                      {attempt.fallback_used ? " · 用了无思考回退" : ""}
+                      {attempt.fallback_used ? " · 使用接口回退" : ""}
                       {attempt.usage
                         ? ` · 输入 ${attempt.usage.promptTokens ?? "?"}（缓存命中 ${attempt.usage.cacheHitTokens ?? "?"}）/ 输出 ${attempt.usage.completionTokens ?? "?"}（思考 ${attempt.usage.reasoningTokens ?? "?"}）tokens`
                         : ""}

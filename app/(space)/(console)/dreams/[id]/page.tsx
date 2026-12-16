@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
-import { ArrowLeft, ArrowRight, ChevronDown, Feather, MessageCircle, MoonStar, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, Feather, MoonStar, Trash2 } from "lucide-react";
 import { apiRequest, ConfirmDialog, Dream, ErrorState, formatDate, ImaginationLabel } from "@/components/amara-ui";
 import { useCompanionSpace } from "@/components/companion-space";
 import { useLocale } from "@/components/locale-provider";
@@ -32,8 +32,6 @@ const detailCopy = {
     sourceZero: "This Dream is a quiet piece of overnight imagination without saved source citations.",
     sourceKinds: { message: "Recent conversation", memory: "Reawakened memory", event: "Shared moment" },
     review: "Review Your Preferences",
-    talkCta: "Talk about this Dream",
-    talkHint: "Carry this morning resonance naturally into today’s conversation.",
     settings: "Dream settings",
     delete: "Delete this Dream",
     confirmTitle: "Delete this Dream?",
@@ -56,8 +54,6 @@ const detailCopy = {
     sourceZero: "这场梦是一段安静的夜间创意想象，没有关联具体来源片段。",
     sourceKinds: { message: "近期对话片段", memory: "被唤醒的旧日记忆", event: "共同瞬间" },
     review: "查看你的偏好",
-    talkCta: "聊聊这个梦",
-    talkHint: "把解梦的空间留给你，带着这份余韵自然接上今天的对话。",
     settings: "梦境设置",
     delete: "删除这场梦",
     confirmTitle: "删除这场梦？",
@@ -203,21 +199,6 @@ export default function DreamDetailPage() {
                 “{dream.next_day_hook}”
               </blockquote>
             )}
-          </div>
-
-          <div className="relative mb-6 flex flex-col gap-4 rounded-xl border border-[#dec7b5] bg-[#f4e7da] p-5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="font-serif text-2xl text-[#302b25]">{copy.talkCta}</p>
-              <p className="mt-1 text-xs leading-6 text-[#6e6254]">{copy.talkHint}</p>
-            </div>
-            <Link
-              href={`/chat?dream=${encodeURIComponent(dream.id)}`}
-              className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#9e4837] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#833a2c] ${focusRing}`}
-            >
-              <MessageCircle className="h-4 w-4" aria-hidden="true" />
-              {copy.talkCta}
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
           </div>
 
           <aside className="relative max-w-[65ch] border-y border-[#ded3c0] py-6">

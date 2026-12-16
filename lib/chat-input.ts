@@ -23,13 +23,10 @@ export async function readChatInput(req: Request): Promise<Record<string, any> |
     if (typeof input.message !== "string" || !input.message.trim()
       || input.message.length > MAX_CHAT_MESSAGE_LENGTH) return null;
     if (input.client_turn_id !== undefined && (typeof input.client_turn_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.client_turn_id))) return null;
-    if (input.supersede_turn_id !== undefined && input.supersede_turn_id !== null && (typeof input.supersede_turn_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.supersede_turn_id))) return null;
-    if (input.dream_id !== undefined && input.dream_id !== null && (typeof input.dream_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.dream_id))) return null;
-    if (input.letter_id !== undefined && input.letter_id !== null && (typeof input.letter_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.letter_id))) return null;
     if (input.ephemeral !== undefined && typeof input.ephemeral !== "boolean") return null;
-    // Server-owned persisted history is authoritative.
-    delete input.history;
-    return input;
+    // Whitelist transport fields. Caller-supplied prompts, context and history are ignored.
+    const fields = ["message", "companion_id", "session_id", "client_turn_id", "ephemeral", "locale", "timezone"];
+    return Object.fromEntries(fields.filter((key) => Object.hasOwn(input, key)).map((key) => [key, input[key]]));
   } catch { return null; }
   finally { reader.releaseLock(); }
 }

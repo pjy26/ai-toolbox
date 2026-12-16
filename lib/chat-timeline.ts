@@ -1,19 +1,18 @@
 export const CHAT_TIME_CLUSTER_MS = 5 * 60 * 1000;
 
 export type ChatTimelineMessage = {
-  mamo?: import("./pet").MamoPresentation;
   id?: string;
   localId: string;
   role: "user" | "assistant";
   content: string;
   created_at?: string;
   animate?: boolean;
+  archived?: boolean;
   typing?: boolean;
-  /** Number of bubbles already revealed for live bubble-by-bubble delivery. */
-  revealedBubbles?: number;
 };
 
 export type ChatTimelineEntry =
+  | { type: "archive-end"; key: string }
   | { type: "date"; key: string; dateKey: string; label: string }
   | {
       type: "message";
@@ -117,7 +116,15 @@ export function buildChatTimeline(
   let previousTimestampMs: number | null = null;
   let previousRole: "user" | "assistant" | null = null;
 
+  let inArchive = false;
   for (const message of messages) {
+    if (inArchive && !message.archived) {
+      entries.push({ type: "archive-end", key: "archive-end" });
+      currentDateKey = null;
+      previousTimestampMs = null;
+      previousRole = null;
+    }
+    inArchive = Boolean(message.archived);
     const parsed = message.created_at ? new Date(message.created_at) : null;
     const parsedMs = parsed && !Number.isNaN(parsed.getTime()) ? parsed.getTime() : null;
     const parts = parsed ? datePartsAt(parsed, options.timeZone) : null;
@@ -126,7 +133,7 @@ export function buildChatTimeline(
       const key = dateKey(parts);
       if (key !== currentDateKey) {
         const label = formatChatDateLabel(parts, { ...options, now: options.now });
-        if (label) entries.push({ type: "date", key: `date:${key}`, dateKey: key, label });
+        if (label) entries.push({ type: "date", key: `${inArchive ? "archive:" : ""}date:${key}`, dateKey: key, label });
         currentDateKey = key;
         startedNewDate = true;
       }
@@ -157,6 +164,7 @@ export function buildChatTimeline(
     previousRole = message.role;
   }
 
+  if (inArchive) entries.push({ type: "archive-end", key: "archive-end" });
   return entries;
 }
 

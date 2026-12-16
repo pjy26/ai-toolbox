@@ -1,4 +1,3 @@
-import type { MamoPresentation } from "./pet";
 import { readSavedReply } from "./chat-reply";
 
 export interface RecoveredReply {
@@ -6,7 +5,6 @@ export interface RecoveredReply {
   sessionId: string | null;
   userMessageId?: string;
   replyId?: string;
-  mamo?: MamoPresentation;
 }
 
 export interface RecoverPersistedReplyOptions {
@@ -73,13 +71,11 @@ export async function recoverPersistedReply({
     }
 
     if (isCancelled() || !response.ok || !response.body) return null;
-    let mamo: MamoPresentation | undefined;
-    const reply = await readSavedReply(response, networkError, undefined, event => { mamo = event; });
+    const reply = await readSavedReply(response, networkError);
     if (isCancelled() || !reply.trim()) return null;
 
     return {
       reply,
-      ...(mamo ? { mamo } : {}),
       sessionId: response.headers.get("x-session-id"),
       userMessageId: response.headers.get("x-user-message-id") || undefined,
       replyId: response.headers.get("x-reply-message-id") || undefined,

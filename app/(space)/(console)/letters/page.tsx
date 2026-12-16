@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useSWRConfig } from "swr";
 import {
@@ -12,8 +11,6 @@ import {
   Loader2,
   Lock,
   Mail,
-  MessageCircle,
-  Quote,
   Send,
   Sparkles,
   Trash2,
@@ -25,11 +22,9 @@ import { useLocale } from "@/components/locale-provider";
 import { consoleCopy } from "@/lib/console-copy";
 import { OPEN_WHEN_PRESETS } from "@/lib/letter-policy";
 import {
-  cleanLetterQuote,
   countUnreadLetters,
   dispatchLetterUnreadCount,
   formatUnlockCountdown,
-  hasCrossedOutTrace,
   isLetterSealed,
   isLetterTimeLocked,
   isUnreadLetter,
@@ -663,7 +658,7 @@ export default function LettersPage() {
                             </p>
                           )}
 
-                          {/* Paragraphs with authentic handwritten strikethrough + per-paragraph Quote-to-Chat */}
+                          {/* Paragraphs with authentic handwritten strikethrough */}
                           <div className="space-y-5 font-serif text-[17px] leading-9 text-[#413b34]">
                             {detail.content
                               .split(/\n{2,}/)
@@ -671,10 +666,8 @@ export default function LettersPage() {
                               .filter(Boolean)
                               .map((paragraph, pIdx) => {
                                 const spans = parseLetterSpans(paragraph);
-                                const hasStruck = hasCrossedOutTrace(paragraph);
-                                const quoteParam = cleanLetterQuote(paragraph).slice(0, 110);
                                 return (
-                                  <div key={pIdx} className="group">
+                                  <div key={pIdx}>
                                     <p className="whitespace-pre-wrap">
                                       {spans.map((span, sIdx) =>
                                         span.struck ? (
@@ -689,19 +682,6 @@ export default function LettersPage() {
                                         ),
                                       )}
                                     </p>
-                                    <div
-                                      className={`mt-1 transition-opacity ${
-                                        hasStruck ? "opacity-90" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-                                      }`}
-                                    >
-                                      <Link
-                                        href={`/chat?letter=${encodeURIComponent(detail.id)}&quote=${encodeURIComponent(quoteParam)}`}
-                                        className="inline-flex items-center gap-1 font-sans text-[11px] font-medium text-[#9d5443] hover:text-[#7c3727] hover:underline"
-                                      >
-                                        <Quote className="h-3 w-3" aria-hidden="true" />
-                                        {hasStruck ? copy.quoteStruckToChat : copy.quoteToChat}
-                                      </Link>
-                                    </div>
                                   </div>
                                 );
                               })}
@@ -787,13 +767,6 @@ export default function LettersPage() {
                             {/* Footer action bar */}
                             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                               <div className="flex flex-wrap items-center gap-2.5">
-                                <Link
-                                  href={`/chat?letter=${encodeURIComponent(detail.id)}`}
-                                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#a34f3d] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#893f31]"
-                                >
-                                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                                  {copy.talkAboutLetter}
-                                </Link>
                                 {!detail.user_reply && replyOpenFor !== detail.id && (
                                   <button
                                     type="button"

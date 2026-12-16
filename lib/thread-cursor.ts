@@ -5,10 +5,13 @@ export interface ThreadCursor {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// This value is interpolated into a PostgREST keyset filter. Accept only an ISO timestamp.
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 /** Opaque to the UI; preserve Postgres precision instead of truncating to JS milliseconds. */
 export function encodeThreadCursor(message: ThreadCursor): string {
   if (
-    message.created_at.length > 64 ||
+    !ISO_TIMESTAMP.test(message.created_at) ||
     !Number.isFinite(Date.parse(message.created_at)) ||
     !UUID_PATTERN.test(message.id)
   ) {
@@ -23,7 +26,7 @@ export function decodeThreadCursor(value: string | null): ThreadCursor | null {
   if (separator <= 0) return null;
   const createdAt = value.slice(0, separator);
   const id = value.slice(separator + 1);
-  if (createdAt.length > 64 || !Number.isFinite(Date.parse(createdAt)) || !UUID_PATTERN.test(id)) return null;
+  if (!ISO_TIMESTAMP.test(createdAt) || !Number.isFinite(Date.parse(createdAt)) || !UUID_PATTERN.test(id)) return null;
   return { created_at: createdAt, id };
 }
 

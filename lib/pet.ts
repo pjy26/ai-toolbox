@@ -14,16 +14,6 @@ export type MamoContext = PetResponse & {
   memories: Partial<Record<"mamo.identity" | "mamo.play", string>> | null;
 };
 
-export const mamoEffects = ["invite", "pat", "nap", "letter", "idle"] as const;
-export type MamoEffect = typeof mamoEffects[number];
-export type MamoPresentation = { turnId: string; effect: MamoEffect };
-export function readMamoPresentation(value: unknown): MamoPresentation | undefined {
-  const v = value as Partial<MamoPresentation> | null;
-  if (v && typeof v.turnId === "string" && v.effect && mamoEffects.includes(v.effect)) {
-    return { turnId: v.turnId, effect: v.effect };
-  }
-}
-
 export function adoptionDate(pet: Pet, locale: "zh" | "en") {
   return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-US", {
     year: "numeric", month: "long", day: "numeric", ...(pet.adopted_on ? { timeZone: "UTC" } : {}),

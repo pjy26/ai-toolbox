@@ -14,12 +14,10 @@ import {
   isDuplicateMoment,
   resolveDeduplicatedFactKey,
 } from "../lib/memory-worker";
-import { findRepeatedPhraseInRecentReplies } from "../lib/chat-reply";
 import {
   conversationTimeBlock,
   formatMemoryDateTag,
 } from "../lib/conversation-context";
-import { buildLoverStatePrompt, buildLoverStaticPrompt } from "../lib/amara-prompt";
 import { selectDreamMemories } from "../lib/dream-materials";
 import { buildGentleRhythmBand, buildTideClock } from "../lib/chronicles";
 import { withGenerationGuard } from "../lib/generation-guard";
@@ -210,35 +208,7 @@ test("short same-day transient memories expire after 36h and sleep plans do not 
   );
 });
 
-test("findRepeatedPhraseInRecentReplies catches multi-turn phrase loops across arbitrary wording", () => {
-  const recentEn = [
-    "Alright, head off to bed before it gets any later.",
-    "Seriously, head off to bed and get some rest.",
-    "Go on, head off to bed now.",
-  ];
-  assert.equal(
-    findRepeatedPhraseInRecentReplies("Okay, head off to bed and we can talk tomorrow.", recentEn, "en"),
-    "head off to bed",
-  );
-  assert.equal(
-    findRepeatedPhraseInRecentReplies("That sounds like a nice way to unwind.", recentEn, "en"),
-    null,
-  );
-
-  const recentZh = [
-    "好啦快去睡吧，明天还要早起呢。",
-    "别刷手机了，快去睡吧早点休息。",
-  ];
-  assert.ok(
-    findRepeatedPhraseInRecentReplies("真的快去睡吧别熬夜了。", recentZh, "zh"),
-  );
-  assert.equal(
-    findRepeatedPhraseInRecentReplies("那你今天工作还顺利吗？", recentZh, "zh"),
-    null,
-  );
-});
-
-test("calendar anchor and memory date tags provide unambiguous weekday grounding and persona blocks forbid physical claims", () => {
+test("calendar anchor and memory date tags provide unambiguous weekday grounding", () => {
   const wed = new Date("2026-12-09T01:30:00.000Z"); // Wed 09:30 Asia/Shanghai
   const enBlock = conversationTimeBlock(wed, "Asia/Shanghai", "en");
   assert.match(enBlock, /yesterday was Tuesday \(2026-12-08\)/);
@@ -248,15 +218,6 @@ test("calendar anchor and memory date tags provide unambiguous weekday grounding
   const tag = formatMemoryDateTag("2026-12-08T05:00:00.000Z", "en", "Asia/Shanghai", wed);
   assert.match(tag, /Tue Dec 8 · yesterday/);
 
-  const staticEn = buildLoverStaticPrompt({
-    locale: "en",
-    persona: "gentle",
-    companion_gender: "female",
-    companion_name: "Amara",
-  });
-  assert.match(staticEn, /NEVER claim you literally went on physical-world outings/);
-  assert.match(staticEn, /Pushback honesty rule/);
-  assert.match(staticEn, /never keep repeating send-offs/i);
 });
 
 test("Dream age calculation uses created_at over updated_at and enforces cooldown on recently used memories", () => {
@@ -394,23 +355,7 @@ test("isGroundedEvidence supports Chinese contrastive corrections and retrospect
   );
 });
 
-test("Distress cue encourages gentle check-in on ongoing burdens, Day-1 Chronicles avoids habitual claims, and interactive guard reserves headroom", async () => {
-  const zhState = buildLoverStatePrompt({
-    locale: "zh",
-    persona: "gentle",
-    companion_gender: "女",
-    nickname: "小晚",
-    current_time: "2026-12-11 Friday",
-    last_chat_context: "刚刚聊过",
-    emotion_state: null,
-    user_profile: "",
-    memory_summaries: "",
-    ongoing_text: "- 最近通勤时间拉长到两小时",
-    distress_mode: true,
-  });
-  assert.match(zhState, /近期在忙的事/);
-  assert.match(zhState, /开放式关心/);
-
+test("Day-1 Chronicles avoids habitual claims, and interactive guard reserves headroom", async () => {
   // Day-1 and Day-2 accounts must not claim multi-day habitual patterns
   const day1Now = new Date("2026-12-11T04:00:00.000Z");
   const day1Timestamps = [

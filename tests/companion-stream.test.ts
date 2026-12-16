@@ -95,60 +95,20 @@ console.log("✓ Blocked and unavailable reviews neither emit nor persist model 
 }
 
 {
-  let persisted = "";
-  const body = await read(createCompanionStream({
+  const original = "  第一\n\n第二\n\n第二\n\n第四\n\n\n  代码缩进  ";
+  const observed: string[] = [];
+  const response = new Response(createCompanionStream({
     locale: "zh",
-    requestId: "normalize",
-    generate: async () => generation("第一\n\n第二\n\n第三\n\n第四"),
-    review: async () => ({ status: "allowed", verdict: {} }) as any,
-    onPersist: async (text) => { persisted = text; },
+    requestId: "unaltered",
+    generate: async () => generation(original),
+    review: async (text) => { observed.push(text); return { status: "allowed", verdict: {} } as any; },
+    onPersist: async (text) => { observed.push(text); },
   }));
-  assert.ok(body.includes("data: [DONE]"));
-  assert.equal(persisted, "第一\n\n第二\n\n第三\n第四");
-  console.log("✓ Replies are capped at three persisted bubbles before delivery");
+  const { readSavedReply } = await import("../lib/chat-reply");
+  assert.equal(await readSavedReply(response, "stream interrupted"), original);
+  assert.deepEqual(observed, [original, original]);
+  console.log("✓ Review, persistence and delivery preserve the same unedited reply");
 }
-
-{
-  const events: string[] = [];
-  let persisted = "";
-  const body = await read(createCompanionStream({
-    locale: "zh",
-    requestId: "repeat",
-    generate: async () => { events.push("generate"); return generation("重复的回答"); },
-    regenerate: async () => { events.push("regenerate"); return generation("新的回答"); },
-    isRepeated: (text) => text === "重复的回答",
-    review: async (text) => { events.push(`review:${text}`); return { status: "allowed", verdict: {} } as any; },
-    onPersist: async (text) => { events.push("persist"); persisted = text; },
-  }));
-  assert.ok(body.includes("新的回答"));
-  assert.ok(!body.includes("重复的回答"));
-  assert.equal(persisted, "新的回答");
-  assert.deepEqual(events, ["generate", "regenerate", "review:新的回答", "persist"]);
-  console.log("✓ A repeated answer regenerates exactly once before review and persistence");
-}
-
-{
-  let reviewed = false;
-  let persisted = false;
-  let reason = "";
-  const body = await read(createCompanionStream({
-    locale: "zh",
-    requestId: "still-repeat",
-    generate: async () => generation("重复的回答"),
-    regenerate: async () => generation("重复的回答"),
-    isRepeated: (text) => text === "重复的回答",
-    review: async () => { reviewed = true; return { status: "allowed", verdict: {} } as any; },
-    onPersist: async () => { persisted = true; },
-    onError: async (value) => { reason = value; },
-  }));
-  assert.ok(body.includes("REPEATED_MODEL_RESPONSE"));
-  assert.equal(reason, "REPEATED_MODEL_RESPONSE");
-  assert.equal(reviewed, false);
-  assert.equal(persisted, false);
-  console.log("✓ A still-repeated retry fails closed without unreviewed text");
-}
-
-console.log("\n8/8 companion stream tests passed.");
 }
 
 main().catch((error) => {

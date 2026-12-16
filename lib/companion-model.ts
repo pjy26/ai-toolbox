@@ -57,10 +57,6 @@ export interface CompanionGenerationResult {
 export interface GenerateCompanionTextOptions {
   messages: OpenAI.ChatCompletionMessageParam[];
   mode: "stream" | "non_stream";
-  temperature?: number;
-  topP?: number;
-  frequencyPenalty?: number;
-  presencePenalty?: number;
   maxTokens?: number;
   thinkingMode?: FastThinkingMode;
   model?: string;
@@ -147,81 +143,11 @@ function validateFinish(attempt: AttemptResult) {
   }
 }
 
-export function buildFastBrainRequestPayload(options: {
-  model: string;
-  messages: OpenAI.ChatCompletionMessageParam[];
-  temperature: number;
-  topP: number;
-  frequencyPenalty: number;
-  presencePenalty: number;
-  maxTokens: number;
-  thinkingMode: FastThinkingMode;
-  forceDisableThinking?: boolean;
-  stripExtendedParams?: boolean;
-}): Record<string, any> {
-  const {
-    model,
-    messages,
-    temperature,
-    topP,
-    frequencyPenalty,
-    presencePenalty,
-    maxTokens,
-    thinkingMode,
-    forceDisableThinking = false,
-    stripExtendedParams = false,
-  } = options;
-
-  const base: Record<string, any> = {
-    model,
-    messages,
-    temperature,
-    max_tokens: forceDisableThinking ? Math.min(maxTokens, 1000) : maxTokens,
-  };
-
-  if (stripExtendedParams) {
-    return base;
-  }
-
-  const effectiveThinking = forceDisableThinking ? "disabled" : thinkingMode;
-  if (effectiveThinking === "disabled") {
-    // Low-latency non-thinking fast brain with full sampling controls enabled.
-    return {
-      ...base,
-      top_p: topP,
-      frequency_penalty: frequencyPenalty,
-      presence_penalty: presencePenalty,
-      thinking: { type: "disabled" },
-    };
-  }
-  if (effectiveThinking === "low") {
-    return {
-      ...base,
-      reasoning_effort: "low",
-    };
-  }
-  // "auto": let provider decide while still supplying safe sampling defaults.
-  return {
-    ...base,
-    top_p: topP,
-  };
-}
-
-/**
- * Fast-brain real-time chat generation:
- * - Prefers low-latency non-thinking mode (`thinking: { type: "disabled" }`) with sampling controls
- *   so first-token latency drops and temperature/penalties take real effect.
- * - Falls back cleanly if an OpenAI-compatible provider rejects extended fields (400/422).
- * - If configured to thinkingMode="low", preserves one non-thinking fallback on empty output.
- * - Shares one strict deadline across attempts.
- */
+// The provider chooses sampling defaults. Retry only for transport compatibility
+// or an empty answer, never to change wording.
 export async function generateCompanionText({
   messages,
   mode,
-  temperature,
-  topP,
-  frequencyPenalty,
-  presencePenalty,
   maxTokens,
   thinkingMode,
   model,
@@ -234,10 +160,6 @@ export async function generateCompanionText({
   const fastCfg = getFastBrainConfig();
   const effectiveModel = model || fastCfg.model;
   const effectiveThinking = thinkingMode || fastCfg.thinkingMode;
-  const effectiveTemp = temperature ?? fastCfg.temperature;
-  const effectiveTopP = topP ?? fastCfg.topP;
-  const effectiveFreqPenalty = frequencyPenalty ?? fastCfg.frequencyPenalty;
-  const effectivePresPenalty = presencePenalty ?? fastCfg.presencePenalty;
   const effectiveMaxTokens = maxTokens ?? fastCfg.maxTokens;
 
   const startedAt = Date.now();
@@ -263,18 +185,18 @@ export async function generateCompanionText({
   } = {}): Promise<AttemptResult> => {
     attempts += 1;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    const request = buildFastBrainRequestPayload({
+    const request: Record<string, unknown> = {
       model: effectiveModel,
       messages,
-      temperature: effectiveTemp,
-      topP: effectiveTopP,
-      frequencyPenalty: effectiveFreqPenalty,
-      presencePenalty: effectivePresPenalty,
-      maxTokens: effectiveMaxTokens,
-      thinkingMode: effectiveThinking,
-      forceDisableThinking: opts.forceDisableThinking,
-      stripExtendedParams: opts.stripExtendedParams,
-    });
+      max_tokens: opts.forceDisableThinking ? Math.min(effectiveMaxTokens, 1000) : effectiveMaxTokens,
+    };
+    if (!opts.stripExtendedParams) {
+      if (opts.forceDisableThinking || effectiveThinking === "disabled") {
+        request.thinking = { type: "disabled" };
+      } else if (effectiveThinking === "low") {
+        request.reasoning_effort = "low";
+      }
+    }
 
     try {
       if (mode === "non_stream") {

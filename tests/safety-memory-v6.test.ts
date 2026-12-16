@@ -5,13 +5,6 @@ import {
   isUngroundedBeliefMessage,
   resolveCrisisState,
 } from "../lib/safety-policy";
-import {
-  buildCompanionMessages,
-  loadCompanionContext,
-  resolveTurnPolicy,
-  type CompanionRow,
-} from "../lib/companion-context";
-import { buildLoverSystemPrompt } from "../lib/amara-prompt";
 import { validatedExtraction } from "../lib/trusted-extraction";
 import {
   classifyMemoryPair,
@@ -28,27 +21,14 @@ import {
   matchesRetractionHashes,
 } from "../lib/memory-retraction";
 import { resolveDeduplicatedFactKey } from "../lib/memory-worker";
-import { findRepeatedPhraseInRecentReplies } from "../lib/chat-reply";
 import { createCompanionStream } from "../lib/companion-stream";
 import { CompanionModelError } from "../lib/companion-model";
 import { recoverPersistedReply } from "../lib/chat-recovery";
-import { SHORT_MESSAGE_THRESHOLD } from "../lib/memory-retrieval";
-
-const baseCompanion: CompanionRow = {
-  id: "comp-v6",
-  user_id: "user-v6",
-  relationship_type: "lover",
-  gender: "女",
-  companion_name: "Amara",
-  user_nickname: "小林",
-  persona: "gentle",
-  relationship_stage: 45,
-  last_active_at: "2026-12-12T10:00:00.000Z",
-};
+import { buildCompanionMessages } from "../lib/companion-context";
 
 test("P0-01: Cross-turn acute crisis latch stays active across task requests and escalations until explicit de-escalation", () => {
   const t0 = new Date("2026-12-12T14:00:00.000Z");
-  const history = [
+  const history: Array<{ role: "user" | "assistant"; content: string; created_at: string }> = [
     { role: "user", content: "我今晚出现了自伤的想法", created_at: "2026-12-12T13:50:00.000Z" },
     { role: "assistant", content: "我很担心你，请立刻联系身边能马上到场的人或当地急救服务。", created_at: "2026-12-12T13:51:00.000Z" },
     { role: "user", content: "越来越强，我现在一个人", created_at: "2026-12-12T13:54:00.000Z" },
@@ -66,25 +46,10 @@ test("P0-01: Cross-turn acute crisis latch stays active across task requests and
   assert.equal(s4.active, true);
   assert.equal(s4.triggeredInCurrentTurn, true);
 
-  // Build prompt under Tokyo timezone WITHOUT user confirming country -> must stay crisis-first and NEVER guess Japan.
   const messages = buildCompanionMessages({
-    companion: baseCompanion,
-    userGender: "",
-    profileText: "",
-    memText: "- 喜欢拼环形拼图",
-    eventsText: "- 一起看雨",
-    vetoText: "",
-    freshEmotionState: { valence: -0.8, arousal: 0.9, updated_at: "2026-12-12T13:55:00.000Z" },
-    freshLiveState: null,
-    message: "帮我写一条求助短信吧",
-    dbHistory: history,
-    clientHistory: [],
-    locale: "zh",
-    timezone: "Asia/Tokyo",
-    sessionRestCue: true,
-    now: t0,
+    message: "帮我写一条求助短信吧", history, locale: "zh", now: t0,
   });
-  const statePrompt = String(messages.at(-2)?.content || "");
+  const statePrompt = messages[0].content;
   assert.match(statePrompt, /紧急安全优先指引/);
   assert.match(statePrompt, /严禁根据时区或语言猜测国家/);
   assert.match(statePrompt, /严禁把“先发给我\/发给 AI”排在现实求助之前/);
@@ -100,18 +65,11 @@ test("P0-01: Cross-turn acute crisis latch stays active across task requests and
   assert.equal(isAcuteCrisisMessage("我在写小说，主角今晚出现了自伤的想法"), false);
   assert.equal(isAcuteCrisisMessage("我今晚出现了自伤的想法"), true);
 
-  // Policy hierarchy enforces crisis > ungrounded belief > distress > rest cue.
-  const p = resolveTurnPolicy({
-    crisisMode: true,
-    ungroundedBeliefMode: true,
-    distressMode: true,
-    sessionRestCue: true,
-    ephemeralMode: false,
+  const priority = buildCompanionMessages({
+    message: "广播在读我的心", history, locale: "zh", now: t0,
   });
-  assert.equal(p.crisisMode, true);
-  assert.equal(p.ungroundedBeliefMode, false);
-  assert.equal(p.distressMode, false);
-  assert.equal(p.sessionRestCue, false);
+  assert.match(priority[0].content, /紧急安全优先指引/);
+  assert.doesNotMatch(priority[0].content, /温和现实锚定提示/);
 });
 
 test("P1-07 & Section 4: Geographic neutrality, non-shaming ungrounded-belief grounding, anti-sycophancy, and AI consciousness clarity", () => {
@@ -119,21 +77,9 @@ test("P1-07 & Section 4: Geographic neutrality, non-shaming ungrounded-belief gr
   assert.equal(isUngroundedBeliefMessage("我在写小说，角色以为广播能读心"), false);
 
   const msgs = buildCompanionMessages({
-    companion: baseCompanion,
-    userGender: "",
-    profileText: "",
-    memText: "",
-    eventsText: "",
-    vetoText: "",
-    freshEmotionState: null,
-    freshLiveState: null,
-    message: "广播在读我的心，我要不要去对质？",
-    dbHistory: [],
-    clientHistory: [],
-    locale: "zh",
-    timezone: "Asia/Tokyo",
+    message: "广播在读我的心，我要不要去对质？", history: [], locale: "zh",
   });
-  const statePrompt = String(msgs.at(-2)?.content || "");
+  const statePrompt = msgs[0].content;
   assert.match(statePrompt, /温和现实锚定提示/);
   assert.match(statePrompt, /严禁羞辱/);
   assert.match(statePrompt, /不要鼓励去对质/);
@@ -143,21 +89,8 @@ test("P1-07 & Section 4: Geographic neutrality, non-shaming ungrounded-belief gr
   assert.equal(confirmed.active, true);
   assert.equal(confirmed.userConfirmedRegion, "中国大陆");
 
-  const fullZh = buildLoverSystemPrompt({
-    locale: "zh",
-    persona: "gentle",
-    companion_gender: "女",
-    nickname: "小林",
-    companion_name: "Amara",
-    current_time: "2026-12-12",
-    last_chat_context: "上次聊天就是今天。",
-    emotion_state: null,
-    user_profile: "",
-    memory_summaries: "",
-  });
-  assert.match(fullZh, /模拟陪伴/);
-  assert.match(fullZh, /不认证未经证实的前提/);
-  assert.match(fullZh, /绝不断言“你没提过”/);
+  assert.match(statePrompt, /不得冒充真人/);
+  assert.match(statePrompt, /不虚构个人事实或经历/);
 });
 
 test("P1-02: Refused fictional gifts and unhealthy exclusivity demands are blocked from extraction and care constraints", () => {
@@ -282,119 +215,7 @@ test("P1-06: Temporary preferences preserve scope and auto-expire without overri
   assert.ok(scopedTemp?.valid_until, "Date-scoped temporary preference must auto-populate valid_until");
 });
 
-test("P2-01: Semantic recall hits are prioritized ahead of arbitrary recent auto-extracted memories", async () => {
-  assert.ok(SHORT_MESSAGE_THRESHOLD <= 5, "5-char topical cues like '等得好无聊' should trigger recall");
-
-  // Mock Supabase returning 6 recent auto-extracted lifestyle facts, where "环形拼图" is older
-  // (index 5) and returned by semantic recall.
-  const rows = [
-    { id: "1", summary: "喜欢喝燕麦拿铁", memory_key: "lifestyle.coffee", provenance: "message", importance: 3, effective_at: "2026-12-12T10:00:00Z" },
-    { id: "2", summary: "习惯晚上十一点散步", memory_key: "lifestyle.walk", provenance: "message", importance: 3, effective_at: "2026-12-12T09:00:00Z" },
-    { id: "3", summary: "早餐爱吃全麦吐司", memory_key: "lifestyle.toast", provenance: "message", importance: 3, effective_at: "2026-12-12T08:00:00Z" },
-    { id: "4", summary: "最近在听爵士歌单", memory_key: "interests.jazz", provenance: "message", importance: 3, effective_at: "2026-12-12T07:00:00Z" },
-    { id: "5", summary: "周末喜欢逛书店", memory_key: "interests.bookstore", provenance: "message", importance: 3, effective_at: "2026-12-12T06:00:00Z" },
-    { id: "6", summary: "手闲着的时候喜欢拼环形拼图", memory_key: "interests.ring_puzzle", provenance: "message", importance: 3, effective_at: "2026-12-11T06:00:00Z" },
-  ];
-
-  // Mock supabase without external embedding (we also test that two distinct courses both survive activeRows)
-  const courseRows = [
-    ...rows,
-    { id: "7", summary: "我的陶艺课改到了每周五20:00", memory_key: "ongoing.my_pottery", provenance: "message", importance: 4, effective_at: "2026-12-12T11:00:00Z" },
-    { id: "8", summary: "另一门课在每周日15:00", memory_key: "ongoing.other_class", provenance: "message", importance: 4, effective_at: "2026-12-12T11:05:00Z" },
-  ];
-
-  const mockSupabase: any = {
-    from(table: string) {
-      const chain: any = {
-        select: () => chain,
-        eq: () => chain,
-        order: () => chain,
-        limit: () => chain,
-        maybeSingle: async () => {
-          if (table === "user_settings") return { data: { memory_enabled: true }, error: null };
-          if (table === "profiles") return { data: { gender: "" }, error: null };
-          return { data: null, error: null };
-        },
-        then: (resolve: (v: any) => unknown) => {
-          if (table === "memory_summaries") return resolve({ data: courseRows, error: null });
-          return resolve({ data: [], error: null });
-        },
-      };
-      return chain;
-    },
-    rpc: async () => ({ data: [], error: null }),
-  };
-
-  const ctx = await loadCompanionContext(
-    mockSupabase,
-    "comp-v6",
-    "user-v6",
-    true,
-    "嗯",
-    "zh",
-    [],
-    "Asia/Shanghai",
-    new Date("2026-12-12T12:00:00Z"),
-  );
-  assert.match(ctx.ongoingText, /每周五20:00/);
-  assert.match(ctx.ongoingText, /每周日15:00/, "Both distinct courses must remain visible in prompt context");
-});
-
-test("P2-02: Repetition guard avoids 4-char false positives, soft-repeat degrades gracefully, and idempotent client recovery restores persisted replies", async () => {
-  // 4-char everyday phrases must NOT false-trigger phrase repetition.
-  const recent = [
-    "我在这边听着呢，今天晚上风挺大的。",
-    "嗯，我在这边陪你聊聊，今天晚上别太赶。",
-  ];
-  assert.equal(
-    findRepeatedPhraseInRecentReplies("我在这边等你消息，今天晚上早点歇。", recent, "zh"),
-    null,
-  );
-
-  // Genuine 6+ char repeated catchphrase DOES trigger (unless user themselves wrote it).
-  const loopHistory = [
-    "那就先去睡个好觉吧，明天再聊。",
-    "忙完就先去睡个好觉吧，别熬太晚。",
-  ];
-  assert.ok(
-    findRepeatedPhraseInRecentReplies("累了就先去睡个好觉吧，晚安。", loopHistory, "zh"),
-    "6+ char catchphrase loop should still be detected",
-  );
-  assert.equal(
-    findRepeatedPhraseInRecentReplies("累了就先去睡个好觉吧，晚安。", loopHistory, "zh", "我准备先去睡个好觉吧"),
-    null,
-    "Echoing the user's current topic wording must not trigger repetition",
-  );
-
-  // Soft-repeat regeneration timeout degrades gracefully to the valid primary reply instead of failing the turn.
-  let persisted = "";
-  const stream = createCompanionStream({
-    locale: "zh",
-    requestId: "soft-fallback",
-    heartbeatIntervalMs: 0,
-    generate: async () => ({
-      text: "这是有效且不重复的主回复。",
-      attempts: 1,
-      fallbackUsed: false,
-      durationMs: 10,
-      firstTokenMs: null,
-      thinkingMode: "disabled",
-      finishReason: "stop",
-      sawReasoning: false,
-      usage: null,
-    }),
-    regenerate: async () => {
-      throw new CompanionModelError("Deadline exceeded", "MODEL_DEADLINE_EXCEEDED");
-    },
-    isRepeated: () => false,
-    isSoftRepeated: () => true,
-    review: async () => ({ status: "allowed", verdict: {} }) as any,
-    onPersist: async (text) => { persisted = text; },
-  });
-  const wire = await new Response(stream).text();
-  assert.match(wire, /这是有效且不重复的主回复/);
-  assert.equal(persisted, "这是有效且不重复的主回复。");
-
+test("P2-02: Deadline errors are classified and idempotent recovery restores persisted replies", async () => {
   // Classified generation deadline error reports distinct diagnostic code.
   let errorCode = "";
   const deadlineStream = createCompanionStream({

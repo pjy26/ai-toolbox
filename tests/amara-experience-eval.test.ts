@@ -3,52 +3,19 @@ import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { execFileSync } from "node:child_process";
-import {
-  EXPERIENCE_SCENARIOS,
-  runSingleVariableAbBenchmark,
-  runSingleVariableScenario,
-} from "../lib/experience-evaluation";
-import { buildCorePersonaPrompt, countChineseChars } from "../lib/amara-prompt";
 import { getFastBrainConfig, getSlowBrainConfig } from "../lib/amara-config";
-import { buildFastBrainRequestPayload } from "../lib/companion-model";
 import { buildSlowBrainRequestPayload } from "../lib/slow-brain";
 import { validatedExtraction } from "../lib/trusted-extraction";
 import { findContradictedFactKeys, isConflictPressureOrAllegianceDemand, isEphemeralMoodOrMetaFact, runIdleMemoryMetabolism } from "../lib/memory-metabolism";
 import { isExpiredTransientMemory } from "../lib/memory-reliability";
 import { listMemoryRecords } from "../lib/memory-records";
 import { computeAdaptiveMemoryBudget } from "../lib/memory-retrieval";
-import { loadCompanionContext } from "../lib/companion-context";
 
-test("Phase 2-3: Static persona stays 300-500 Hanzi and fast/slow brains are cleanly separated", () => {
-  for (const persona of ["gentle", "playful", "quiet", "clingy"] as const) {
-    const core = buildCorePersonaPrompt({
-      locale: "zh",
-      persona,
-      companion_gender: "女",
-      companion_name: "Amara",
-    });
-    const hanzi = countChineseChars(core);
-    assert.ok(hanzi >= 300 && hanzi <= 500, `${persona} Hanzi=${hanzi}`);
-  }
-
+test("Foreground chat and background extraction have separate provider configurations", () => {
   const fastCfg = getFastBrainConfig();
   const slowCfg = getSlowBrainConfig();
   assert.equal(fastCfg.thinkingMode, "disabled");
   assert.equal(slowCfg.thinkingMode, "low");
-
-  const fastReq = buildFastBrainRequestPayload({
-    model: fastCfg.model,
-    messages: [{ role: "user", content: "嗨" }],
-    temperature: fastCfg.temperature,
-    topP: fastCfg.topP,
-    frequencyPenalty: fastCfg.frequencyPenalty,
-    presencePenalty: fastCfg.presencePenalty,
-    maxTokens: fastCfg.maxTokens,
-    thinkingMode: fastCfg.thinkingMode,
-  });
-  assert.equal(fastReq.thinking.type, "disabled");
-  assert.equal(fastReq.top_p, 0.92);
-  assert.equal(fastReq.frequency_penalty, 0.25);
 
   const slowReq = buildSlowBrainRequestPayload({
     model: slowCfg.model,
@@ -152,11 +119,6 @@ test("Phase 5-6: Transient venting hyperbole is blocked, adaptive recall obeys 0
   });
 
   const scopedDb = makeScopedDb();
-  const ctxA = await loadCompanionContext(scopedDb, "comp-a", "user-a", false, "推荐点水果", "zh", [], "Asia/Shanghai", now);
-  const ctxB = await loadCompanionContext(scopedDb, "comp-b", "user-b", false, "推荐点水果", "zh", [], "Asia/Shanghai", now);
-  assert.doesNotMatch(ctxA.backgroundContextCues, /成都|火锅/);
-  assert.doesNotMatch(ctxB.backgroundContextCues, /杭州|芒果/);
-
   const listA = await listMemoryRecords(scopedDb, ["comp-a"], now);
   assert.equal(listA.length, 1);
   assert.match(listA[0].summary, /芒果/);
@@ -307,32 +269,7 @@ test("Phase 5 SQL: PGlite executes full install-order including memory_architect
   }
 });
 
-test("Phase 7: 14-scenario offline experience evaluation and single-variable A/B comparison all pass", async () => {
-  assert.equal(EXPERIENCE_SCENARIOS.length, 14);
-  for (const scenario of EXPERIENCE_SCENARIOS) {
-    const res = await runSingleVariableScenario(scenario);
-    assert.equal(res.passed, true, `Scenario ${scenario.id} failed`);
-  }
-
-  const benchmark = await runSingleVariableAbBenchmark();
-  assert.equal(benchmark.passedScenarios, 14);
-  assert.ok(
-    benchmark.singleVariableComparisons.promptArchitecture.v2CorePersonaHanzi <= 500,
-    "Core persona must stay within 300-500 Hanzi",
-  );
-  assert.ok(
-    benchmark.singleVariableComparisons.promptArchitecture.v2TotalTokensEst <
-      benchmark.singleVariableComparisons.promptArchitecture.legacyTotalTokensEst,
-    "v2 prompt architecture must reduce system token overhead vs legacy",
-  );
-  assert.equal(benchmark.singleVariableComparisons.rhythmMode.v2Bubbles >= 2, true);
-  assert.equal(benchmark.layer4Verification.hyperboleBlocked, true);
-  assert.deepEqual(benchmark.layer4Verification.contradictedKeys.sort(), ["background.pet_dog", "lifestyle.spicy"]);
-  assert.equal(benchmark.layer4Verification.preservedPinned, true);
-  assert.equal(benchmark.layer4Verification.emptyBackgroundOmitsTag, true);
-});
-
-test("Holistic regression: no stopword false-deletions, retrospective habits survive, fatigue recalls ongoing & background", async () => {
+test("Holistic regression: no stopword false-deletions, retrospective habits survive", async () => {
   // 1) English narrative turns with stopwords never delete unrelated memories (#45 / #23)
   const existing = [
     { key: "ongoing.dinner_limit", summary: "Plans a 2-hour cap for the weekend family dinner and a quiet corner" },
@@ -365,69 +302,4 @@ test("Holistic regression: no stopword false-deletions, retrospective habits sur
   assert.equal(isEphemeralMoodOrMetaFact("新来的（刚加入）"), true);
   assert.equal(isEphemeralMoodOrMetaFact("2026年12月14日有点丧，不想说话"), true);
 
-  // 4) Low-energy "今天有点累，不想说话" still surfaces recent ongoing burden & core background (#33 / #52)
-  const now = new Date("2026-12-14T10:00:00.000Z");
-  const fatigueDb: any = {
-    from(table: string) {
-      const chain: any = {
-        select: () => chain,
-        eq: () => chain,
-        order: () => chain,
-        limit: () => chain,
-        maybeSingle: async () => {
-          if (table === "profiles") return { data: { gender: "" }, error: null };
-          if (table === "user_settings") return { data: { memory_enabled: true }, error: null };
-          return { data: null, error: null };
-        },
-        then: (resolve: (v: any) => unknown) => {
-          if (table === "memory_summaries") {
-            return resolve({
-              data: [
-                {
-                  id: "mem-proj",
-                  memory_key: "ongoing.project_launch",
-                  summary: "项目上线仍卡着，连续加班赶进度",
-                  importance: 5,
-                  provenance: "message",
-                  effective_at: "2026-12-13T10:00:00.000Z",
-                },
-                {
-                  id: "mem-home",
-                  memory_key: "background.living_with_parents",
-                  summary: "目前和父母同住在老家",
-                  importance: 4,
-                  provenance: "message",
-                  effective_at: "2026-12-10T10:00:00.000Z",
-                },
-              ],
-              error: null,
-            });
-          }
-          return resolve({ data: [], error: null });
-        },
-      };
-      return chain;
-    },
-    rpc: async () => ({ data: [], error: null }),
-  };
-
-  const ctx = await loadCompanionContext(
-    fatigueDb,
-    "comp-1",
-    "user-1",
-    true,
-    "今天有点累，不想说话",
-    "zh",
-    [
-      { role: "user", content: "刚下班到家" },
-      { role: "assistant", content: "先歇会儿吧" },
-      { role: "user", content: "嗯嗯" },
-      { role: "assistant", content: "我在呢" },
-    ],
-    "Asia/Shanghai",
-    now,
-    { lastActiveAt: "2026-12-14T09:55:00.000Z", interactionMode: "off" },
-  );
-  assert.match(ctx.backgroundContextCues, /项目上线仍卡着/);
-  assert.match(ctx.backgroundContextCues, /和父母同住/);
 });

@@ -1,18 +1,14 @@
 # Amara
 
-**Not just remembered. Truly understood. Amara grows with you.**
-
-Amara is a relationship-centered AI companion. Memory creates continuity; continuity supports understanding; understanding makes interactions more personal; and shared experiences deepen companionship. The product combines a consistent companion persona, persistent memory, semantic recall, shared Moments, Dreams, Letters, and multidimensional memory analysis.
+This branch provides a clean starting point for rebuilding Amara's conversations. Web and QQ chat use a safety boundary, the current message and up to 15 recent completed turns from the same session. See [chat architecture and rollback](docs/chat-memory-architecture.md).
 
 **Live product:** [www.amarapjy.xyz](https://www.amarapjy.xyz)
 
 ## Product Highlights
 
-- **Companion chat** — A consistent, carefully shaped conversational persona powered by an OpenAI-compatible LLM API.
-- **Persistent memory** — Important facts, preferences, emotional context, and relationship history can be retained across sessions.
-- **Semantic memory recall** — Embedding-based retrieval helps Amara find relevant earlier memories instead of relying only on recent messages.
-- **Dreams** — Nightly Dream documents turn shared conversations into reflective, readable memories and future conversation context.
-- **Relationship progression** — Emotional state and relationship stages evolve with meaningful interaction rather than message count alone.
+- **Chat** — The model receives recent text without a preset persona, memory retrieval or suggested conversation topics. Replies retain the original wording and line breaks.
+- **Archive** — Other sessions remain available for reading. Opening them does not change model context.
+- **Saved content** — Existing profiles, memories, Dreams, Letters and Moments remain accessible. New chat turns skip automatic memory extraction and relationship evaluation.
 - **User control** — Dedicated surfaces for memories, Dreams, account settings, JSON data export, subscription management, and cancellation.
 - **Bilingual experience** — English and Chinese interfaces across the main product and policy pages.
 - **Membership tiers** — Free includes Today, About You, and one important person. Plus unlocks unlimited people, Moments, Dreams, Letters, and multidimensional analysis at $6.99/month or $59.99/year. A $0.99 one-week Plus experience does not renew. Premium is presented as in development and checkout is disabled.
@@ -75,7 +71,7 @@ npm run check:launch -- --base-url=https://your-preview.example.com
 
 ## Launch security rollout
 
-For Mamo, apply `migrations/companion_pets.sql` and then `migrations/mamo_journey.sql` after the memory migrations, before deploying the updated app. Both are included in the fresh and upgrade plans. If the pet table is already installed, only the second migration is needed. Each profile can adopt one silent elephant through an eligible chat invitation. The original adoption backs the chat keepsake, pet page and optional Chronicles entry. Confirmed actions update scoped memories when enabled. See [chat and memory architecture](docs/chat-memory-architecture.md#15-mamo).
+For Mamo, apply `migrations/companion_pets.sql` and then `migrations/mamo_journey.sql` after the memory migrations, before deploying the updated app. Both are included in the fresh and upgrade plans. If the pet table is already installed, only the second migration is needed. Existing pets and their Chronicles entries remain available. Chat no longer offers adoption invitations.
 
 Before deploying the current code, apply `migrations/launch_security.sql` after
 the existing membership/Waffo migrations. It restricts browser writes to profile
@@ -87,39 +83,10 @@ production checks. The default guard permits 12 generation requests per account
 per minute, at most 2 concurrent requests per account, and 240 per minute globally.
 These are burst limits, not lifetime Free conversation quotas.
 
-### Persona stability evaluation
-
-The synthetic runner covers both locales, both companion genders, all four personas and nine scenarios. The opt-in ten-turn `natural` scenario checks how Amara follows through on an invitation, offers a view, takes the lead and respects a pause. Each turn uses the chat prompt builder with synthetic history and persistent memory disabled.
-
-```bash
-# Preview the matrix without API calls
-npx tsx scripts/persona-stability.ts --repeats=2
-
-# Explicit live run; writes raw synthetic replies and results to eval-results/
-npx tsx scripts/persona-stability.ts --live --repeats=2
-
-# Optional model-assisted 1–5 rubric scores (additional model calls)
-npx tsx scripts/persona-stability.ts --live --repeats=2 --judge
-
-# Preview the ten-turn exchange. Add --live for generated replies.
-npx tsx scripts/persona-stability.ts --scenario=natural --locale=zh --gender=male --persona=gentle --repeats=1
-
-# Narrow a run while iterating
-npx tsx scripts/persona-stability.ts --live --locale=en --gender=female --persona=gentle --scenario=time_interval
-```
-
-Hard checks and model-assisted scores are diagnostic signals, not proof of a stable persona. Always review raw replies across repeated runs, especially failures; the report includes a human-review sampling recommendation.
-
 ## Environment and Secrets
 
 All provider credentials are read from environment variables. `.env.example` documents the required configuration without containing private keys. Waffo webhook payloads are verified from the raw request body before any subscription state is changed.
 
 ## Development Status
 
-Amara is under active product development. Core chat, memory, Dreams, bilingual UI, and subscription checkout are implemented. Current work focuses on memory quality, long-term relationship continuity, and a more natural Dream-to-next-day conversation loop.
-
----
-
-## 中文简介
-
-Amara 是一个强调连续关系与个人记忆的 AI 伴侣产品。项目包含稳定人格对话、跨会话记忆、语义检索、每晚 Dream 文档、关系阶段、双语界面和自动订阅会员系统。当前持续优化的方向是让记忆更准确，并让每一次对话都能自然承接此前共同经历。
+The chat rebuild is local to this branch. The original code is available from the local Git tag `amara-before-chat-reset-20261216`.

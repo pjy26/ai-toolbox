@@ -560,28 +560,3 @@ export async function synthesizeMultidimensionalInsights({
     return { payload: fallback, model: "parse-fallback" };
   }
 }
-
-/** Formats a compact ~50-80 token understanding anchor for chat prompt consistency. */
-export function formatUnderstandingAnchorForPrompt({
-  comfortStyle,
-  promptAnchor,
-  locale,
-}: {
-  comfortStyle?: ComfortStyle | null;
-  promptAnchor?: string | null;
-  locale: Locale;
-}): string {
-  const parts: string[] = [];
-  if (comfortStyle) {
-    const info = comfortStyleLabel(comfortStyle, locale);
-    parts.push(
-      locale === "zh"
-        ? `TA 难过或疲惫时偏好的陪伴方式：${info.title}（${info.hint}）`
-        : `User's preferred comfort style when tired or upset: ${info.title} (${info.hint})`,
-    );
-  }
-  if (promptAnchor && promptAnchor.trim()) {
-    parts.push(promptAnchor.trim());
-  }
-  return parts.join("\n").slice(0, 420);
-}

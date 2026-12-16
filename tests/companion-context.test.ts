@@ -1,93 +1,86 @@
+import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  buildCompanionMessages,
-  getFreshState,
-  splitVetoMemories,
-  type CompanionRow,
-} from "../lib/companion-context";
+import { createClient } from "@supabase/supabase-js";
+import { ensureWebChatSession, webChatSessionId } from "../lib/chat-session";
+import { HISTORY_TURNS, loadSessionHistory } from "../lib/companion-context";
 
-const split = splitVetoMemories("- 用户最近失眠\n- 用户喜欢绿色", "zh");
-assert.match(split.vetoText, /注意/);
-assert.match(split.vetoText, /避免提咖啡/);
-assert.equal(split.restText, "- 用户喜欢绿色");
-console.log("✓ Health constraints stay separate from ordinary memories");
-
-const now = Date.parse("2026-11-02T10:00:00.000Z");
-assert.equal(getFreshState({ updated_at: "2026-11-02T09:00:00.000Z" }, 2 * 60 * 60 * 1000, now)?.updated_at, "2026-11-02T09:00:00.000Z");
-assert.equal(getFreshState({ updated_at: "2026-11-02T07:00:00.000Z" }, 2 * 60 * 60 * 1000, now), null);
-assert.equal(getFreshState({ mood: "tired" }, 2 * 60 * 60 * 1000, now), null);
-console.log("✓ Live state requires a valid, unexpired timestamp");
-
-const companion: CompanionRow = {
-  id: "companion-1",
-  user_id: "user-1",
-  relationship_type: "lover",
-  gender: "female",
-  companion_name: "Amara",
-  user_nickname: "P",
-  persona: "gentle",
-  relationship_stage: 1,
-  last_active_at: "2026-11-01T10:00:00.000Z",
+const scope = {
+  userId: "user-A", companionId: "companion-A", sessionId: "new-session",
+  turnId: "current", lease: "lease", ephemeral: false,
 };
-const messages = buildCompanionMessages({
-  companion,
-  userGender: "",
-  profileText: "",
-  memText: "",
-  eventsText: "",
-  vetoText: "",
-  freshEmotionState: null,
-  freshLiveState: null,
-  message: "现在的消息",
-  dbHistory: [{ role: "user", content: "旧消息" }, { role: "assistant", content: "旧回复" }],
-  clientHistory: [{ role: "user", content: "旧消息" }, { role: "assistant", content: "客户端补充" }],
-  locale: "zh",
-  timezone: "Asia/Shanghai",
-  now: new Date(now),
-});
-// Static prefix leads; dynamic state is a second system turn right before the
-// latest user message, so cacheable content stays at the front.
-assert.deepEqual(messages.map((message) => message.role), ["system", "user", "assistant", "assistant", "system", "user"]);
-assert.equal(messages.filter((message) => message.content === "旧消息").length, 1);
-assert.equal(messages.filter((message) => message.content === "现在的消息").length, 1);
-assert.equal(messages.at(-1)?.content, "现在的消息");
-assert.equal(messages.at(-2)?.role, "system");
-console.log("✓ Message order, client-history dedupe, and the current-user turn stay stable");
+const before = "2026-12-16T01:00:00.123456+00:00";
 
-// Mid-conversation pure filler sheds background clutter while keeping care rules & session summary prefix
-const fillerMessages = buildCompanionMessages({
-  companion,
-  userGender: "",
-  profileText: "【基本信息】city: 杭州",
-  memText: "- 喜欢独立民谣",
-  eventsText: "- 一起熬夜看雨",
-  vetoText: "- 【注意】最近失眠",
-  userAuthoredCare: "- 别催我早起",
-  pinnedMemories: "- 养了一只橘猫叫团子",
-  backgroundText: "- 做产品设计",
-  peopleText: "林琳（妹妹）",
-  sessionSummary: "刚才聊了刚下班淋雨的事，Amara 刚递了一条干毛巾并泡了姜茶。",
-  freshEmotionState: null,
-  freshLiveState: null,
-  message: "好呀！",
-  dbHistory: [
-    { role: "user", content: "刚下班淋雨了" },
-    { role: "assistant", content: "快把头发擦干，给你煮了点热姜茶，喝一口暖暖？" },
-  ],
-  clientHistory: [],
-  locale: "zh",
-  timezone: "Asia/Shanghai",
-  now: new Date(now),
-});
-assert.deepEqual(fillerMessages.map((m) => m.role), ["system", "user", "assistant", "system", "user"]);
-assert.match(String(fillerMessages[0]?.content), /过往对话脉络摘要/);
-assert.match(String(fillerMessages[0]?.content), /泡了姜茶/);
-const fillerState = String(fillerMessages.at(-2)?.content);
-assert.match(fillerState, /<background_context>/);
-assert.match(fillerState, /别催我早起/);
-assert.match(fillerState, /橘猫叫团子/);
-assert.doesNotMatch(fillerState, /喜欢独立民谣/, "Filler light mode omits generic preferences");
-assert.doesNotMatch(fillerState, /一起熬夜看雨/, "Filler light mode omits past events");
-console.log("✓ Session summary prefix and mid-chat filler light mode preserve focus & cache");
+function db(fetcher: (url: URL, init: RequestInit) => Response) {
+  return createClient("https://offline.invalid", "offline", {
+    global: { fetch: async (resource, init) => fetcher(new URL(String(resource)), init ?? {}) },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
-console.log("\n4/4 companion context tests passed.");
+test("Web chat has a stable new session per account and profile, with no overwrite on reopen", async () => {
+  const id = webChatSessionId("U", "C");
+  assert.notEqual(id, webChatSessionId("U2", "C"));
+  assert.notEqual(id, webChatSessionId("U", "C2"));
+  assert.equal(id, webChatSessionId("u", "c"));
+  const admin = db((url, init) => {
+    assert.equal(url.pathname, "/rest/v1/chat_sessions");
+    assert.equal(init.method, "POST");
+    assert.match(new Headers(init.headers).get("prefer") || "", /resolution=ignore-duplicates/);
+    assert.deepEqual(JSON.parse(String(init.body)), { id, user_id: "U", companion_id: "C", title: "新对话" });
+    return new Response(null, { status: 201 });
+  });
+  assert.equal(await ensureWebChatSession(admin, "U", "C"), id);
+});
+
+test("Only previous completed pairs in the same session and privacy mode can reach the model", async () => {
+  for (const ephemeral of [false, true]) {
+    const calls: string[] = [];
+    const pair = (n: number) => ({
+      question: { session_id: scope.sessionId, role: "user", content: "question " + n },
+      answer: { session_id: scope.sessionId, role: "assistant", content: "answer " + n },
+    });
+    const admin = db((url, init) => {
+      calls.push(String(init.method));
+      assert.equal(url.pathname, "/rest/v1/chat_turns");
+      const params = url.searchParams;
+      assert.equal(params.get("user_id"), "eq.user-A");
+      assert.equal(params.get("companion_id"), "eq.companion-A");
+      assert.equal(params.get("session_id"), "eq.new-session");
+      assert.equal(params.get("is_ephemeral"), "eq." + ephemeral);
+      if (init.method === "PATCH") {
+        assert.equal(params.get("id"), "eq.current");
+        assert.equal(params.get("request_lease"), "eq.lease");
+        assert.equal(params.get("assistant_message_id"), "is.null");
+        assert.deepEqual(JSON.parse(String(init.body)), { allow_memory: false });
+        return Response.json({ created_at: before });
+      }
+      assert.equal(params.get("assistant_message_id"), "not.is.null");
+      assert.equal(params.get("excluded"), "eq.false");
+      assert.equal(params.get("created_at"), "lt." + before);
+      assert.equal(params.get("order"), "created_at.desc,id.desc");
+      assert.equal(params.get("limit"), String(HISTORY_TURNS));
+      return Response.json([
+        pair(2), { ...pair(3), answer: null },
+        { ...pair(4), question: { ...pair(4).question, session_id: "legacy" } },
+        { ...pair(5), answer: { ...pair(5).answer, role: "system" } }, pair(1),
+      ]);
+    });
+    const result = await loadSessionHistory(admin, { ...scope, ephemeral });
+    assert.deepEqual(calls, ["PATCH", "GET"]);
+    assert.deepEqual(result.map(item => item.content), ["question 1", "answer 1", "question 2", "answer 2"]);
+  }
+});
+
+test("Lost lease or unavailable history cannot fall back to old messages or start extraction", async () => {
+  for (const method of ["PATCH", "GET"]) {
+    const calls: string[] = [];
+    const admin = db((url, init) => {
+      calls.push(String(init.method));
+      return init.method === method
+        ? Response.json({ message: "offline" }, { status: 403 })
+        : Response.json({ created_at: before });
+    });
+    await assert.rejects(loadSessionHistory(admin, scope), /isolate|History unavailable/);
+    assert.deepEqual(calls, method === "PATCH" ? ["PATCH"] : ["PATCH", "GET"]);
+  }
+});

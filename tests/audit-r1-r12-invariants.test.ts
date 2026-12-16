@@ -9,97 +9,10 @@ import {
 import { validatedExtraction } from "../lib/trusted-extraction";
 import { resolveDeduplicatedFactKey } from "../lib/memory-worker";
 import { isCareConstraintMemory } from "../lib/memory-categories";
-import {
-  buildCompanionMessages,
-  resolveTurnPolicy,
-  shouldEmitSessionRestCue,
-  splitVetoMemories,
-  type CompanionRow,
-} from "../lib/companion-context";
-import { buildLoverStatePrompt } from "../lib/amara-prompt";
 import { resolveEffectiveTimeZone } from "../lib/timezone";
 import { resolveHomeTimeZone } from "../lib/today-scope";
-import { joinUserBurst } from "../lib/chat-burst";
 import { semanticRecall } from "../lib/memory-retrieval";
 import { synthesizeMultidimensionalInsights } from "../lib/insights-v2";
-import { maybeCompactSessionHistory } from "../lib/session-compaction";
-
-test("R3: Multi-bubble burst restore preserves exact \\n\\n delimiter so retry fingerprint stays identical", () => {
-  const parts = ["第一条消息", "第二条补充"];
-  const sentText = joinUserBurst(parts);
-  const restoredText = joinUserBurst(parts);
-  assert.equal(restoredText, sentText);
-  assert.equal(restoredText, "第一条消息\n\n第二条补充");
-});
-
-test("R5: Compaction rebuild after invalidation anchors from the newest 60 messages, not Day 1", async () => {
-  const baseMs = Date.parse("2026-11-01T00:00:00.000Z");
-  const all100 = Array.from({ length: 100 }, (_, i) => ({
-    id: `msg-${String(i + 1).padStart(3, "0")}`,
-    role: i % 2 === 0 ? "user" : "assistant",
-    content: `message ${i + 1}`,
-    created_at: new Date(baseMs + i * 3600_000).toISOString(),
-  }));
-
-  let committedAnchorAt: string | null = null;
-  const mockAdmin: any = {
-    rpc: async (name: string, payload: any) => {
-      if (name === "acquire_scoped_generation_slot" || name === "acquire_generation_slot") {
-        return { data: { allowed: true }, error: null };
-      }
-      if (name === "commit_session_compaction") {
-        committedAnchorAt = payload.p_anchor_at;
-        return { data: "compacted", error: null };
-      }
-      return { data: null, error: null };
-    },
-    from(table: string) {
-      let ascending = true;
-      let limitN = 1000;
-      const chain: any = {
-        select: () => chain,
-        eq: () => chain,
-        or: () => chain,
-        order: (_col: string, opts?: { ascending?: boolean }) => {
-          if (opts && typeof opts.ascending === "boolean") ascending = opts.ascending;
-          return chain;
-        },
-        limit: (n: number) => {
-          limitN = n;
-          return chain;
-        },
-        maybeSingle: async () => {
-          if (table === "user_settings") return { data: { memory_enabled: true }, error: null };
-          return { data: null, error: null };
-        },
-        then: (resolve: (v: any) => unknown) => {
-          if (table === "memory_eligible_messages") {
-            const ordered = ascending ? [...all100] : [...all100].reverse();
-            return resolve({ data: ordered.slice(0, limitN), error: null });
-          }
-          return resolve({ data: [], error: null });
-        },
-      };
-      return chain;
-    },
-  };
-
-  const res = await maybeCompactSessionHistory({
-    admin: mockAdmin,
-    userId: "u1",
-    companionId: "c1",
-    sessionId: "s1",
-    locale: "zh",
-    generate: async () => "近期对话脉络摘要",
-  });
-  assert.equal(res, "compacted");
-  assert.ok(committedAnchorAt);
-  // Anchor must be inside the newest 60 messages (msg-041..msg-100), NOT Day-1 msg-046!
-  assert.ok(
-    Date.parse(committedAnchorAt) >= Date.parse(all100[70].created_at),
-    `Expected recent anchor >= msg-071, got ${committedAnchorAt}`,
-  );
-});
 
 test("R6: Same-week different Chinese dates and parallel pet preferences stay distinct on write and display", () => {
   assert.equal(
@@ -199,92 +112,9 @@ test("R8: Scheduled calendar dates and valid_until expire automatically while bi
   );
 });
 
-test("R9: Mutual-exclusion matrix, negation-aware VETO/Care, and 1-msg/min 2-hour continuous chat rest cue", () => {
-  // Mutual-exclusion matrix: distressMode=true must NEVER emit rest cue.
-  for (const ephemeralMode of [false, true]) {
-    for (const sessionRestCue of [false, true]) {
-      const policy = resolveTurnPolicy({ distressMode: true, sessionRestCue, ephemeralMode });
-      assert.equal(policy.sessionRestCue, false);
-      const rendered = buildLoverStatePrompt({
-        locale: "zh",
-        persona: "gentle",
-        companion_gender: "女",
-        nickname: "小晚",
-        current_time: "2026-12-11 周五 20:00",
-        last_chat_context: "刚刚聊过",
-        emotion_state: null,
-        user_profile: "",
-        memory_summaries: "",
-        distress_mode: true,
-        session_rest_cue: true,
-        ephemeral_mode: ephemeralMode,
-      });
-      assert.match(rendered, /情绪托底提示/);
-      assert.doesNotMatch(rendered, /两小时中场休止符|喝口水/);
-    }
-  }
-
-  // Negation-aware VETO & Care checks (Samples #7 & #8).
-  const sleepGood = splitVetoMemories("- 最近睡眠很好，每天11点前睡", "zh");
-  assert.equal(sleepGood.vetoText, "");
-  assert.match(sleepGood.restText, /最近睡眠很好/);
-
+test("Care constraints respect explicit allergy negation", () => {
   assert.equal(isCareConstraintMemory({ summary: "我对花生不过敏，只是不太爱吃" }), false);
-  const noAllergy = splitVetoMemories("- 我对花生不过敏，只是不太爱吃", "zh");
-  assert.equal(noAllergy.vetoText, "");
-
-  // Real allergy & real insomnia still trigger care & veto.
   assert.equal(isCareConstraintMemory({ summary: "对花生过敏" }), true);
-  assert.match(splitVetoMemories("- 最近严重失眠", "zh").vetoText, /避免提咖啡/);
-
-  // Heavy user sending 1 msg/min for 2 hours (240 messages) triggers rest cue; server lastRestCueAt enforces 90m cooldown.
-  const now = new Date("2026-12-11T14:00:00.000Z");
-  const heavy2h = Array.from({ length: 240 }, (_, i) => ({
-    role: i % 2 === 0 ? "user" : "assistant",
-    content: i % 2 === 0 ? `消息 ${i}` : `回复 ${i}`,
-    created_at: new Date(now.getTime() - (240 - i) * 30_000).toISOString(),
-  }));
-  assert.equal(shouldEmitSessionRestCue(heavy2h, now, null), true);
-  assert.equal(
-    shouldEmitSessionRestCue(heavy2h, now, new Date(now.getTime() - 30 * 60_000).toISOString()),
-    false,
-    "Server last_rest_cue_at must enforce 90m cooldown regardless of reply wording",
-  );
-
-  // Understanding anchor explicitly states lower priority than explicit user rules.
-  const companion: CompanionRow = {
-    id: "c1",
-    user_id: "u1",
-    relationship_type: "lover",
-    gender: "女",
-    companion_name: "Amara",
-    user_nickname: "小晚",
-    persona: "gentle",
-    relationship_stage: 30,
-    last_active_at: "2026-12-11T10:00:00.000Z",
-  };
-  const msgs = buildCompanionMessages({
-    companion,
-    userGender: "",
-    profileText: "",
-    memText: "",
-    eventsText: "",
-    vetoText: "",
-    userAuthoredCare: "- 难过时先听我说",
-    understandingAnchor: "温和理性分析",
-    sessionSummary: "聊了搬家和面试的事",
-    sessionSummaryThroughAt: "2026-12-08T10:00:00.000Z",
-    freshEmotionState: null,
-    freshLiveState: null,
-    message: "今天还好",
-    dbHistory: [],
-    clientHistory: [],
-    locale: "zh",
-    timezone: "Asia/Shanghai",
-    now,
-  });
-  assert.match(String(msgs[0].content), /覆盖截至 2026-12-08 的过往聊天/);
-  assert.match(String(msgs.at(-2)?.content), /低优先级/);
 });
 
 test("R10 & R11: Canonical timezone resolver, Day-1 Insights maturity gate, and pinned semantic recall exemption", async () => {

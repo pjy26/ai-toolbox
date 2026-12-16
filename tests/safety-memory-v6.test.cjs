@@ -142,3 +142,34 @@ test("v6 SQL invariants: P2-01 match_memory_summaries_v2 recalls associative cue
     await db.close();
   }
 });
+
+test("Isolated chat persists verbatim, replays once, and never queues a memory job", async () => {
+  const db = await createV6Db();
+  const one = async (q, p = []) => (await db.query(q, p)).rows[0];
+  try {
+    const u = randomUUID(), c = randomUUID(), t = randomUUID(), lease = randomUUID();
+    const { webChatSessionId } = require("../lib/chat-session.ts");
+    const sid = webChatSessionId(u, c);
+    await db.query("insert into auth.users values ($1,'chat@example.test','{}')", [u]);
+    await db.query("insert into companions(id,user_id,relationship_type) values($1,$2,'lover')", [c, u]);
+    const old = (await one("select ensure_primary_session($1,$2) as id", [u,c])).id;
+    await db.query("insert into chat_messages(session_id,role,content) values($1,'assistant','old')", [old]);
+    await db.query("insert into chat_sessions(id,user_id,companion_id,title) values($1,$2,$3,'新对话')", [sid,u,c]);
+    const begin = "select begin_companion_turn($1,$2,$3,$4,'hello','zh',$5,'UTC',false) as result";
+    assert.equal((await one(begin, [t,u,c,sid,lease])).result.state, "claimed");
+    const saved = await one("update chat_turns set allow_memory=false where id=$1 and user_id=$2 and companion_id=$3 and session_id=$4 and request_lease=$5 and is_ephemeral=false and assistant_message_id is null returning created_at", [t,u,c,sid,lease]);
+    assert.ok(saved.created_at);
+    const reply = "  a\n\na\n\nb  ";
+    await db.query("select finish_companion_turn($1,$2,$3)", [t,lease,reply]);
+    assert.deepEqual(await one("select job_state,allow_memory,is_ephemeral from chat_turns where id=$1", [t]),
+      { job_state: "done", allow_memory: false, is_ephemeral: false });
+    const replay = (await one(begin, [t,u,c,sid,randomUUID()])).result;
+    assert.equal(replay.state, "complete");
+    assert.equal(replay.reply, reply);
+    assert.equal((await one("select count(*)::int as n from chat_messages where session_id=$1", [sid])).n, 2);
+    assert.equal((await one("select content from chat_messages where session_id=$1", [old])).content, "old");
+    assert.equal((await db.query("select * from claim_memory_turn($1)", [t])).rows.length, 0);
+  } finally {
+    await db.close();
+  }
+});

@@ -26,7 +26,6 @@ async function main() {
   const result = await generateCompanionText({
     messages,
     mode: "non_stream",
-    temperature: 0.7,
     client: fakeClient(async (request) => {
       calls.push(request);
       return completion("你好");
@@ -36,13 +35,13 @@ async function main() {
   assert.equal(result.attempts, 1);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].thinking?.type, "disabled", "Fast brain defaults to low-latency non-thinking mode");
-  assert.equal(typeof calls[0].top_p, "number");
-  assert.equal(typeof calls[0].frequency_penalty, "number");
-  assert.equal(typeof calls[0].presence_penalty, "number");
+  for (const key of ["temperature", "top_p", "frequency_penalty", "presence_penalty"]) {
+    assert.equal(key in calls[0], false, key);
+  }
   assert.equal(result.thinkingMode, "disabled");
   assert.equal(typeof result.firstTokenMs, "number");
   assert.equal(result.usage?.cacheHitTokens, 6);
-  console.log("✓ Fast brain defaults to non-thinking mode with sampling controls and usage metadata");
+  console.log("✓ Fast brain defaults to non-thinking mode with provider sampling defaults and usage metadata");
 }
 
 {
@@ -50,7 +49,6 @@ async function main() {
   const result = await generateCompanionText({
     messages,
     mode: "non_stream",
-    temperature: 0.7,
     thinkingMode: "low",
     maxTokens: 1600,
     client: fakeClient(async (request) => {
@@ -72,7 +70,6 @@ async function main() {
   const result = await generateCompanionText({
     messages,
     mode: "non_stream",
-    temperature: 0.85,
     client: fakeClient(async (request) => {
       calls.push(request);
       if (calls.length === 1) {
@@ -96,7 +93,6 @@ async function main() {
   const result = await generateCompanionText({
     messages,
     mode: "non_stream",
-    temperature: 0.7,
     client: fakeClient(async () => {
       calls += 1;
       return completion("   ");
@@ -114,7 +110,6 @@ async function main() {
     generateCompanionText({
       messages,
       mode: "non_stream",
-      temperature: 0.7,
       client: fakeClient(async () => {
         calls += 1;
         const error: any = new Error("secret provider detail");
@@ -140,7 +135,6 @@ async function main() {
   const result = await generateCompanionText({
     messages,
     mode: "stream",
-    temperature: 0.7,
     client: fakeClient(async () => stream),
   });
   assert.equal(result.text, "我在");
@@ -158,7 +152,7 @@ async function main() {
     },
   };
   await assert.rejects(
-    generateCompanionText({ messages, mode: "stream", temperature: 0.7, client: fakeClient(async () => stream) }),
+    generateCompanionText({ messages, mode: "stream", client: fakeClient(async () => stream) }),
     (error: any) => error.code === "MODEL_INCOMPLETE",
   );
   console.log("✓ EOF without a finish reason is not accepted as a complete answer");
@@ -169,7 +163,6 @@ async function main() {
     generateCompanionText({
       messages,
       mode: "non_stream",
-      temperature: 0.7,
       client: fakeClient(async () => completion("被截断", "length")),
     }),
     (error: any) => error.code === "MODEL_TRUNCATED",
@@ -182,7 +175,6 @@ async function main() {
     generateCompanionText({
       messages,
       mode: "non_stream",
-      temperature: 0.7,
       deadlineMs: 15,
       client: fakeClient(async (_request, options) => new Promise((_resolve, reject) => {
         options.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });

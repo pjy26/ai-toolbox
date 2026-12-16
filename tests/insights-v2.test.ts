@@ -9,12 +9,10 @@ import {
   aggregateDailyMoodWeather,
   buildHeuristicBaselineInsights,
   classifyMoodWeather,
-  formatUnderstandingAnchorForPrompt,
   fuzzyTimeAgo,
   sanitizeInsightOutput,
   softenInsightText,
 } from "@/lib/insights-v2";
-import { buildLoverSystemPrompt } from "@/lib/amara-prompt";
 
 test("Multidimensional Memory and Core Pinning are strictly Premium-exclusive while Moments stays Plus", () => {
   assert.equal(requiredTierForFeature("insights"), "premium");
@@ -95,33 +93,4 @@ test("softenInsightText and sanitizeInsightOutput eliminate judgmental clinical 
   assert.ok(sensitivityAxis);
   assert.equal(sensitivityAxis.score, 92);
   assert.doesNotMatch(sensitivityAxis.label, /过度敏感/);
-});
-
-test("Tier 0 pinned memories and <understanding_anchor> inject cleanly into chat system prompt", () => {
-  const anchor = formatUnderstandingAnchorForPrompt({
-    comfortStyle: "empathy_first",
-    promptAnchor: "聊到「橘猫」时会瞬间轻松起来，喜欢喝不加糖冰美式。",
-    locale: "zh",
-  });
-
-  const prompt = buildLoverSystemPrompt({
-    locale: "zh",
-    persona: "gentle",
-    companion_gender: "女",
-    nickname: "阿明",
-    companion_name: "Amara",
-    current_time: "2026年11月26日 晚上9点",
-    last_chat_context: "今天早些时候聊过",
-    relationship_stage: 40,
-    emotion_state: null,
-    user_profile: "",
-    memory_summaries: "",
-    pinned_memories: "- 每天早上必须喝冰美式，不加糖\n- 11月20日是我们认识纪念日",
-    understanding_anchor: anchor,
-  });
-
-  assert.match(prompt, /<background_context>/);
-  assert.match(prompt, /冰美式/);
-  assert.match(prompt, /<understanding_anchor>/);
-  assert.match(prompt, /先安静听我说/);
 });

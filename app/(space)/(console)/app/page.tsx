@@ -102,7 +102,7 @@ function DashboardContent({ data }: { data: HomeResponse }) {
           <p className="mt-4 max-w-xl text-base leading-7 text-[#5c4f48]">{heroSubtitle}</p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <Link
-              href={`/chat?role=${encodeURIComponent(companion.relationship_type)}`}
+              href="/chat"
               className="inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-[10px] bg-[#9e4837] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#833a2c] sm:w-auto"
             >
               <MessageCircle className="h-4 w-4" aria-hidden="true" />
@@ -131,7 +131,7 @@ function DashboardContent({ data }: { data: HomeResponse }) {
             <h2 id="last-thread-title" className="text-xs font-medium text-[#817a70]">{copy.thread}</h2>
             <span className="text-xs text-[#817a70]">{formatDate(todayThreadDate, true, locale)}</span>
           </div>
-          <Link href={`/chat?role=${encodeURIComponent(companion.relationship_type)}`} className="group mt-3 flex items-center justify-between gap-5">
+          <Link href="/chat" className="group mt-3 flex items-center justify-between gap-5">
             <p className="max-w-3xl font-serif text-2xl leading-8 text-[#37332d] group-hover:text-[#923f30] sm:text-3xl sm:leading-10">{todayThread}</p>
             <ChevronRight className="h-5 w-5 shrink-0 text-[#a34f3d]" aria-hidden="true" />
           </Link>
@@ -153,9 +153,6 @@ function DashboardContent({ data }: { data: HomeResponse }) {
                   <p className="mt-3 text-xs text-[#817a70]">{formatDate(latestDream.local_date || latestDream.generated_at || latestDream.created_at, false, locale)}</p>
                 </Link>
                 <div className="mt-5 flex flex-wrap items-center gap-4">
-                  <Link href={`/chat?dream=${encodeURIComponent(latestDream.id)}`} className="inline-flex min-h-10 items-center gap-2 rounded-[10px] bg-[#9e4837] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#833a2c]">
-                    <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />{copy.talkAboutDream}
-                  </Link>
                   <Link href={`/dreams/${latestDream.id}`} className="text-xs font-medium text-[#923f30] underline underline-offset-4">
                     {copy.readDream}
                   </Link>

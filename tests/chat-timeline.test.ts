@@ -121,3 +121,12 @@ test("timeline clusters timestamps at five-minute boundaries and groups consecut
   assert.equal(messageEntries[3].timeLabel, "09:08");
   assert.equal(messageEntries[3].groupedWithPrevious, false);
 });
+
+test("Archive and live chat stay visibly separate even on the same date", () => {
+  const at = "2026-12-16T19:00:00.000Z";
+  const entries = buildChatTimeline([
+    { ...message("old", at), archived: true }, message("new", at),
+  ], { timeZone: "UTC", locale: "zh" });
+  assert.deepEqual(entries.map(e => e.type), ["date", "message", "archive-end", "date", "message"]);
+  assert.equal(new Set(entries.map(e => e.key)).size, entries.length);
+});

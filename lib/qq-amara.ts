@@ -11,9 +11,8 @@ import {
 } from "@/lib/qq-bot";
 
 function sessionBaseTitle(message: QQIncomingMessage): string {
-  if (message.kind === "c2c") return "QQ · 私聊";
-  const groupKey = createHash("sha256").update(message.targetOpenId).digest("hex").slice(0, 12);
-  return `QQ · 群 ${groupKey}`;
+  const key = createHash("sha256").update(message.targetOpenId).digest("hex").slice(0, 16);
+  return `QQ · 新对话 · ${message.kind === "c2c" ? "私聊" : "群"} ${key}`;
 }
 
 async function resolveCompanionId(admin: any, userId: string): Promise<string | null> {
@@ -104,11 +103,11 @@ export async function handleQQAmaraMessage(message: QQIncomingMessage): Promise<
 
   if (message.content.toLowerCase() === "/new") {
     await resolveSessionId(admin, userId, companionId, baseTitle, true);
-    await sendQQText(message, "好，我们开一个新的近期对话。已经形成的长期记忆仍然会保留。");
+    await sendQQText(message, "已开始新对话。");
     return;
   }
   if (message.content.toLowerCase() === "/help") {
-    await sendQQText(message, "直接发消息就能继续聊。\n/new：新开近期对话，保留长期记忆\n/whoami：查看用于授权的 OpenID\n/help：查看这些指令");
+    await sendQQText(message, "直接发消息就能继续聊。\n/new：开始新对话\n/whoami：查看用于授权的 OpenID\n/help：查看这些指令");
     return;
   }
   if (!message.content) {
@@ -124,6 +123,7 @@ export async function handleQQAmaraMessage(message: QQIncomingMessage): Promise<
   const response = await runCompanionTurn({
     userId,
     supabase: admin,
+    channel: "qq",
     input: {
       message: message.content,
       companion_id: companionId,
