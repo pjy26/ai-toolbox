@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Amara · 人设试聊</title>
+<link rel="icon" href="/logo.svg">
+<style>
+:root{--ink:#28221f;--dim:#746960;--accent:#9e4323;--line:#e5ded4;--paper:#f8f6f1;color:var(--ink);background:var(--paper);font:15px/1.65 "PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column}
+[hidden]{display:none!important}
+button,textarea,input,a{font:inherit;color:inherit}
+button,a{cursor:pointer;transition:background .15s}
+button{background:none;border:0;border-radius:12px;padding:7px 13px}
+button:disabled{opacity:.52;cursor:default}
+button:hover:not(:disabled){background:#eee8df}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header,nav,.brand,.actions,.line,.options{display:flex;align-items:center;gap:8px}
+header{padding:18px clamp(16px,4vw,60px);justify-content:space-between;border-bottom:1px solid var(--line)}
+.brand{font:28px Georgia,serif;letter-spacing:-1px}
+.brand span{font:13px "Microsoft YaHei",sans-serif;letter-spacing:0;margin-left:5px;color:var(--dim);border-left:1px solid #d9cfc4;padding-left:14px}
+nav{gap:2px;padding:4px;border-radius:15px;background:#ede8df;font-size:14px;color:#65584e}
+nav [aria-pressed=true],nav [aria-pressed=true]:hover:not(:disabled){background:#fffefa;color:var(--accent);box-shadow:0 1px 4px #43270b14}
+main{width:min(720px,100%);padding:0 20px;margin:0 auto;flex:1;display:flex;flex-direction:column;min-height:0}
+#scroll{overflow-y:auto;flex:1;min-height:140px;display:flex;flex-direction:column;scrollbar-width:thin;scrollbar-color:#e5ddd3 transparent}
+#intro{margin:auto 0;text-align:center;padding:24px 0}
+#intro img{display:block;margin:auto}
+h1{font:normal clamp(28px,5vw,37px)/1.4 Georgia,"Songti SC",SimSun,serif;margin:17px 0 10px}
+p{margin:0;color:var(--dim)}
+.options{flex-wrap:wrap;justify-content:center;margin:24px auto 0;gap:10px}
+.options button{border:1px solid #ddd5cc;border-radius:28px;background:#fffdf8;font-size:14px}
+#convo{padding:20px 5px 0}
+#convo p{white-space:pre-wrap;overflow-wrap:anywhere;max-width:90%;width:fit-content;margin:12px 0 20px;padding:12px 17px;border-radius:18px 18px 18px 5px;color:var(--ink);background:#fffefa;border:1px solid var(--line)}
+#convo p.mine{margin-left:auto;background:#efe3d9;border-color:transparent;border-radius:18px 18px 5px}
+#convo .pending{color:var(--dim)}
+#tools{justify-content:space-between;font-size:13px;color:var(--dim);padding:6px 0}
+#tools button{font-size:13px;padding:5px 8px}
+details{margin:6px 0 14px;padding:11px 15px;background:#f1ede6;border-radius:14px}
+summary{cursor:pointer;font-size:14px}
+input{display:block;width:100%;padding:10px 12px;border-radius:10px;background:#fffefa;border:1px solid #d8cdc2;outline-color:var(--accent);margin:10px 0}
+details p,footer{font-size:13px}
+#box{background:#fffefa;border:1px solid #dcd2c7;padding:14px;border-radius:22px;box-shadow:0 10px 40px -16px #6a44212c}
+#box:focus-within{border-color:#c99a81}
+textarea{display:block;width:100%;border:0;outline:0;background:none;resize:none;padding:2px 6px;font-size:16px}
+textarea::placeholder{color:#918579}
+.actions{justify-content:space-between;flex-wrap:wrap;margin-top:10px}
+.actions span{font-size:12px;color:var(--dim);padding-left:6px}
+#go{background:var(--accent);color:white;padding:9px 19px;border-radius:14px;font-weight:500}
+#go:hover:not(:disabled){background:#80361c}
+#notice{font-size:14px;color:#8d3825;text-align:center;margin:9px auto}
+#handoff{margin:6px auto 14px;color:#38604a;text-align:center}
+#handoff a{display:inline-block;color:var(--accent);font-weight:bold;text-underline-offset:4px;margin-left:6px}
+#manual{height:110px;font-size:13px;border:1px solid var(--line);margin-bottom:10px;background:white}
+footer{text-align:center;color:var(--dim);padding:12px 0 clamp(14px,4vh,40px)}
+@media(max-width:540px),(max-height:680px){
+  header{padding:10px 14px}.brand{font-size:23px}.brand span,.actions span{display:none}
+  nav button{font-size:13px;padding:6px 10px}
+  main{padding:0 14px}#intro{padding:14px 0}#intro img{width:46px;height:46px}
+  h1{font-size:27px;margin:8px 0}p{font-size:14px}.options{gap:6px;margin-top:12px}
+  .options button{font-size:13px;padding:5px 10px}#box{padding:10px}
+  .actions{justify-content:flex-end;margin:2px 0 0}footer{font-size:12px;padding:9px 0}
+}
+@media(max-height:570px){body{height:auto;min-height:100dvh}#scroll{max-height:55vh}#intro img,.options{display:none}}
+</style>
+<script src="/preview.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/logo.svg" width="31" height="31" alt="">Amara<span>本机试聊</span></div>
+  <nav aria-label="试聊方式">
+    <button id="web" aria-pressed="true">DeepSeek 网页</button>
+    <button id="api" aria-pressed="false">API 直连</button>
+  </nav>
+</header>
+<main>
+  <div id="scroll">
+    <section id="intro">
+      <img src="/logo.svg" width="76" height="76" alt="">
+      <h1>和 Amara 聊聊</h1>
+      <p id="hint">写一句开场白，复制后粘贴到 DeepSeek 新对话。无需 API Key。</p>
+      <div class="options">
+        <button>今天有点想你了。</button>
+        <button>你是不是故意逗我？</button>
+        <button>被需要和被爱，差在哪？</button>
+      </div>
+    </section>
+    <section id="convo" aria-label="对话" aria-live="polite" hidden></section>
+  </div>
+  <div id="tools" class="line" hidden>
+    <button id="retry">↻　重答上一句</button><button id="reset">重新开始</button>
+  </div>
+  <details id="settings" hidden>
+    <summary id="summary">连接 DeepSeek</summary>
+    <input type="password" id="key" maxlength="256" autocomplete="off" spellcheck="false" aria-label="DeepSeek API Key" placeholder="粘贴 DeepSeek API Key">
+    <p>手动输入的密钥仅本页临时使用，刷新后清除。对话和输入、输出审核会调用 DeepSeek API 并计费。</p>
+  </details>
+  <p id="notice" role="alert" hidden></p>
+  <textarea id="manual" aria-label="待复制的人设和开场白" readonly hidden></textarea>
+  <p id="handoff" role="status" hidden>已复制，在新对话里粘贴并发送即可。<a href="https://chat.deepseek.com/" target="_blank" rel="noopener noreferrer">打开 DeepSeek ↗</a></p>
+  <div id="box">
+    <textarea id="message" aria-label="给 Amara 发消息" placeholder="想和她说点什么？" maxlength="4000" rows="2" autofocus></textarea>
+    <div class="actions">
+      <span>Enter 确认 · Shift + Enter 换行</span>
+      <button id="go" disabled>复制人设和开场白</button>
+    </div>
+  </div>
+  <footer id="note">网页模式只复制文字，回复风格可能与应用内略有差异。</footer>
+</main>
+</body>
+</html>
