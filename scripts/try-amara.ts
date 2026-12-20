@@ -7,6 +7,7 @@ import { buildCompanionMessages, HISTORY_TURNS } from "../lib/companion-context"
 import { MAX_CHAT_MESSAGE_LENGTH } from "../lib/chat-input";
 import { CompanionModelError, generateCompanionText, getCompanionModel } from "../lib/companion-model";
 import { classifyWithModel, contentSafetyMessage, contentSafetyUnavailableMessage } from "../lib/content-safety";
+import { createLab, LabError, labFile } from "./amara-lab";
 
 const HOST = "127.0.0.1";
 const DEEPSEEK = "https://api.deepseek.com";
@@ -39,14 +40,15 @@ function clientForKey(apiKey: string) {
   return new OpenAI({ apiKey, baseURL: DEEPSEEK, maxRetries: 0, timeout: 20_000 });
 }
 
-export function previewServer(defaultKey = "", createClient = clientForKey) {
+export function previewServer(defaultKey = "", createClient = clientForKey, saveFile = labFile()) {
   const model = getCompanionModel();
+  const lab = createLab(saveFile, defaultKey, createClient, model);
   return createServer(async (req, res) => {
     const host = HOST + ":" + req.socket.localPort;
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     const send = (status: number, data: object) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify(data));
@@ -55,8 +57,11 @@ export function previewServer(defaultKey = "", createClient = clientForKey) {
     if (req.headers.host !== host) return fail(403, "仅允许本机访问");
     try {
       if (req.method === "GET") {
-        if (req.url === "/config") return send(200, { model, configured: !!defaultKey, limit: HISTORY_TURNS });
+        if (req.url === "/config") return send(200, { model, configured: !!defaultKey, limit: HISTORY_TURNS, lab: 1 });
         const asset = req.url === "/" ? ["text/html", "scripts/try-amara.html"]
+          : req.url === "/lab" || req.url === "/lab/" ? ["text/html", "scripts/amara-lab.html"]
+          : req.url === "/lab.js" ? ["text/javascript", "scripts/amara-lab.js"]
+          : req.url === "/lab.css" ? ["text/css", "scripts/amara-lab.css"]
           : req.url === "/preview.js" ? ["text/javascript", "scripts/try-amara.js"]
           : req.url === "/logo.svg" ? ["image/svg+xml", "public/brand/amara-symbol-day.svg"] : null;
         if (!asset) return fail(404, "页面不存在");
@@ -66,8 +71,21 @@ export function previewServer(defaultKey = "", createClient = clientForKey) {
       }
       if (req.method !== "POST" || req.headers.origin !== "http://" + host ||
           req.headers["content-type"] !== "application/json") return fail(403, "请从本机试聊页发送");
-      if (req.url !== "/copy" && req.url !== "/chat") return fail(404, "页面不存在");
+      if (req.url !== "/copy" && req.url !== "/chat" && req.url !== "/lab-api") return fail(404, "页面不存在");
       const input = await readBody(req);
+      if (req.url === "/lab-api") {
+        const controller = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+        // Let the user read a reviewed answer while the memory index is being
+        // extracted. Only the final event acknowledges a durable turn.
+        const stream = req.headers.accept === "application/x-ndjson";
+        const data = await lab(input, controller.signal, stream ? (reply) => {
+          res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
+          res.write(JSON.stringify({ reply }) + "\n");
+        } : undefined);
+        if (res.headersSent) { res.end(JSON.stringify({ data }) + "\n"); return; }
+        return send(200, data);
+      }
       if (!validText(input?.message, MAX_CHAT_MESSAGE_LENGTH)) return fail(400, "请输入 1 到 4000 字");
       const message = input.message;
       if (req.url === "/copy") {
@@ -101,6 +119,12 @@ export function previewServer(defaultKey = "", createClient = clientForKey) {
     } catch (err) {
       // Don't return SDK errors, request bodies or credentials.
       if (res.destroyed) return;
+      if (res.headersSent) {
+        const error = err instanceof LabError ? err.message : "本轮未保存，请重试。";
+        res.end(JSON.stringify({ error }) + "\n");
+        return;
+      }
+      if (err instanceof LabError) return fail(err.status, err.message);
       const status = err instanceof CompanionModelError || err instanceof OpenAI.APIError ? err.status : null;
       if (status === 401 || status === 403) return fail(401, "DeepSeek 未接受密钥，请检查 API Key。");
       if (status === 402) return fail(402, "DeepSeek API 余额不足。");
@@ -115,5 +139,5 @@ if (require.main === module) {
   const configuredBase = (process.env.OPENAI_BASE_URL || DEEPSEEK).replace(/\/+$/, "");
   const key = configuredBase === DEEPSEEK || configuredBase === DEEPSEEK + "/v1" ? process.env.OPENAI_API_KEY : "";
   const port = 3217;
-  previewServer(key?.trim()).listen(port, HOST, () => console.log("Amara   http://" + HOST + ":" + port));
+  previewServer(key?.trim()).listen(port, HOST, () => console.log("Amara   http://" + HOST + ":" + port + "/lab"));
 }

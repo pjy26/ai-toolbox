@@ -19,6 +19,14 @@ async function request(path, options = {}) {
   return response;
 }
 
+try {
+  const status = await request("/api/companion/status");
+  const body = await status.json();
+  check("Amara voice v1 is deployed and configured", status.ok && body.version === "amara-voice-v1" && body.ready === true, "HTTP " + status.status);
+} catch {
+  check("Amara voice v1 is deployed and configured", false, "No deployment status available");
+}
+
 const publicPages = ["/", "/login", "/pricing", "/privacy", "/terms", "/content-policy", "/cancellation", "/contact", "/reset-password"];
 for (const path of publicPages) {
   try {

@@ -3,7 +3,8 @@ import { getMembershipStatus } from "@/lib/auth";
 import { withGenerationGuard } from "@/lib/generation-guard";
 import { createServerAdminClient } from "@/lib/supabase";
 import { normalizeConversationLocale } from "@/lib/conversation-context";
-import { buildCompanionMessages, loadSessionHistory } from "@/lib/companion-context";
+import { loadSessionHistory } from "@/lib/companion-context";
+import { prepareCompanionVoice, saveCompanionVoice } from "@/lib/companion-voice";
 import { ensureWebChatSession, webChatSessionId } from "@/lib/chat-session";
 import {
   contentSafetyMessage,
@@ -65,9 +66,9 @@ export async function runCompanionTurn({
 
     const [membership, tzRes, inputSafe, companion] = await Promise.all([
       getMembershipStatus(userId, supabase),
-      supabase.from("user_settings").select("timezone").eq("user_id", userId).maybeSingle(),
+      supabase.from("user_settings").select("timezone,memory_enabled").eq("user_id", userId).maybeSingle(),
       scanWaffoContent(message, locale, "input"),
-      supabase.from("companions").select("id").eq("id", companion_id).eq("user_id", userId).single(),
+      supabase.from("companions").select("id,live_state").eq("id", companion_id).eq("user_id", userId).single(),
     ]);
     const isMember = membership.isMember;
     const timezone = resolveEffectiveTimeZone(tzRes.data?.timezone, clientTimezone);
@@ -107,7 +108,7 @@ export async function runCompanionTurn({
     if (!targetSession || (channel === "web" && targetSession !== webChatSessionId(userId, companion.data.id))) {
       return NextResponse.json({ error: "Please reload the chat", code: "SESSION_NOT_FOUND" }, { status: 404 });
     }
-    const { data: turn, error: claimError } = await admin.rpc("begin_companion_turn", {
+    const claimArgs = {
       p_id: turnId,
       p_user: userId,
       p_companion: companion_id,
@@ -116,8 +117,13 @@ export async function runCompanionTurn({
       p_locale: locale,
       p_lease: lease,
       p_timezone: timezone,
-      p_ephemeral: ephemeralMode,
-    });
+    };
+    let claim = await admin.rpc("begin_companion_turn", { ...claimArgs, p_ephemeral: ephemeralMode });
+    // Keep pre-v6 ordinary chat available during a schema rollout. Never
+    // downgrade private messages or route them through unscoped history.
+    const legacy = !ephemeralMode && claim.error?.code === "PGRST202";
+    if (legacy) claim = await admin.rpc("begin_companion_turn", claimArgs);
+    const { data: turn, error: claimError } = claim;
     if (claimError || !turn) {
       console.error("[companion turn] Could not begin turn", {
         turnId,
@@ -181,10 +187,14 @@ export async function runCompanionTurn({
     }
 
     try {
-      const history = await loadSessionHistory(admin, {
-        userId, companionId: companion_id, sessionId, turnId, lease, ephemeral: ephemeralMode,
+      const scope = { userId, companionId: companion.data.id, sessionId, turnId, messageId: turn.message_id };
+      const history = await loadSessionHistory(admin, { ...scope, lease, ephemeral: ephemeralMode, legacy });
+      const voice = await prepareCompanionVoice(admin, scope, {
+        history, message, locale, ephemeral: ephemeralMode, liveState: companion.data.live_state,
+        enabled: !legacy && !tzRes.error && tzRes.data?.memory_enabled !== false,
       });
-      const messages = buildCompanionMessages({ message, history, locale });
+      const { messages } = voice;
+      let persistedReply = "";
       const requestId = crypto.randomUUID();
       const promptDebug = createPromptDebugRecorder({
         enabled: isPromptDebugEnabled(userId, { ephemeral: ephemeralMode }),
@@ -192,7 +202,7 @@ export async function runCompanionTurn({
         base: {
           userId, companionId: companion_id, sessionId, turnId, requestId,
           model: getCompanionModel(), messages,
-          meta: { locale, history_messages: history.length, memory_enabled: false },
+          meta: { locale, history_messages: history.length, memory_enabled: !!voice.memory },
         },
       });
       const readable = createCompanionStream({
@@ -223,6 +233,7 @@ export async function runCompanionTurn({
             p_id: turnId, p_lease: lease, p_reply: assistantFull,
           });
           if (error) throw Error("Reply persistence failed");
+          persistedReply = assistantFull;
           await supabase.from("companions").update({ last_active_at: new Date().toISOString() })
             .eq("id", companion_id).eq("user_id", userId);
           await recordProductEvent(supabase, userId, "chat_reply_completed", {
@@ -233,6 +244,14 @@ export async function runCompanionTurn({
         },
       });
 
+      if (voice.memory) after(async () => {
+        if (!persistedReply) return;
+        try {
+          await saveCompanionVoice(admin, scope, voice, persistedReply);
+        } catch {
+          console.warn("[companion voice] skipped index update");
+        }
+      });
       after(async () => {
         if (isValidTimeZone(timezone) && timezone !== "UTC") {
           try {

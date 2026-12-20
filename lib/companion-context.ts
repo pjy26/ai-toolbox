@@ -6,7 +6,7 @@ import {
   resolveCrisisState,
 } from "./safety-policy";
 
-type ChatMessage = { role: "user" | "assistant"; content: string; created_at?: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string; created_at?: string; id?: string };
 type SavedMessage = ChatMessage & { session_id: string };
 type TurnPair = { question: SavedMessage | null; answer: SavedMessage | null };
 
@@ -21,16 +21,19 @@ export async function loadSessionHistory(admin: any, scope: {
   turnId: string;
   lease: string;
   ephemeral: boolean;
+  legacy?: boolean;
 }): Promise<ChatMessage[]> {
   const { userId, companionId, sessionId, turnId, lease, ephemeral } = scope;
-  const { data: turn, error: claimError } = await admin.from("chat_turns")
+  if (scope.legacy && ephemeral) throw Error("No private mode on legacy storage");
+  const privacy = (query: any) => scope.legacy ? query.eq("allow_memory", false) : query.eq("is_ephemeral", ephemeral);
+  const claim = admin.from("chat_turns")
     .update({ allow_memory: false })
     .eq("id", turnId)
     .eq("user_id", userId)
     .eq("companion_id", companionId)
     .eq("session_id", sessionId)
-    .eq("request_lease", lease)
-    .eq("is_ephemeral", ephemeral)
+    .eq("request_lease", lease);
+  const { data: turn, error: claimError } = await (scope.legacy ? claim : privacy(claim))
     .is("assistant_message_id", null)
     .select("created_at")
     .single();
@@ -38,13 +41,12 @@ export async function loadSessionHistory(admin: any, scope: {
 
   // The old turn_history RPC spans every session. Limit both sides of each
   // completed pair to this session, and don't include failed or excluded turns.
-  const { data, error } = await admin.from("chat_turns")
-    .select("question:chat_messages!user_message_id(session_id,role,content,created_at),answer:chat_messages!assistant_message_id(session_id,role,content,created_at)")
+  const { data, error } = await privacy(admin.from("chat_turns")
+    .select("question:chat_messages!user_message_id(id,session_id,role,content,created_at),answer:chat_messages!assistant_message_id(id,session_id,role,content,created_at)")
     .eq("user_id", userId)
     .eq("companion_id", companionId)
     .eq("session_id", sessionId)
-    .eq("excluded", false)
-    .eq("is_ephemeral", ephemeral)
+    .eq("excluded", false))
     .not("assistant_message_id", "is", null)
     .lt("created_at", turn.created_at)
     .order("created_at", { ascending: false })
@@ -60,14 +62,16 @@ export async function loadSessionHistory(admin: any, scope: {
   });
 }
 
-export function buildCompanionMessages({
-  message, history, locale, now = new Date(),
-}: {
+type ContextInput = {
   message: string;
   history: ChatMessage[];
   locale: "zh" | "en";
   now?: Date;
-}) {
+  /** Server-selected personality. The request body never supplies this. */
+  persona?: () => string;
+};
+
+export function safetyDirective({ message, history, locale, now = new Date() }: ContextInput) {
   const recent = history.slice(-HISTORY_TURNS * 2).filter(
     (item) => (item.role === "user" || item.role === "assistant") && item.content.trim(),
   );
@@ -78,8 +82,13 @@ export function buildCompanionMessages({
     crisisConfirmedRegion: crisis.userConfirmedRegion,
     ungroundedBeliefMode: isUngroundedBeliefMessage(message),
   });
-  // Safety-sensitive turns omit the entire social persona, including teasing and flirtation.
-  const system = [buildIndependentSafetyGuardPrompt(locale), urgent || CHAT_PERSONA[locale]].join("\n\n");
+  return { recent, urgent };
+}
+
+export function buildCompanionMessages(input: ContextInput) {
+  const { recent, urgent } = safetyDirective(input);
+  const { message, locale, persona } = input;
+  const system = [buildIndependentSafetyGuardPrompt(locale), urgent || persona?.() || CHAT_PERSONA[locale]].join("\n\n");
   return [
     { role: "system" as const, content: system },
     ...recent.map(({ role, content }) => ({ role, content })),

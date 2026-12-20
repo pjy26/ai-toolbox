@@ -1,14 +1,14 @@
 # Amara
 
-This branch provides a clean starting point for rebuilding Amara's conversations. Web and QQ chat share a bilingual voice for Amara, a safety boundary, the current message and up to 15 recent completed turns from the same session. See [chat architecture and rollback](docs/chat-memory-architecture.md).
+Web and QQ chat share Amara's first versioned personality with the local trial. Each conversation uses up to 15 recent exchanges and, when enabled, a bounded index of Amara's own previously expressed views, interests and unfinished ideas. See [chat architecture and rollback](docs/chat-memory-architecture.md).
 
 **Live product:** [www.amarapjy.xyz](https://www.amarapjy.xyz)
 
 ## Product Highlights
 
-- **Chat** — Amara is self-assured, occasionally mischievous and willing to defend or reconsider her own views. Mutual interest in the current exchange guides flirtation. Chat uses no stored relationship scores or long-term memory retrieval. Replies retain the original wording and line breaks.
+- **Chat** — Amara is self-assured, occasionally mischievous and willing to defend or reconsider her own views. Mutual interest in the current exchange guides flirtation. Replies retain the original wording and line breaks.
 - **Archive** — Other sessions remain available for reading. Opening them does not change model context.
-- **Saved content** — Existing profiles, memories, Dreams, Letters and Moments remain accessible. New chat turns skip automatic memory extraction and relationship evaluation.
+- **Saved content** — Existing profiles, memories, Dreams, Letters and Moments remain accessible. The new conversation index is separate from personal facts and relationship scores.
 - **User control** — Dedicated surfaces for memories, Dreams, account settings, JSON data export, subscription management, and cancellation.
 - **Bilingual experience** — English and Chinese interfaces across the main product and policy pages.
 - **Membership tiers** — Free includes Today, About You, and one important person. Plus unlocks unlimited people, Moments, Dreams, Letters, and multidimensional analysis at $6.99/month or $59.99/year. A $0.99 one-week Plus experience does not renew. Premium is presented as in development and checkout is disabled.
@@ -19,7 +19,7 @@ This branch provides a clean starting point for rebuilding Amara's conversations
 
 | Layer | Technology |
 | --- | --- |
-| Web application | Next.js 14 App Router, React 18, TypeScript |
+| Web application | Next.js 15 App Router, React 18, TypeScript |
 | UI | Tailwind CSS, Lucide icons |
 | Authentication and database | Supabase Auth and Postgres |
 | Memory retrieval | OpenAI-compatible embeddings with vector search |

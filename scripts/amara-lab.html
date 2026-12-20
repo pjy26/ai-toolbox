@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Amara · 人格试聊</title>
+<link rel="icon" href="/logo.svg">
+<link rel="stylesheet" href="/lab.css">
+<script src="/lab.js" defer></script>
+</head>
+<body>
+<svg aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M4 4v6h6M4.5 10a8 8 0 1 1 .7 6"/></symbol>
+  <symbol id="key-icon" viewBox="0 0 24 24"><circle cx="16" cy="8" r="5"/><path d="m12 12-9 9m3-3 3 3m0-6 2 2"/></symbol>
+</svg>
+<header>
+  <div class="brand"><img width="32" height="32" src="/logo.svg" alt="">Amara <span>人格试聊</span></div>
+  <div class="row">
+    <button id="connection" aria-controls="connect" aria-expanded="false"><i id="dot"></i><span id="provider">DeepSeek</span><span id="keyState">连接设置</span></button>
+    <button id="new" class="outline" disabled><svg><use href="#plus"/></svg>新对话</button>
+    <button id="toggle" aria-controls="studio" aria-expanded="true" title="显示或收起调校区"><svg><use href="#tune"/></svg><span>调校</span></button>
+  </div>
+</header>
+<div id="workspace">
+  <main>
+    <div id="scroll">
+      <div class="center" id="intro">
+        <div class="mark"><img src="/logo.svg" width="64" height="64" alt=""></div>
+        <h1>想从哪儿聊起？</h1>
+        <p id="welcome">聊到一半也能调人格，随时重答上一句。</p>
+        <div id="suggest">
+          <button>今天你来挑话题吧。</button>
+          <button>你会因为什么改变主意？</button>
+          <button>我想跟你改个电影结局。</button>
+        </div>
+      </div>
+      <div class="center" id="chat" role="log" aria-label="与 Amara 的对话" aria-live="polite" hidden></div>
+    </div>
+    <div class="center bottom">
+      <div id="turnTools" class="row" hidden>
+        <button id="retry"><svg><use href="#refresh"/></svg>重答上一句</button>
+        <button id="quickTune"><svg><use href="#tune"/></svg>调整说话方式</button>
+      </div>
+      <section id="connect" hidden>
+        <div class="row"><strong><svg><use href="#key-icon"/></svg>连接 DeepSeek</strong>
+          <button class="icon" id="hideConnect" aria-label="收起连接设置"><svg><use href="#close"/></svg></button>
+        </div>
+        <div class="row">
+          <input id="key" type="password" maxlength="256" placeholder="粘贴 DeepSeek API Key" aria-label="DeepSeek API Key" autocomplete="off" spellcheck="false">
+          <button id="useKey" class="solid">使用密钥</button>
+        </div>
+        <p>密钥只在本页临时使用，刷新后清除。发送时，回复、审核与记忆整理会调用 DeepSeek 并计费。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></p>
+      </section>
+      <div id="notice" role="alert" hidden></div>
+      <div id="composer">
+        <textarea id="message" aria-label="给 Amara 发消息" rows="2" maxlength="4000" placeholder="和 Amara 说点什么…"></textarea>
+        <div class="row">
+          <button id="badge" title="查看当前人格">人格 v1</button>
+          <span id="memoryState">跨对话记忆</span>
+          <span class="hint">Enter 发送 · Shift + Enter 换行</span>
+          <button id="send" aria-label="发送" class="solid" disabled><svg><use href="#up"/></svg></button>
+        </div>
+      </div>
+      <footer>试聊记录保存在本机 <span>·</span> <button id="history">历史对话</button> <span>·</span> <a href="/" target="_blank" rel="noopener">旧版对照 ↗</a></footer>
+    </div>
+  </main>
+  <div id="shade" hidden></div>
+  <aside id="studio" aria-label="调校区">
+    <div class="aside-top">
+      <div class="row"><h2>调校</h2><button class="icon" id="hideStudio" aria-label="收起调校区"><svg><use href="#close"/></svg></button></div>
+      <nav aria-label="调校内容">
+        <button data-tab="profile" aria-pressed="true">人格</button>
+        <button data-tab="memory" aria-pressed="false">记忆</button>
+        <button data-tab="trace" aria-pressed="false">本轮变化</button>
+      </nav>
+    </div>
+    <div id="panel">
+      <section id="profile">
+        <div class="row"><h3 id="version">人格 v1</h3><button id="edit" class="outline">编辑人格</button></div>
+        <div id="fields"></div>
+        <div id="editActions" class="row" hidden><button id="cancelEdit">取消</button><button id="save" class="solid">保存为新版</button></div>
+        <div class="divider">
+          <h3>版本记录</h3>
+          <p>切换版本只改变人格，已有对话和记忆会保留。</p>
+          <div id="versions"></div>
+        </div>
+      </section>
+      <section id="memory" hidden>
+        <div class="row"><h3>跨对话记忆</h3><label class="switch"><input id="enable" type="checkbox" aria-label="启用跨对话记忆"><span></span></label></div>
+        <p id="modeNote"></p>
+        <div id="entries"></div>
+      </section>
+      <section id="trace" hidden></section>
+    </div>
+    <div class="aside-bottom"><span>本机独立存档</span><button id="reset">清空试聊数据</button></div>
+  </aside>
+</div>
+<dialog id="past" aria-label="历史对话">
+  <div class="row"><h2>历史对话</h2><button id="closePast" class="icon" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+  <div id="pastContent"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -4,7 +4,7 @@ import { readChatInput } from "@/lib/chat-input";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { runCompanionTurn } from "@/lib/companion-turn";
 
-export const maxDuration = 30; // seconds, Vercel Pro required for >15
+export const maxDuration = 60; // Includes bounded post-response voice indexing.
 
 export async function POST(req: Request) {
   const user = await getAuthUser();
