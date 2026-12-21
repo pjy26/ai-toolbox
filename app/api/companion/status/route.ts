@@ -15,7 +15,7 @@ export async function GET() {
     ]);
     ready = !!process.env.OPENAI_API_KEY?.trim() && checks.every(r => !r.error);
   } catch { /* Availability only. */ }
-  return Response.json({ version: "amara-voice-v1", ready }, {
+  return Response.json({ version: "amara-voice-v3", ready }, {
     status: ready ? 200 : 503,
     headers: { "Cache-Control": "public, s-maxage=60, max-age=0" },
   });

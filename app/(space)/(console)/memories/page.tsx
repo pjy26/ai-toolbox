@@ -5,8 +5,9 @@ import { useSWRConfig } from "swr";
 import { useConsoleKey, useConsoleQuery } from "@/components/console-query";
 import { useCompanionSpace } from "@/components/companion-space";
 import { useMembership } from "@/components/membership-provider";
-import { Check, Coffee, Compass, Flame, HeartHandshake, Pin, Plus, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { Check, Coffee, Compass, Flame, HeartHandshake, MessageSquare, Pin, Plus, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import { apiRequest, ConfirmDialog, ErrorState, formatDate, Memory, PageLoader } from "@/components/amara-ui";
+import type { VoiceMemoryItem } from "@/lib/companion-voice";
 import { useLocale } from "@/components/locale-provider";
 import { consoleCopy } from "@/lib/console-copy";
 import { displayMemoryText } from "@/lib/memory-display";
@@ -32,13 +33,26 @@ export default function MemoriesPage() {
   const homeKey = useConsoleKey("/api/app/home");
   const { locale } = useLocale();
   const copy = consoleCopy[locale].memories;
-  const { data, loading, errorMessage: error, mutate: load } = useConsoleQuery<{ memories: Memory[] }>("/api/memories");
+  const { data, loading, errorMessage: error, mutate: load } = useConsoleQuery<{
+    memories: Memory[];
+    voiceMemories?: VoiceMemoryItem[];
+  }>("/api/memories");
   const memories = data?.memories || [];
+  const voiceMemories = data?.voiceMemories || [];
+  const sharedVoiceMemories = useMemo(
+    () => voiceMemories.filter((item) => item.kind === "shared"),
+    [voiceMemories],
+  );
+  const amaraVoiceMemories = useMemo(
+    () => voiceMemories.filter((item) => item.kind !== "shared"),
+    [voiceMemories],
+  );
 
   const [activeCategory, setActiveCategory] = useState<MemoryCategoryId | "all">("all");
   const [actionError, setActionError] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<Memory | null>(null);
+  const [deletingVoice, setDeletingVoice] = useState<VoiceMemoryItem | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
@@ -68,6 +82,7 @@ export default function MemoriesPage() {
       void load(
         (current) =>
           current && {
+            ...current,
             memories: current.memories.map((item) =>
               item.id === memory.id
                 ? { ...item, is_pinned: nextPinned, pinned_at: nextPinned ? new Date().toISOString() : null }
@@ -125,7 +140,7 @@ export default function MemoriesPage() {
       setAddDraft("");
       setAddOpen(false);
       void load(
-        (current) => ({ memories: [created.memory, ...(current?.memories || [])] }),
+        (current) => ({ ...current, memories: [created.memory, ...(current?.memories || [])] }),
         { revalidate: true },
       );
       await mutate(homeKey);
@@ -161,6 +176,7 @@ export default function MemoriesPage() {
     setEvidence(null);
     setSelected(new Set());
     void load((current) => current && {
+      ...current,
       memories: current.memories.map((memory) => memory.id === target.id
         ? { ...memory, summary: correctedText, provenance: "user_edit" }
         : memory),
@@ -210,7 +226,7 @@ export default function MemoriesPage() {
     setSelected(new Set());
     setDeleting(null);
     setBulkDeleting(false);
-    void load((current) => current && { memories: current.memories.filter(keepRequested) }, { revalidate: false });
+    void load((current) => current && { ...current, memories: current.memories.filter(keepRequested) }, { revalidate: false });
     void mutate(homeKey, (current?: { recentMemories: Memory[] }) => current && { ...current, recentMemories: current.recentMemories.filter(keepRequested) }, { revalidate: false });
     const removed = new Set<string>();
     for (const id of ids) {
@@ -227,6 +243,33 @@ export default function MemoriesPage() {
     await Promise.all([load(), mutate(homeKey)]);
     if (removed.size !== ids.length) setActionError(copy.failed);
     setDeleteBusy(false);
+  }
+
+  async function removeVoiceMemory(item: VoiceMemoryItem) {
+    if (deleteBusy) return;
+    setDeleteBusy(true);
+    setActionError("");
+    setDeletingVoice(null);
+    void load(
+      (current) =>
+        current && {
+          ...current,
+          voiceMemories: (current.voiceMemories || []).filter((entry) => entry.id !== item.id),
+        },
+      { revalidate: false },
+    );
+    try {
+      const qs = activeCompanionId ? `?companion_id=${encodeURIComponent(activeCompanionId)}` : "";
+      await apiRequest(`/api/memories/voice/${encodeURIComponent(item.id)}${qs}`, {
+        method: "DELETE",
+      });
+      await load();
+    } catch (cause) {
+      setActionError(cause instanceof Error && cause.message ? cause.message : copy.failed);
+      await load();
+    } finally {
+      setDeleteBusy(false);
+    }
   }
 
   const activeAddMeta = MEMORY_CATEGORIES.find((item) => item.id === addCategory) || MEMORY_CATEGORIES[0];
@@ -336,52 +379,142 @@ export default function MemoriesPage() {
       ) : error ? (
         <ErrorState message={error} onRetry={() => void load()} />
       ) : (
-        <div className="mt-6">
-          {/* Category pills */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-[#ded7cc] pb-5" role="tablist" aria-label={copy.title}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeCategory === "all"}
-              onClick={() => setActiveCategory("all")}
-              className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-xs font-medium transition-colors ${
-                activeCategory === "all"
-                  ? "border-[#9e4837] bg-[#9e4837] text-white"
-                  : "border-[#d8cfc2] bg-[#fffdf8] text-[#5c564e] hover:border-[#b9917f]"
-              }`}
-            >
-              <span>{copy.allCategories}</span>
-              <span className="opacity-75">{memories.length}</span>
-            </button>
-            {grouped.map((group) => {
-              const active = activeCategory === group.id;
-              return (
+        <div className="mt-6 space-y-10">
+          {voiceMemories.length > 0 && (
+            <div className="space-y-6">
+              {[
+                {
+                  key: "shared",
+                  title: copy.voiceSharedTitle,
+                  subtitle: copy.voiceSharedSubtitle,
+                  items: sharedVoiceMemories,
+                  icon: HeartHandshake,
+                },
+                {
+                  key: "amara",
+                  title: copy.voiceAmaraTitle,
+                  subtitle: copy.voiceAmaraSubtitle,
+                  items: amaraVoiceMemories,
+                  icon: MessageSquare,
+                },
+              ]
+                .filter((section) => section.items.length > 0)
+                .map((section) => {
+                  const SectionIcon = section.icon;
+                  return (
+                    <section
+                      key={section.key}
+                      className="border border-[#d8c7b8] bg-[#fffdf8]"
+                      aria-labelledby={`voice-${section.key}`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#e8dfd4] bg-[#f6f0e8] px-5 py-4 sm:px-6">
+                        <div className="max-w-2xl">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <SectionIcon className="h-4 w-4 text-[#a34f3d]" strokeWidth={1.6} aria-hidden="true" />
+                            <h2 id={`voice-${section.key}`} className="font-serif text-2xl text-[#282621]">
+                              {section.title}
+                            </h2>
+                            <span className="text-xs text-[#817a70]">({section.items.length})</span>
+                            <span className="rounded-full border border-[#d4aa98] bg-[#faece5] px-2.5 py-0.5 text-[11px] font-medium text-[#8a3c2d]">
+                              {copy.voiceActiveBadge}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-xs leading-6 text-[#6e685f]">{section.subtitle}</p>
+                        </div>
+                      </div>
+                      <ul className="divide-y divide-[#ebe3d8]">
+                        {section.items.map((item) => (
+                          <li key={item.id} className="px-5 py-5 sm:px-6">
+                            <div className="flex items-start justify-between gap-4">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="rounded-full border border-[#d8cfc2] bg-[#f8f2ea] px-2.5 py-0.5 text-[11px] font-medium text-[#6e574d]">
+                                    {copy.voiceKindLabels[item.kind]}
+                                  </span>
+                                  <span className="text-sm font-semibold text-[#282621]">{item.topic}</span>
+                                </div>
+                                <p className="mt-2 text-base leading-7 text-[#37332d]">“{item.quote}”</p>
+                                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-5 text-[#817a70]">
+                                  <span>
+                                    {item.speaker === "user" ? copy.voiceSpeakerUser : copy.voiceSpeakerAmara}
+                                  </span>
+                                  <span>{copy.updated} {formatDate(item.at, false, locale)}</span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingVoice(item)}
+                                className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-2 text-sm font-medium text-[#9e4837] hover:bg-[#f6eae4]"
+                                aria-label={`${copy.delete}: ${item.topic}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                                <span className="hidden sm:inline">{copy.delete}</span>
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
+            </div>
+          )}
+
+          <div>
+            {voiceMemories.length > 0 && memories.length > 0 && (
+              <div className="mb-4">
+                <h2 className="font-serif text-2xl text-[#282621]">{copy.archiveHeading}</h2>
+                <p className="mt-1 text-xs leading-6 text-[#6e685f]">{copy.archiveBody}</p>
+              </div>
+            )}
+
+            {/* Category pills */}
+            {(memories.length > 0 || voiceMemories.length === 0) && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-[#ded7cc] pb-5" role="tablist" aria-label={copy.title}>
                 <button
-                  key={group.id}
                   type="button"
                   role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveCategory(group.id)}
+                  aria-selected={activeCategory === "all"}
+                  onClick={() => setActiveCategory("all")}
                   className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-xs font-medium transition-colors ${
-                    active
+                    activeCategory === "all"
                       ? "border-[#9e4837] bg-[#9e4837] text-white"
                       : "border-[#d8cfc2] bg-[#fffdf8] text-[#5c564e] hover:border-[#b9917f]"
                   }`}
                 >
-                  <span>{group.meta[locale].shortTitle}</span>
-                  <span className="opacity-75">{group.items.length}</span>
+                  <span>{copy.allCategories}</span>
+                  <span className="opacity-75">{memories.length}</span>
                 </button>
-              );
-            })}
-          </div>
+                {grouped.map((group) => {
+                  const active = activeCategory === group.id;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActiveCategory(group.id)}
+                      className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-xs font-medium transition-colors ${
+                        active
+                          ? "border-[#9e4837] bg-[#9e4837] text-white"
+                          : "border-[#d8cfc2] bg-[#fffdf8] text-[#5c564e] hover:border-[#b9917f]"
+                      }`}
+                    >
+                      <span>{group.meta[locale].shortTitle}</span>
+                      <span className="opacity-75">{group.items.length}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-          {memories.length === 0 ? (
+          {memories.length === 0 && voiceMemories.length === 0 ? (
             <div className="py-16 sm:py-20">
               <Sparkles className="h-7 w-7 text-[#a98a78]" strokeWidth={1.4} />
               <h2 className="mt-5 font-serif text-3xl">{copy.emptyTitle}</h2>
               <p className="mt-3 max-w-lg text-sm leading-7 text-[#6e685f]">{copy.emptyBody}</p>
             </div>
-          ) : (
+          ) : memories.length === 0 ? null : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ded7cc] py-4">
                 <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-[#625d55]">
@@ -586,9 +719,20 @@ export default function MemoriesPage() {
               </div>
             </>
           )}
+          </div>
         </div>
       )}
 
+      {deletingVoice && (
+        <ConfirmDialog
+          title={copy.voiceDeleteTitle}
+          description={`「${deletingVoice.topic}」${deletingVoice.quote}\n${copy.voiceDeleteBody}`}
+          confirmLabel={copy.voiceDeleteConfirm}
+          busy={deleteBusy}
+          onCancel={() => setDeletingVoice(null)}
+          onConfirm={() => void removeVoiceMemory(deletingVoice)}
+        />
+      )}
       {deleting && (
         <ConfirmDialog
           title={copy.deleteTitle}

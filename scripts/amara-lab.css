@@ -59,6 +59,27 @@ h1{font:500 clamp(26px,3vw,36px)/1.5 "Songti SC",SimSun,serif;letter-spacing:.03
 #composer .row{justify-content:start;gap:10px;margin-top:9px;font-size:12px;color:var(--muted)}
 #badge{border-radius:8px;color:var(--accent);background:#f5e9df;padding:5px 10px}
 .hint{margin-left:auto}
+#partsNote{font-size:12px;color:var(--accent);margin:0 5px 8px}
+#parts{padding:5px 7px}
+#parts[aria-pressed=true]{background:var(--light);color:var(--accent)}
+#inner{border:1px solid var(--line);background:var(--white);padding:14px 16px;border-radius:15px;margin-top:12px}
+#inner h4{font-size:14px;font-weight:600}
+#inner small{color:var(--muted);font-size:11px}
+.levels{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px;margin:10px 0}
+.levels label{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#574c43}
+.levels span{font-variant-numeric:tabular-nums;color:var(--accent)}
+.levels progress{display:block;appearance:none;overflow:hidden;border:none;width:100%;height:5px;border-radius:4px;margin-top:4px;background:#eee9e4}
+.levels progress::-webkit-progress-bar{background:#eee9e4}
+.levels progress::-webkit-progress-value{border-radius:4px;background:var(--fill)}
+.levels progress::-moz-progress-bar{background:var(--fill)}
+#previewResult .levels{grid-template-columns:repeat(4,1fr);margin:6px 0}
+@media(max-width:500px){#previewResult .levels{grid-template-columns:1fr 1fr;gap:4px 12px}}
+#inspect{color:var(--accent);flex-shrink:0;padding:6px}
+#rehearsal{background:var(--white);border:1px solid var(--line);border-radius:16px;padding:10px 16px;font-size:14px;margin-bottom:9px;max-height:29vh;overflow:auto}
+#rehearsal select{margin-left:auto;width:auto;font:inherit;color:var(--accent);background:transparent;border:0}
+#rehearsal small{color:var(--muted)}
+#previewResult{margin:4px 0;overflow-wrap:anywhere}
+@media(max-width:510px){#memoryState:not(:has(button)){display:none}#composer .row{flex-wrap:wrap;gap:4px}}
 #send{border-radius:50%;width:39px;height:39px;padding:0;flex-shrink:0}
 #send svg{width:22px;height:22px;stroke-width:2}
 footer{justify-content:center;font-size:12px;gap:7px;padding:11px 0 max(15px,env(safe-area-inset-bottom));color:var(--muted)}
@@ -117,6 +138,15 @@ dialog details{border-top:1px solid var(--line);margin-top:14px;padding-top:14px
 dialog summary{overflow-wrap:anywhere}
 dialog p{margin:12px 0;font-size:14px}
 dialog p:nth-of-type(odd){color:var(--accent)}
+#tryDialogue{width:100%;justify-content:space-between;margin-top:12px;font-size:13px}
+#dialogueLab{max-width:min(500px,94vw)}
+#dialogueLab small,#replyCheck div{font-size:13px;line-height:1.65;color:var(--muted);display:block;margin:6px 0}
+#dialogueForm label{display:block;margin:12px 0 5px;font-size:13px}
+#dialogueForm textarea,#dialogueForm input{display:block;width:100%;font-size:15px;padding:9px 12px;background:var(--white);resize:vertical;border:1px solid var(--line);border-radius:10px;margin-top:5px}
+#dialogueForm button{font-size:14px}
+#replyCheck{padding:14px 16px;background:var(--panel);border-radius:12px;margin-top:16px}
+#replyCheck strong{font-size:13px;color:var(--accent);font-weight:550}
+#replyCheck p{margin:6px 0;font-size:15px;color:var(--ink)}
 #toast{padding:10px 18px;background:#382f26;color:white;position:fixed;left:50%;top:72px;transform:translateX(-50%);max-width:90%;width:max-content;z-index:5;border-radius:15px;font-size:14px;pointer-events:none}
 @media(max-width:950px){
   #shade{position:fixed;inset:0;z-index:2}
@@ -160,4 +190,31 @@ dialog p:nth-of-type(odd){color:var(--accent)}
   #scroll{min-height:125px}
   #connect{margin-bottom:6px}
 }
+#projectTime{width:auto;padding:5px 8px;font-size:13px}
+#projectContent{margin:14px 0 18px}
+#projectContent h4{font:500 24px/1.5 "Songti SC",SimSun,serif;letter-spacing:.06em;margin:12px 0 4px}
+#panel .projectPreview{background:#f2e4d6;border-radius:8px;color:#7c421d;padding:8px 12px;font-size:13px}
+#panel .projectReason{margin-top:7px;font-size:13px;color:var(--muted)}
+.projectSteps{border-block:1px solid var(--line);margin:16px 0 12px;padding:9px 0}
+.projectSteps .row{padding:4px 0;justify-content:flex-start}
+.projectSteps span:first-child,.projectCard span{font:italic 15px Georgia,serif}
+.projectSteps span:last-child{margin-left:auto;font-size:12px;color:var(--muted)}
+.projectSteps .working,.projectSteps .working span:last-child{color:var(--accent);font-weight:600}
+#projectContent progress{width:100%;height:4px;border:0;border-radius:8px;display:block;overflow:hidden;margin:8px 0 18px;accent-color:var(--accent)}
+#projectContent progress::-webkit-progress-bar{background:var(--line)}
+#projectContent progress::-webkit-progress-value{background:var(--accent)}
+.projectCard{padding:20px 20px 15px;border-radius:4px 14px 4px 14px;margin-top:14px}
+.projectCard strong{font-size:15px;font-weight:500;letter-spacing:.1em}
+.projectCard blockquote{margin:22px 0;font:16px/1.95 "Songti SC",SimSun,serif;white-space:pre-wrap}
+.projectCard small{font-size:11px;letter-spacing:.04em}
+.projectCard .row:last-child{border-top:1px solid color-mix(in srgb,currentColor 24%,transparent);padding-top:10px}
+#projectContent details{padding:8px 0;font-size:13px}
+#projectContent summary{cursor:pointer;color:var(--accent)}
+#projectContent details p{margin-top:7px}
+#projectContent .outline{font-size:12px;padding:5px 9px}
+#projectContent .projectTools{font-size:12px;color:var(--muted);margin:8px 0}
+#projectContent .projectTools button{font-size:12px}
+#projectContent .projectHistory{margin:22px 0 5px;border-top:1px solid var(--line);padding-top:14px}
+#panel .projectHint{font-size:12px}
+@media(max-width:360px){nav button{font-size:13px}.aside-top{padding-inline:14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

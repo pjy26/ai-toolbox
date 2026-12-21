@@ -23,11 +23,24 @@ export function getLastEmbeddingError(): string | null {
   return lastError;
 }
 
-export async function embedText(text: string, timeoutMs = 2000): Promise<number[] | null> {
+export async function embedTexts(texts: string[], timeoutMs = 1500): Promise<Array<number[] | null>> {
   const apiKey = process.env.EMBEDDING_API_KEY;
-  if (!apiKey || !text?.trim()) {
+  const cleaned = texts.map((t) => (typeof t === "string" ? t.trim().slice(0, 2000) : ""));
+  if (!apiKey || !cleaned.length) {
     lastError = !apiKey ? "EMBEDDING_API_KEY 未配置" : "空文本";
-    return null;
+    return cleaned.map(() => null);
+  }
+  const indices: number[] = [];
+  const inputs: string[] = [];
+  cleaned.forEach((text, i) => {
+    if (text) {
+      indices.push(i);
+      inputs.push(text);
+    }
+  });
+  if (!inputs.length) {
+    lastError = "空文本";
+    return cleaned.map(() => null);
   }
 
   const baseURL = (process.env.EMBEDDING_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -42,28 +55,61 @@ export async function embedText(text: string, timeoutMs = 2000): Promise<number[
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({ model, input: text.trim().slice(0, 2000) }),
+      body: JSON.stringify({ model, input: inputs.length === 1 ? inputs[0] : inputs }),
       signal: controller.signal,
     });
     if (!res.ok) {
       lastError = `HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`;
       console.error("embedding 调用失败:", lastError);
-      return null;
+      return cleaned.map(() => null);
     }
     const json = await res.json();
-    const vec = json?.data?.[0]?.embedding;
-    if (Array.isArray(vec) && vec.length > 0) {
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const results: Array<number[] | null> = cleaned.map(() => null);
+    let hits = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const slot = typeof row?.index === "number" ? row.index : i;
+      const originalIndex = indices[slot];
+      if (originalIndex !== undefined && Array.isArray(row?.embedding) && row.embedding.length > 0) {
+        results[originalIndex] = row.embedding;
+        hits++;
+      }
+    }
+    if (hits > 0) {
       lastError = null;
-      return vec;
+      return results;
     }
     lastError = "响应无 embedding 数据: " + JSON.stringify(json).slice(0, 200);
-    return null;
+    return cleaned.map(() => null);
   } catch (err: any) {
-    // 超时（AbortError）或网络错误都静默降级
     lastError = err?.name === "AbortError" ? `超时(${timeoutMs}ms)` : `网络错误: ${err?.message || err}`;
     if (err?.name !== "AbortError") console.error("embedding 异常:", err?.message || err);
-    return null;
+    return cleaned.map(() => null);
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function embedText(text: string, timeoutMs = 2000): Promise<number[] | null> {
+  if (!text?.trim()) {
+    lastError = "空文本";
+    return null;
+  }
+  const [vec] = await embedTexts([text], timeoutMs);
+  return vec ?? null;
+}
+
+export function cosineSimilarity(a: number[], b: number[]): number {
+  if (!a.length || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom > 0 ? dot / denom : 0;
 }

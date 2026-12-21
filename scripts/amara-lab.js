@@ -2,11 +2,16 @@
 const $ = id => document.getElementById(id);
 const narrow = matchMedia("(max-width:950px)");
 const labels = {
+  anchor: "第一印象", behavior: "话题选择",
   values: "价值判断", temperament: "脾气与缺点", interests: "好奇心与偏爱",
   closeness: "关系与分寸", voice: "说话方式", initiative: "主动聊旧话题", notes: "这次想调整什么",
 };
-const initiative = { natural: "新对话打招呼时也可以接着聊", invited: "等我主动邀请或提到这件事" };
-const kinds = { view: "观点", interest: "兴趣", plan: "未完成", done: "已放下或完成" };
+const initiative = { natural: "重新打招呼时也可以接着聊", invited: "等我主动邀请或提到这件事" };
+const choices = { initiative, behavior: { classic: "经典版", adaptive: "结合兴趣、计划和近期互动" } };
+const moves = { listen:"先听你说", respond:"顺着你聊", develop:"深入一个想法", create:"动手做一点", explore:"探索新想法", reconsider:"带上改观的依据", stop:"收住话题", stand:"保留判断", connect:"直接回应亲近" };
+const causes = { distress:"先照顾当下的感受", invitation:"你请她挑话题", return:"打招呼时有未完的事", continuation:"你接住了上一个想法", topic:"跟随当前话题", boundary:"尊重叫停", pause:"打招呼时不另开话题", pressure:"没有新的改观依据", affection:"不拿真心话开玩笑" };
+const strands = { story:"故事与结局", memory:"记忆与感官", design:"设计与原理", perspective:"不同视角" };
+const kinds = { view: "观点", interest: "兴趣", plan: "未完成", shared: "共同记忆", done: "已放下或完成" };
 const modes = {
   normal: "按当前话题查找", invited: "由她挑选话题", resume: "手动接着聊",
   paused: "跨对话记忆已关闭", safety: "安全优先，未使用人格或长期记忆", stop: "停止当前话题",
@@ -63,6 +68,10 @@ function studio(show) {
 function switchTab(next) {
   tab = next;
   studio(true);
+  if (next === "projects") {
+    $("projectTime").value = "0";
+    refreshProjects();
+  }
   for (const node of document.querySelectorAll("[data-tab]")) {
     const chosen = node.dataset.tab === next;
     node.setAttribute("aria-pressed", String(chosen));
@@ -72,6 +81,7 @@ function switchTab(next) {
 }
 function lock(value) {
   busy = value;
+  $("parts").disabled = $("inspect").disabled = $("advance").disabled = value;
   for (const node of document.querySelectorAll("#new,#retry,#send,#edit,#cancelEdit,#save,#versions button,#enable,#entries button,#reset,#quickTune,#suggest button,#fields textarea,#fields select")) {
     node.disabled = value;
   }
@@ -176,7 +186,162 @@ function renderChat(pending, retry = false) {
   }
   $("scroll").scrollTop = empty ? 0 : $("scroll").scrollHeight;
 }
+const levels = [
+  ["curiosity","好奇心","#557b94"], ["expression","表达欲","#b5724c"],
+  ["creativity","创作欲","#7c789e"], ["mood","情绪","#588674"],
+];
+const tone = { bright:"轻快", quiet:"沉静", steady:"平和" };
+const focusLabels = { rest:"休息", observe:"观察", compose:"创作", express:"表达" };
+Object.assign(causes, { holding:"对方还在讲，简短接住，不追问", sharing:"回应刚分享的细节，不转话题", project:"你问到了她的个人创作" });
+function showLevels(parent, data) {
+  const grid = add(parent,"div",undefined,"levels");
+  for (const [field,name,color] of levels) {
+    const item = add(grid,"div");
+    const label = add(item,"label",name);
+    add(label,"span",String(data[field]));
+    const bar = add(item,"progress");
+    bar.max = 100; bar.value = data[field];
+    bar.setAttribute("aria-label",name);
+    bar.style.setProperty("--fill",color);
+  }
+}
+async function refreshInner() {
+  const card = $("inner");
+  card.hidden = !state || editing || profile().behavior !== "adaptive";
+  if (card.hidden) return;
+  const revision = state.revision;
+  try {
+    const data = await post({ action:"inner" });
+    if (state.revision !== revision || editing) return;
+    card.replaceChildren();
+    const head = add(card,"div",undefined,"row");
+    add(head,"h4",tone[data.tone] + " · 倾向" + focusLabels[data.focus]);
+    add(head,"small",new Date(data.tick * 900000).toLocaleTimeString("zh-CN",{ hour:"2-digit",minute:"2-digit" }));
+    showLevels(card,data);
+    add(card,"small","每 15 分钟变化一次。你在讲时，她会先听。");
+  } catch { card.hidden = true; }
+}
+function savePage(collection, page, number, label, ink) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080; canvas.height = 1200;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = page.paper;
+  ctx.fillRect(0,0,1080,1200);
+  ctx.fillStyle = ink;
+  ctx.font = "italic 40px Georgia, serif";
+  ctx.fillText("Amara    /    0" + number,84,124);
+  ctx.font = "32px 'Microsoft YaHei', sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillText(collection.title + "   ·   " + label,996,124);
+  ctx.textAlign = "left";
+  ctx.font = "64px SimSun, serif";
+  ctx.fillText(page.title,84,375);
+  ctx.font = "46px SimSun, serif";
+  // Balance the remaining lines, giving a nearby punctuation break priority.
+  let rest = page.edit?.text ?? page.draft;
+  for (let y = 535; rest; y += 94) {
+    const rows = Math.ceil(ctx.measureText(rest).width / 900);
+    let end = Math.ceil(rest.length / rows);
+    if (rows > 1) {
+      for (const n of [end, end-1, end+1, end-2, end+2, end-3, end+3]) {
+        if (/[，。？！、」]/.test(rest[n-1]) && ctx.measureText(rest.slice(0,n)).width <= 900) {
+          end = n; break;
+        }
+      }
+      if (/[，。？！、」]/.test(rest[end])) end--;
+    }
+    ctx.fillText(rest.slice(0,end),84,y,910);
+    rest = rest.slice(end);
+  }
+  ctx.fillRect(84,1080,912,2);
+  const link = document.createElement("a");
+  link.href = canvas.toDataURL();
+  link.download = "Amara-" + collection.title + "-" + page.title + "-" + label + ".png";
+  link.click();
+}
+
+function showPage(parent, collection, page, i, preview) {
+  const label = page.final ? "定稿" : page.edit ? "改稿" : "初稿";
+  const card = add(parent, "article", undefined, "projectCard");
+  card.style.backgroundColor = page.paper;
+  // Until typesetting is finished, show a readable proof in neutral ink.
+  const ink = page.final?.ink ?? (parseInt(page.paper.slice(1,3),16) < 128 ? "#f6f3ea" : "#102336");
+  card.style.color = ink;
+  const header = add(card, "div", undefined, "row");
+  add(header,"strong",page.title);
+  add(header,"span","0" + (i+1) + " / 03");
+  add(card,"blockquote",page.edit?.text ?? page.draft);
+  const footer = add(card,"div",undefined,"row");
+  add(footer,"span","Amara");
+  add(footer,"small",collection.title + " · " + (preview ? "预演" : "") + label);
+  const tools = add(parent,"div",undefined,"row projectTools");
+  add(tools,"small",preview ? "模拟进度，未写入存档" : when(page.final?.at ?? page.edit?.at ?? page.started));
+  if (!preview) button(tools,"保存图卡",() => savePage(collection,page,i+1,label,ink),"outline");
+  if (!page.edit) return;
+  const notes = add(parent,"details");
+  add(notes,"summary","对照初稿与修改");
+  add(notes,"p","初稿　" + page.draft);
+  add(notes,"p",page.edit.note);
+  if (page.final) add(notes,"p",page.final.note + " 字色 " + page.final.ink + "，底色 " + page.paper + "。");
+}
+
+let projectRequestId = 0;
+async function refreshProjects(quiet = false) {
+  const id = ++projectRequestId;
+  const root = $("projectContent");
+  const days = Number($("projectTime").value);
+  if (!quiet) root.textContent = "正在读取…";
+  try {
+    const data = await post({ action:"projects", days });
+    if (id !== projectRequestId) return;
+    if (quiet && root.dataset.tick === String(data.tick) && root.dataset.days === String(days)) return;
+    root.dataset.tick = data.tick;
+    root.dataset.days = days;
+    root.replaceChildren();
+    if (days) add(root,"p","模拟 " + days + " 天后的进度，不会覆盖当前作品或带入聊天。","projectPreview");
+    const c = data.current;
+    add(root,"h4",c.title);
+    add(root,"p",c.aim);
+    add(root,"p",c.study?.note ?? c.reason,"projectReason");
+    const plan = add(root,"div",undefined,"projectSteps");
+    for (const [i,step] of c.plan.entries()) {
+      const page = c.pages[i];
+      const row = add(plan,"div",undefined,page && !page.final ? "row working" : "row");
+      add(row,"span","0" + (i+1));
+      add(row,"span",step.title);
+      add(row,"span",page?.final ? "已定稿" : page?.edit ? "待排版" : page ? "修改中" : "还没开始");
+    }
+    add(root,"p","下一步　" + data.next,"subtle");
+    const bar = add(root,"progress");
+    bar.max = 100; bar.value = data.percent;
+    bar.setAttribute("aria-label","下一步的进度");
+    for (let i = c.pages.length-1; i >= 0; i--) showPage(root,c,c.pages[i],i,days);
+    if (data.archive.length) add(root,"h3","已完成的作品","projectHistory");
+    for (const book of data.archive) {
+      const details = add(root,"details");
+      add(details,"summary","《" + book.title + "》 · " + (days ? "模拟 " : "") + when(book.finished));
+      add(details,"p",book.aim);
+      if (book.study) add(details,"p",book.study.note);
+      book.pages.forEach((page,i) => showPage(details,book,page,i,days));
+    }
+  } catch (err) {
+    if (id !== projectRequestId) return;
+    delete root.dataset.tick;
+    root.textContent = describe(err);
+    button(root,"重试",() => refreshProjects(),"outline");
+  }
+}
+$("projectTime").onchange = () => refreshProjects();
+
+function refreshStudio() {
+  if (document.hidden || busy) return;
+  refreshInner();
+  if (tab === "projects" && $("projectTime").value === "0") refreshProjects(true);
+}
+setInterval(refreshStudio, 60000);
+document.addEventListener("visibilitychange", refreshStudio);
 function renderProfile(focusNotes = false) {
+  refreshInner();
   $("version").textContent = (editing ? "正在调整 v" : "人格 v") + state.version;
   $("edit").hidden = editing;
   $("editActions").hidden = !editing;
@@ -189,10 +354,10 @@ function renderProfile(focusNotes = false) {
     const title = add(group, "h4");
     if (editing) {
       const lab = add(title, "label", label);
-      const el = add(group, name === "initiative" ? "select" : "textarea");
+      const el = add(group, choices[name] ? "select" : "textarea");
       el.id = lab.htmlFor = "field-" + name;
-      if (name === "initiative") {
-        for (const [key,text] of Object.entries(initiative)) add(el, "option", text).value = key;
+      if (choices[name]) {
+        for (const [key,text] of Object.entries(choices[name])) add(el, "option", text).value = key;
       } else {
         el.rows = Math.min(8, Math.max(3, Math.ceil(value.length/19)+1));
         el.maxLength = 700;
@@ -201,7 +366,7 @@ function renderProfile(focusNotes = false) {
       el.value = value;
     } else {
       title.textContent = label;
-      add(group, "p", name === "initiative" ? initiative[value] : value, "data-text");
+      add(group, "p", choices[name]?.[value] ?? value, "data-text");
     }
   }
   const versions = $("versions");
@@ -278,14 +443,14 @@ function showPin() {
 }
 function renderMemory() {
   $("enable").checked = state.enabled;
-  $("modeNote").textContent = state.enabled ? "仅记录 Amara 说过的内容。展开来源可核对原话。" :
+  $("modeNote").textContent = state.enabled ? "她的想法和共同记忆分开保存。展开来源可核对原话。" :
     "已暂停读写。试聊继续使用当前人格和本段最近 15 轮对话。";
   const container = $("entries");
   container.replaceChildren();
-  for (const kind of ["view","interest","plan"]) {
+  for (const kind of ["view","interest","plan","shared"]) {
     const group = add(container, "div", undefined, "divider");
     const items = state.active.filter(e => e.kind === kind);
-    add(group, "h3", ({view:"她的观点",interest:"她感兴趣的事",plan:"还没做完的事"})[kind] + "  ·  " + items.length);
+    add(group, "h3", ({view:"她的观点",interest:"她感兴趣的事",plan:"还没做完的事",shared:"共同记忆"})[kind] + "  ·  " + items.length);
     if (!items.length) add(group, "p", "还没有记录。");
     items.forEach(e => record(group, e, true));
   }
@@ -300,6 +465,15 @@ function renderTrace() {
   add(trace,"h3","第 " + (n+1) + " 轮 · 人格 v" + turn.version);
   add(trace,"p",turn.user,"tracequote");
   add(trace,"p",modes[turn.mode] + " · 本段历史 " + turn.recent + " 轮","subtle");
+  if (turn.dialogue) add(trace,"p",dialogueNote(turn.dialogue),"subtle");
+  if (turn.decision) {
+    const { action, cause } = turn.decision;
+    const card = add(trace, "article", undefined, "record");
+    add(card, "h4", [moves[action.move], strands[action.strand]].filter(Boolean).join(" · "));
+    add(card, "p", causes[cause], "subtle");
+    if (turn.project) add(card, "p", turn.project);
+    if (turn.inner) showLevels(card,turn.inner);
+  }
   const used = add(trace,"div",undefined,"divider");
   add(used,"h3","本轮提供给模型的记录");
   if (!turn.used.length) add(used,"p","没有调用长期记录。");
@@ -314,6 +488,7 @@ function renderTrace() {
   turn.changes.forEach(e => record(changes,e));
 }
 function paint() {
+  $("rehearsal").hidden = true;
   $("badge").textContent = "人格 v" + state.version;
   showPin();
   renderChat();
@@ -327,6 +502,7 @@ function resize() {
 }
 async function send(retry = false) {
   if (!state || busy) return;
+  $("rehearsal").hidden = true;
   const last = current().at(-1);
   const user = retry ? last?.user : message.value.trim();
   if (!user) return message.focus();
@@ -396,6 +572,52 @@ $("history").onclick = () => {
   $("past").showModal();
 };
 $("closePast").onclick = () => $("past").close();
+function dialogueNote(plan) {
+  const reason = {
+    listen:"让对方讲，简短回应细节。", space:"留点空间，不要求解释。",
+    detail:"回应一个具体细节，在这里停住。", contrast:"接住话里的反差，不替对方下结论。",
+    taste:"可以顺带说一点自己的偏好，话题留给对方。", answer:"把答案说完整，不反问。",
+    open:"可以自然开场，最多问一件事。", invited:"应邀提一个问题，等对方回答。",
+    clarify:"任务缺少必要材料时，只确认这一件事。",
+    content:"按要求保留作品或题目中的问句。",
+  }[plan.style];
+  const rest = plan.recent && !["invited","content"].includes(plan.style)
+    ? (plan.recent === 1 ? "上轮问过了，这轮不追问。" : "最近问过了，先不再问。") : "";
+  return rest + reason;
+}
+const dialogueForm = $("dialogueForm");
+let checkId = 0;
+function clearCheck() {
+  checkId++;
+  $("replyCheck").hidden = true;
+  $("replyCheck").replaceChildren();
+}
+$("tryDialogue").onclick = () => $("dialogueLab").showModal();
+$("closeDialogue").onclick = () => $("dialogueLab").close();
+$("dialogueLab").onclose = () => dialogueForm.reset();
+dialogueForm.oninput = dialogueForm.onreset = clearCheck;
+dialogueForm.onsubmit = async event => {
+  event.preventDefault();
+  const id = ++checkId;
+  const result = $("replyCheck");
+  const candidate = $("draftLine").value.trim();
+  try {
+    const data = await post({ action:"dialogue", previous:$("priorLine").value, message:$("yourLine").value, candidate });
+    if (checkId !== id) return;
+    result.replaceChildren();
+    if (data.safety) add(result,"p","安全回应优先，跳过日常接话检查。");
+    else {
+      add(result,"strong",data.reply === candidate ? "保留原回复" : "调整后的回复");
+      add(result,"p",data.reply);
+      add(result,"div",dialogueNote(data.dialogue));
+    }
+  } catch (err) {
+    if (checkId !== id) return;
+    result.textContent = describe(err);
+  }
+  result.hidden = false;
+  result.scrollIntoView({block:"nearest"});
+};
 $("connection").onclick = () => connecting($("connect").hidden);
 $("hideConnect").onclick = () => connecting(false);
 $("useKey").onclick = () => {
@@ -416,7 +638,7 @@ document.addEventListener("keydown", e => {
 });
 document.querySelectorAll("[data-tab]").forEach(b => { b.onclick = () => switchTab(b.dataset.tab); });
 document.querySelectorAll("#suggest button").forEach(b => {
-  b.onclick = () => { message.value = b.textContent; resize(); message.focus(); };
+  b.onclick = () => { $("rehearsal").hidden = true; message.value = b.textContent; resize(); message.focus(); };
 });
 $("badge").onclick = () => switchTab("profile");
 $("quickTune").onclick = () => tune(true);
@@ -436,7 +658,7 @@ $("new").onclick = async () => {
   if (await action({action:"new"}, "已打开新对话，历史仍保存在本机")) message.focus();
 };
 $("reset").onclick = async () => {
-  if (!confirm("永久清空本机试聊的全部对话、记忆和人格版本，恢复初始人格？此操作无法撤销。")) return;
+  if (!confirm("永久清空本机试聊的全部对话、记忆和人格版本，恢复初始人格？个人作品单独保留。此操作无法撤销。")) return;
   if (await action({action:"reset", confirm:true}, "已清空本机试聊")) {
     key.value = "";
     connectionStatus();
@@ -447,9 +669,43 @@ $("reset").onclick = async () => {
 };
 $("send").onclick = () => send();
 $("retry").onclick = () => send(true);
-message.oninput = () => { notice(); resize(); };
+async function inspect() {
+  if (!state || busy) return;
+  if (!message.value.trim()) { message.focus(); return notice("输入一句话就能预演，无需密钥。"); }
+  if (editing) return toast("先保存或取消正在编辑的人格。");
+  notice();
+  lock(true);
+  try {
+    const offset = $("advance").value;
+    const data = await post({ action:"inspect", message:message.value.trim(), pinned,
+      ...(offset.endsWith("h") ? { hours:parseInt(offset, 10) } : { days:Number(offset) }) });
+    const { action:choice, cause } = data.decision ?? {};
+    const result = $("previewResult");
+    result.replaceChildren();
+    const phase = { notice:"观察", try:"试做", challenge:"找反例" }[choice?.phase];
+    add(result,"p",choice ? [moves[choice.move], causes[cause], phase].filter(Boolean).join(" · ") : modes[data.mode]);
+    if (data.dialogue) add(result,"p",dialogueNote(data.dialogue),"subtle");
+    if (data.idea) add(result,"p",data.idea);
+    if (data.topics.length) add(result,"p","可参考的记录　" + data.topics.join("、"));
+    if (data.inner) showLevels(result,data.inner);
+    connecting(false);
+    $("rehearsal").hidden = false;
+  } catch (err) { notice(describe(err)); }
+  finally { lock(false); }
+}
+$("inspect").onclick = () => { $("advance").value = "0"; inspect(); };
+$("dismissPreview").onclick = () => { $("rehearsal").hidden = true; };
+$("advance").onchange = inspect;
+message.oninput = () => { $("rehearsal").hidden = true; notice(); resize(); };
+$("parts").onclick = () => {
+  const active = $("partsNote").hidden;
+  $("partsNote").hidden = !active;
+  $("parts").setAttribute("aria-pressed", String(active));
+  document.querySelector(".hint").textContent = active ? "Enter 继续写" : "Enter 发送 · Shift + Enter 换行";
+  message.focus();
+};
 message.onkeydown = e => {
-  if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  if (!$("partsNote").hidden || e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
   e.preventDefault();
   send();
 };

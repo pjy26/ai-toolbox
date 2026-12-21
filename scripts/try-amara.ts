@@ -7,7 +7,9 @@ import { buildCompanionMessages, HISTORY_TURNS } from "../lib/companion-context"
 import { MAX_CHAT_MESSAGE_LENGTH } from "../lib/chat-input";
 import { CompanionModelError, generateCompanionText, getCompanionModel } from "../lib/companion-model";
 import { classifyWithModel, contentSafetyMessage, contentSafetyUnavailableMessage } from "../lib/content-safety";
-import { createLab, LabError, labFile } from "./amara-lab";
+import { createLab, LabError, labFile, localProjects } from "./amara-lab";
+import { dirname, join } from "node:path";
+import { startInnerClock } from "../lib/amara-inner";
 
 const HOST = "127.0.0.1";
 const DEEPSEEK = "https://api.deepseek.com";
@@ -40,9 +42,10 @@ function clientForKey(apiKey: string) {
   return new OpenAI({ apiKey, baseURL: DEEPSEEK, maxRetries: 0, timeout: 20_000 });
 }
 
-export function previewServer(defaultKey = "", createClient = clientForKey, saveFile = labFile()) {
+export function previewServer(defaultKey = "", createClient = clientForKey, saveFile = labFile(),
+  projects?: ReturnType<typeof localProjects>) {
   const model = getCompanionModel();
-  const lab = createLab(saveFile, defaultKey, createClient, model);
+  const lab = createLab(saveFile, defaultKey, createClient, model, projects?.read);
   return createServer(async (req, res) => {
     const host = HOST + ":" + req.socket.localPort;
     res.setHeader("Cache-Control", "no-store");
@@ -139,5 +142,15 @@ if (require.main === module) {
   const configuredBase = (process.env.OPENAI_BASE_URL || DEEPSEEK).replace(/\/+$/, "");
   const key = configuredBase === DEEPSEEK || configuredBase === DEEPSEEK + "/v1" ? process.env.OPENAI_API_KEY : "";
   const port = 3217;
-  previewServer(key?.trim()).listen(port, HOST, () => console.log("Amara   http://" + HOST + ":" + port + "/lab"));
+  const file = labFile();
+  const projects = localProjects(join(dirname(file), "projects-v1.json"));
+  const server = previewServer(key?.trim(), clientForKey, file, projects);
+  server.listen(port, HOST, () => {
+    const stop = startInnerClock(() => {
+      try { projects.advance(Date.now()); }
+      catch { console.warn("无法更新作品存档，试聊仍可使用。"); }
+    });
+    server.once("close", stop);
+    console.log("Amara   http://" + HOST + ":" + port + "/lab");
+  });
 }

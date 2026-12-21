@@ -78,6 +78,14 @@ function ChatInner() {
   const [companion, setCompanion] = useState<Companion | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [writeInParts, setWriteInParts] = useState(false);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const box = composer.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = Math.max(48, box.scrollHeight) + "px";
+  }, [input, writeInParts]);
   const [loading, setLoading] = useState(false);
   const [slowReplyHint, setSlowReplyHint] = useState<"none" | "slow" | "recovering">("none");
   const [initLoading, setInitLoading] = useState(true);
@@ -140,6 +148,7 @@ function ChatInner() {
     activeSendAbortRef.current?.abort();
     activeSendAbortRef.current = null;
     sendingRef.current = false;
+    setWriteInParts(false);
     pendingRef.current = null;
     historyLoadingRef.current = false;
     prependScrollRef.current = null;
@@ -713,19 +722,30 @@ function ChatInner() {
             <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">{copy.ephemeralToggle}</span>
           </button>
-          <input
+          <textarea
+            ref={composer}
+            rows={1}
             value={input}
             onChange={(event) => setInput(event.target.value)}
             maxLength={4000}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              if (!writeInParts && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
                 handleSend();
               }
             }}
-            placeholder={copy.inputPlaceholder}
-            className="h-12 min-w-0 flex-1 rounded-l-[22px] bg-transparent px-4 text-base font-light leading-6 text-[#282621] outline-none placeholder:text-[#91887D] sm:px-5"
+            placeholder={writeInParts ? (locale === "zh" ? "回车继续写，写完点发送" : "Enter for a new line. Tap send when done.") : copy.inputPlaceholder}
+            aria-label={copy.inputPlaceholder}
+            className="min-h-12 max-h-[28dvh] min-w-0 flex-1 resize-none bg-transparent px-2 py-3 text-base font-light leading-6 text-[#282621] outline-none placeholder:text-[#91887D] sm:px-4"
           />
+          <button
+            type="button"
+            aria-pressed={writeInParts}
+            onClick={() => { setWriteInParts(active => !active); composer.current?.focus(); }}
+            className="mr-1 shrink-0 rounded-full px-2 py-2 text-xs text-[#756658] hover:bg-[#f4efe7] aria-pressed:bg-[#f5e9df] aria-pressed:text-[#963e20]"
+          >
+            {locale === "zh" ? "分段说" : "Multiline"}
+          </button>
           <button
             type="button"
             onClick={handleSend}
@@ -737,6 +757,9 @@ function ChatInner() {
             <Send className="h-[18px] w-[18px]" />
           </button>
         </div>
+        {writeInParts && <p role="status" className="mx-auto mt-2 max-w-[720px] text-center text-xs text-[#824122]">
+          {locale === "zh" ? "回车只换行，点发送后 Amara 才会收到。" : "Enter adds a line. Amara only receives the message when you tap send."}
+        </p>}
         <p className="mx-auto mt-2 w-full max-w-[720px] text-center text-[11px] font-light opacity-75" style={{ color: "#817A70", letterSpacing: 0.3, lineHeight: 1.5 }}>
           {copy.aiDisclosure}
         </p>

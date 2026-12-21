@@ -5,6 +5,7 @@ import { createServerAdminClient } from "@/lib/supabase";
 import { normalizeConversationLocale } from "@/lib/conversation-context";
 import { loadSessionHistory } from "@/lib/companion-context";
 import { prepareCompanionVoice, saveCompanionVoice } from "@/lib/companion-voice";
+import { finishDialogue } from "@/lib/amara-dialogue";
 import { ensureWebChatSession, webChatSessionId } from "@/lib/chat-session";
 import {
   contentSafetyMessage,
@@ -212,7 +213,7 @@ export async function runCompanionTurn({
           try {
             const result = await generateCompanionText({ messages, mode: "stream", requestId, signal });
             promptDebug.recordAttempt({ kind: "primary", temperature: null, result });
-            return result;
+            return { ...result, text: finishDialogue(result.text, voice.turn, locale) };
           } catch (error) {
             promptDebug.recordAttempt({ kind: "primary", temperature: null, error });
             throw error;

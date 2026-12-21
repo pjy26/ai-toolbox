@@ -20,8 +20,8 @@ const newsreader = Newsreader({
 });
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://www.amarapjy.xyz";
-const title = "Amara · An AI companion who remembers you.";
-const description = "Amara is an AI companion who remembers you—no starting over every time. What you mention today is still there tomorrow.";
+const title = "Amara · An AI companion with a mind of her own";
+const description = "Meet Amara. She has her own opinions, a playful streak and a soft spot for rewriting movie endings. You might just change her mind.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

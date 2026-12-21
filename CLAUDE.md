@@ -52,8 +52,9 @@ export default function ClientForm() { ... }
 - `plus_trial` 是 $0.99 一次性体验（不自动续费）；`order.completed` 与 `subscription.payment_succeeded` 两种事件都要按试用支付处理。
 
 ### 3. 对话重建基线
-- 网页和 QQ 统一调用 `lib/companion-turn.ts`。在 `lib/companion-context.ts` 内构建消息，保留安全约束、当前消息和同一会话的最近 15 轮完整问答。日常聊天使用 `lib/chat-persona.ts` 中的中英文人设。亲密度由模型根据近期对话判断，不加载长期记忆、关系阶段或其他功能状态，模型使用服务商默认采样。
-- 新聊天在保存前关闭自动记忆提取，普通与无痕会话独立读取。旧任务仍由后台工作进程处理。原版的架构说明和源码可在本地标签 `amara-before-chat-reset-20261216` 查看。
+- 网页和 QQ 统一调用 `lib/companion-turn.ts`，经 `lib/companion-voice.ts` 与 `lib/amara-lab.ts` 的 `firstProfile` + `prepareVoiceTurn` 构建消息（保留安全约束、当前消息和同一会话的最近 15 轮完整问答；`lib/chat-persona.ts` 仅作 fallback）。亲密度由模型根据近期对话判断，不使用旧关系评分或采样覆写。
+- 启用记忆时，`companions.live_state.amara_v1` 以**纯原文指针**记录两类对话记忆：Amara 自己的 `view`/`interest`/`plan`（`reply` 原文区间）以及 `shared` 共同记忆/私人梗（`user` 或 `reply` 原文区间），采用关键词 + `lib/embedding.ts` 轻量语义混合召回（900ms 静默降级），并在 `/memories` 页面（`GET /api/memories` + `DELETE /api/memories/voice/[id]`）分栏展示与删除。
+- 新聊天在保存前关闭旧自动用户事实提取（`allow_memory: false`），普通与无痕会话独立读取。旧任务仍由后台工作进程处理。原版的架构说明和源码可在本地标签 `amara-before-chat-reset-20261216` 查看。
 
 ### 4. Embedding 走独立环境变量，失败必须静默降级；模型在代码里锁死
 语义检索用 `lib/embedding.ts`（OpenAI 兼容端点，默认硅基流动 SiliconFlow 的 BAAI/bge-large-zh-v1.5，官方无条件免费、1024 维），环境变量是 `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL`，**不要复用 `OPENAI_BASE_URL`**（那个指向 DeepSeek，没有 embedding 能力）。**embedding 模型不写进环境变量，在代码里锁死**（`DEFAULT_MODEL`，不读 `EMBEDDING_MODEL`）：不同模型的向量空间不同，混进同一列检索就报废，换模型必须连数据库 vector 维度一起换并全量回填。embedding 失败/超时一律返回 null 走降级路径（importance 排序），不能让记忆检索拖垮聊天。

@@ -1,6 +1,8 @@
 import { createServerAdminClient } from "@/lib/supabase";
 import { activeMembershipTier } from "@/lib/admin-membership";
-import { DREAM_PROMPT_VERSION, generateDream, type PastDreamHint } from "@/lib/dream";
+import { DREAM_PROMPT_VERSION, generateDream, prepareDreamWriting, type DreamGenerationInput, type PastDreamHint } from "@/lib/dream";
+import { readProjects } from "@/lib/amara-project-store";
+import { craftForWriting } from "@/lib/amara-writing";
 import { resolveKnappRelationshipState, type KnappRelationshipState } from "@/lib/knapp-relationship";
 import { scanWaffoContent } from "@/lib/content-safety";
 import { embedText } from "@/lib/embedding";
@@ -291,7 +293,7 @@ async function generateForCandidate(
     const pastDreamsPromise = (async () => {
       const rich = await admin
         .from("dream_entries")
-        .select("title, content, emotional_theme, key_symbols, local_date, source_memory_ids")
+        .select("title, content, emotional_theme, key_symbols, local_date, source_memory_ids, source_message_ids")
         .eq("companion_id", companion.id)
         .eq("status", "published")
         .order("local_date", { ascending: false })
@@ -300,7 +302,7 @@ async function generateForCandidate(
       if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
         return admin
           .from("dream_entries")
-          .select("title, content, emotional_theme, local_date, source_memory_ids")
+          .select("title, content, emotional_theme, local_date, source_memory_ids, source_message_ids")
           .eq("companion_id", companion.id)
           .eq("status", "published")
           .order("local_date", { ascending: false })
@@ -343,10 +345,12 @@ async function generateForCandidate(
         key_symbols?: string[] | null;
         local_date: string;
         source_memory_ids?: string[] | null;
+        source_message_ids?: string[] | null;
       }>;
 
     const recentDreams: PastDreamHint[] = pastDreamsRows.map((d) => ({
       title: d.title || null,
+      source_message_ids: d.source_message_ids,
       emotional_theme: d.emotional_theme || null,
       local_date: d.local_date,
       content_excerpt: typeof d.content === "string" ? d.content.trim().slice(0, 400) : null,
@@ -392,7 +396,8 @@ async function generateForCandidate(
       }));
     const compensation = selectDreamCompensation(messages, companion.emotion_state);
 
-    const { dream, model } = await generateDream({
+    const request: DreamGenerationInput = {
+      craft: craftForWriting(await readProjects(admin),now.getTime()),
       companionName: companion.companion_name || "Amara",
       companionGender: companion.gender || null,
       userNickname: companion.user_nickname,
@@ -411,7 +416,12 @@ async function generateForCandidate(
       dreamLagMemories: dreamMaterials.dreamLag,
       weakAssociationMemories: dreamMaterials.weakAssociations,
       recentDreams,
-    });
+    };
+    if (!prepareDreamWriting(request)) {
+      await finishJob(admin,job.id,"skipped",range);
+      return "skipped";
+    }
+    const {dream,model} = await generateDream(request);
 
     const dreamText = [
       dream.title,

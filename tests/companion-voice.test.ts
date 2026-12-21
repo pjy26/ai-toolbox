@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
 import type OpenAI from "openai";
 import { firstProfile, prepareLabTurn, newLab } from "../lib/amara-lab";
-import { prepareCompanionVoice, saveCompanionVoice } from "../lib/companion-voice";
+import {
+  deleteCompanionVoiceEntry,
+  listCompanionVoiceEntries,
+  prepareCompanionVoice,
+  saveCompanionVoice,
+} from "../lib/companion-voice";
 import { loadSessionHistory, type ChatMessage } from "../lib/companion-context";
 
 const scope = { userId:"account", companionId:"amara", sessionId:"web", turnId:"turn-1", messageId:"msg-1" };
@@ -32,7 +37,7 @@ function mockDb() {
     if (url.pathname.endsWith("/chat_turns")) {
       assert.equal(q.get("excluded"),"eq.false");
       assert.equal(q.get("companion_id"),"eq.amara");
-      assert.equal(q.get("session_id"),"eq.web");
+      if (q.has("session_id")) assert.equal(q.get("session_id"),"eq.web");
       assert.equal(q.get("is_ephemeral"),"eq.false");
       assert.equal(q.get("allow_memory"),"eq.false");
       assert.equal(q.get("assistant_message_id"),"not.is.null");
@@ -65,7 +70,7 @@ function makeClient() {
     {kind:"view",quote:"用户从来没说过",topic:"剧本"},
   ]})}}]})}}} as unknown as OpenAI;
 }
-test("Production uses v1 from the trial. Store references only, resolve eligible quotes after 20 turns and survive write races", async()=>{
+test("Production uses the lab default. Store references only, resolve eligible quotes after 20 turns and survive write races", async()=>{
   const {state,db}=mockDb();
   const initial=await prepareCompanionVoice(db,scope,options);
   assert.deepEqual(initial.messages,prepareLabTurn(newLab(),user).messages);
@@ -137,4 +142,151 @@ test("Production stops unfinished plans only in the correct conversation, with n
   state.source=row("turn-2","msg-2","先不聊这个","好。");
   await saveCompanionVoice(db,next,stopping,"好。");
   assert.deepEqual(state.live.amara_v1.refs.map((r:any)=>r.kind),["view"]);
+});
+
+test("Shared user quotes stay pointer-only, support semantic recall, and can be listed and deleted from /memories", async () => {
+  const { db, state } = mockDb();
+  const userText = "我最近在重做 Amara 的人格架构，晚上总熬夜。";
+  const replyText = "熬夜可以，别把脾气熬没了。那部剧我还是投分开。";
+  state.source = row(scope.turnId, scope.messageId, userText, replyText);
+  const initial = await prepareCompanionVoice(db, scope, { ...options, message: userText });
+  const sharedClient = () => ({
+    chat: {
+      completions: {
+        create: async () => ({
+          choices: [{
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                items: [
+                  { kind: "shared", topic: "人格架构", quote: "我最近在重做 Amara 的人格架构", speaker: "user" },
+                  { kind: "view", topic: "那部剧", quote: "那部剧我还是投分开。" },
+                ],
+              }),
+            },
+          }],
+        }),
+      },
+    },
+  }) as unknown as OpenAI;
+  await saveCompanionVoice(db, scope, initial, replyText, undefined, sharedClient);
+  // Strictly pointer-only: neither user nor assistant raw text leaks into live_state.
+  assert.doesNotMatch(JSON.stringify(state.live), /人格架构|重做|投分开|熬夜/);
+  assert.equal(state.live.amara_v1.refs.length, 2);
+
+  // List resolved voice memories for /memories UI.
+  const listed = await listCompanionVoiceEntries(db, { userId: scope.userId, companionId: scope.companionId });
+  assert.equal(listed.length, 2);
+  const sharedItem = listed.find((i) => i.kind === "shared");
+  const viewItem = listed.find((i) => i.kind === "view");
+  assert.ok(sharedItem && viewItem);
+  assert.equal(sharedItem.speaker, "user");
+  assert.equal(sharedItem.quote, "我最近在重做 Amara 的人格架构");
+  assert.equal(viewItem.speaker, "amara");
+
+  // Semantic recall bridges zero lexical overlap via batch embeddings.
+  const paraphrase = "昨晚又改了一宿代码，脑子快烧干了";
+  const recalled = await prepareCompanionVoice(db, scope, {
+    ...options,
+    message: paraphrase,
+    liveState: state.live,
+    embedBatch: async (texts) => texts.map((text) =>
+      text === paraphrase || text.includes("人格架构") ? [1, 0, 0] : [0, 1, 0],
+    ),
+  });
+  assert.equal(recalled.used.length, 1);
+  assert.equal(recalled.used[0].id, sharedItem.id);
+  assert.match(recalled.messages[0].content, /共同记忆/);
+  assert.ok(recalled.messages[0].content.includes(sharedItem.quote));
+
+  // Deleting from /memories removes the pointer atomically (even across a CAS retry).
+  state.busy = true;
+  const deleted = await deleteCompanionVoiceEntry(db, {
+    userId: scope.userId,
+    companionId: scope.companionId,
+    entryId: sharedItem.id,
+  });
+  assert.deepEqual(deleted, { ok: true });
+  const missing = await deleteCompanionVoiceEntry(db, {
+    userId: scope.userId,
+    companionId: scope.companionId,
+    entryId: sharedItem.id,
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.equal(missing.status, 404);
+  const afterList = await listCompanionVoiceEntries(db, { userId: scope.userId, companionId: scope.companionId });
+  assert.deepEqual(afterList.map((i) => i.id), [viewItem.id]);
+});
+
+test("Approved initiative is replay-safe, session-scoped and only counts visible turn IDs", async () => {
+  const {db, state} = mockDb();
+  const message = "你最近在琢磨什么？";
+  state.source = row(scope.turnId, scope.messageId, message, reply);
+  const first = await prepareCompanionVoice(db, scope, {...options, message});
+  const action = first.turn.decision!.action;
+  assert.ok(action.offered && action.strand);
+  assert.equal(state.patches,0);
+  await saveCompanionVoice(db,scope,first,reply,async()=>[],makeClient);
+  await saveCompanionVoice(db,scope,first,reply,async()=>[],makeClient);
+  assert.equal(state.patches,1);
+  assert.doesNotMatch(JSON.stringify(state.live), /琢磨|结局|婚礼/);
+  const history:ChatMessage[] = [{role:"user", content:message, id:scope.messageId}, {role:"assistant", content:reply}];
+  const next = {...options, history, liveState:state.live, message:"继续"};
+  const active = await prepareCompanionVoice(db,scope,next);
+  assert.equal(active.turn.decision?.cause,"continuation");
+  assert.equal(active.turn.decision?.action.strand, action.strand);
+  const excluded = await prepareCompanionVoice(db,scope,{...next,history:[]});
+  assert.deepEqual(excluded.memory?.events,[]);
+  const other = await prepareCompanionVoice(db,{...scope,sessionId:"qq"},next);
+  assert.deepEqual(other.memory?.events,[]);
+});
+
+test("Reasons for revisions are current-source offsets and disappear with that source", async () => {
+  const {db,state} = mockDb();
+  const initial = await prepareCompanionVoice(db,scope,options);
+  await saveCompanionVoice(db,scope,initial,reply,undefined,makeClient);
+  const reason = "这次先征求了她的意见";
+  const message = "结局是" + reason;
+  const answer = "这个结局我改主意了，可以让他们和好。";
+  const second = {...scope,turnId:"turn-2",messageId:"msg-2"};
+  const prepared = await prepareCompanionVoice(db,second,{...options, message, liveState:state.live});
+  state.source = row(second.turnId,second.messageId,message,answer);
+  await saveCompanionVoice(db,second,prepared,answer,async()=>[{
+    id:"revised", prior:prepared.used[0].id, kind:"view", topic:"结局", quote:answer, reason, by:"user",
+  }],makeClient);
+  assert.doesNotMatch(JSON.stringify(state.live), /结局|改主意|征求/);
+  const query = {...options,message:"那个结局呢",liveState:state.live};
+  const active = await prepareCompanionVoice(db,second,query);
+  assert.equal(active.used[0].reason,reason);
+  assert.equal(active.turn.decision?.action.move,"reconsider");
+  state.exclude = true;
+  assert.ok(!(await prepareCompanionVoice(db,second,query)).messages[0].content.includes(reason));
+});
+
+test("Web and QQ let a storyteller continue even when the prior topic index is late", async()=>{
+  const {db,state}=mockDb();
+  const first=await prepareCompanionVoice(db,scope,options);
+  await saveCompanionVoice(db,scope,first,reply,undefined,makeClient);
+  const history:ChatMessage[]=[
+    {role:"user",content:"我还有很多话没说完，听我说完",id:"not-indexed"},
+    {role:"assistant",content:"我在听。"},
+  ];
+  let embedded=0;
+  const input={...options, liveState:state.live, history,message:"那场婚礼其实是他自己操办的",
+    embedBatch:async()=>{embedded++;return []}};
+  for(const sessionId of ["web","qq1"]){
+    for(const ephemeral of [false,true]){
+      const follow=await prepareCompanionVoice(db,{...scope,sessionId},{...input,ephemeral});
+      assert.equal(follow.turn.listening,"holding");
+      assert.equal(follow.turn.decision?.action.move,"listen");
+      assert.deepEqual(follow.used,[]);
+      assert.ok(!follow.messages[0].content.includes(plan));
+      if(ephemeral) assert.equal(follow.turn.inner,undefined);
+    }
+  }
+  assert.equal(embedded,0);
+  const handedBack=await prepareCompanionVoice(db,scope,{...input,message:"说完了，我们一起写那场婚礼吧"});
+  assert.equal(handedBack.turn.listening,undefined);
+  assert.equal(handedBack.turn.decision?.action.move,"create");
+  assert.equal(handedBack.used[0]?.quote,plan);
 });

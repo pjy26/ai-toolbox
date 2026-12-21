@@ -3,6 +3,7 @@ import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { createServerAdminClient } from "@/lib/supabase";
 import { getAuthUser } from "@/lib/auth";
 import { listMemoryRecords } from "@/lib/memory-records";
+import { listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
 import { getActiveCompanionId } from "@/lib/companions";
 import {
   buildManualMemoryKey,
@@ -54,8 +55,19 @@ export async function GET(req: Request) {
   const companionIds = resolved.id ? [resolved.id] : [];
 
   try {
-    const memories = await listMemoryRecords(supabase, companionIds);
-    return NextResponse.json({ memories }, { headers: { "Cache-Control": "private, no-store" } });
+    const admin = createServerAdminClient();
+    const [memories, voiceMemories] = await Promise.all([
+      listMemoryRecords(supabase, companionIds),
+      resolved.id
+        ? listCompanionVoiceEntries(admin, { userId: user.id, companionId: resolved.id }).catch(
+            (): VoiceMemoryItem[] => [],
+          )
+        : Promise.resolve<VoiceMemoryItem[]>([]),
+    ]);
+    return NextResponse.json(
+      { memories, voiceMemories },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch {
     return NextResponse.json({ error: "读取记忆失败" }, { status: 500 });
   }

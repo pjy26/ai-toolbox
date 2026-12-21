@@ -117,8 +117,8 @@ test("sleep consolidation window runs 01:00-05:59 local and includes late-night 
   assert.equal(window.end.toISOString(), "2026-11-26T17:00:00.000Z");   // Nov 27 01:00 Shanghai
 });
 
-test("Dream v2 prompt embeds persona, stage, 70/30 continuity, imagery over preaching, and waking fuzziness", () => {
-  assert.equal(DREAM_PROMPT_VERSION, "dream-v2");
+test("Dream v3 keeps persona, stage and emotional context while giving one image a consequence", () => {
+  assert.equal(DREAM_PROMPT_VERSION, "dream-v3");
   const comp = selectDreamCompensation(
     [{ id: "1", role: "user", content: "好焦虑", created_at: "2026-11-26T12:00:00Z" }],
     { valence: -0.5, arousal: 0.7 },
@@ -133,10 +133,10 @@ test("Dream v2 prompt embeds persona, stage, 70/30 continuity, imagery over prea
   });
   assert.match(zhPrompt, /安静细腻型/);
   assert.match(zhPrompt, /情感深化（深化期）/);
-  assert.match(zhPrompt, /70% 日常温度 \+ 30% 轻微超现实/);
-  assert.match(zhPrompt, /意象替代说教/);
-  assert.match(zhPrompt, /荣格情绪补偿/);
-  assert.match(zhPrompt, /把解梦权留给对方/);
+  assert.match(zhPrompt, /只取一个具体意象/);
+  assert.match(zhPrompt, /写出它的后果/);
+  assert.match(zhPrompt, /让紧迫感慢慢松开/);
+  assert.match(zhPrompt, /next_day_hook 留空/);
 
   const enPrompt = buildDreamSystemPrompt({
     companionName: "Amara",
@@ -148,8 +148,8 @@ test("Dream v2 prompt embeds persona, stage, 70/30 continuity, imagery over prea
   });
   assert.match(enPrompt, /Playful and warm/);
   assert.match(enPrompt, /Learning each other \(Experimenting\)/);
-  assert.match(enPrompt, /70% everyday relational warmth \+ 30% gentle surreal shift/);
-  assert.match(enPrompt, /Imagery over preaching/);
+  assert.match(enPrompt, /impossible rule/);
+  assert.match(enPrompt, /last sound or action/);
 
   assert.equal(localizeDreamTheme("quiet_relief", "zh"), "松了一口气");
   assert.equal(localizeDreamTheme("quiet_choosing", "en"), "Quietly chosen");

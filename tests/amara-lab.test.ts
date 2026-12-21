@@ -236,3 +236,38 @@ test("Reviewed text can arrive before indexing, with one durable final turn and 
   assert.equal(rejected.status, 422);
   assert.ok(!(await rejected.text()).includes(plan.quote));
 });
+
+test("Shared memories stay separated from Amara's own views and hybrid semantic scores bridge zero lexical overlap", () => {
+  const state = newLab();
+  const userShared = { kind: "shared", topic: "伴侣项目", quote: "我最近在重做自己的 AI 伴侣项目", speaker: "user" };
+  const jokeShared = { kind: "shared", topic: "洗碗", quote: "谁先说你其实是谁洗碗", speaker: "amara" };
+  const ownView = { kind: "view", topic: "大团圆", quote: "我不太喜欢强行大团圆。" };
+  const turn = accept(
+    state,
+    "我最近在重做自己的 AI 伴侣项目，别分析我啊。",
+    "行，谁先说你其实是谁洗碗。另外那部剧我不太喜欢强行大团圆。",
+    [userShared, jokeShared, ownView],
+  );
+  assert.equal(turn.changes.length, 3);
+  assert.equal(turn.changes[0].speaker, "user");
+  assert.equal(turn.changes[1].speaker, "amara");
+  // Ordinary greeting must NOT trigger invited mode solely from shared memories.
+  state.session++;
+  assert.equal(prepareLabTurn(state, "你好").turn.mode, "normal");
+  // Lexical match on shared memory injects it under the shared section, distinct from Amara's own quotes.
+  const recalledShared = prepareLabTurn(state, "洗碗那事你还记得吧");
+  assert.equal(recalledShared.used.length, 1);
+  assert.equal(recalledShared.used[0].kind, "shared");
+  assert.match(recalledShared.messages[0].content, /共同记忆/);
+  assert.ok(!recalledShared.messages[0].content.includes("以下是你曾经说出口的话"));
+  // Zero lexical overlap on ownView fails without semantic score, succeeds with semantic score >= threshold.
+  const paraphrase = "刚看完那部电影，男主最后还是回头找前任了";
+  assert.deepEqual(prepareLabTurn(state, paraphrase).used, []);
+  const viewId = turn.changes[2].id;
+  const sharedId = turn.changes[0].id;
+  assert.deepEqual(prepareLabTurn(state, paraphrase, undefined, { [viewId]: 0.42 }).used, []);
+  const semanticHit = prepareLabTurn(state, paraphrase, undefined, { [viewId]: 0.74, [sharedId]: 0.65 });
+  assert.deepEqual(semanticHit.used.map((e) => e.id), [viewId, sharedId]);
+  assert.match(semanticHit.messages[0].content, /以下是你曾经说出口的话/);
+  assert.match(semanticHit.messages[0].content, /共同记忆/);
+});

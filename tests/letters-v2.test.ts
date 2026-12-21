@@ -152,7 +152,7 @@ test("selectNextLetterMilestone unlocks 30-day anniversary after stage milestone
   assert.equal(selectNextLetterMilestone(85, richMaterial, used, 35)?.key, ANNIVERSARY_MILESTONES[0].key);
 });
 
-test("buildLetterSystemPrompt enforces strikethrough craft, subtext reading, and cognitive_summary", () => {
+test("New letters retain delivery intent and grounding without forced cross-outs or private text in system instructions", () => {
   const prompt = buildLetterSystemPrompt({
     companionName: "Amara",
     companionGender: "女",
@@ -165,8 +165,8 @@ test("buildLetterSystemPrompt enforces strikethrough craft, subtext reading, and
   });
 
   assert.match(prompt, /条件拆封信/);
-  assert.match(prompt, /在我熬夜崩溃时拆开/);
-  assert.match(prompt, /~~/);
+  assert.doesNotMatch(prompt, /在我熬夜崩溃时拆开|~~/);
+  assert.match(prompt, /open_when_label/);
   assert.match(prompt, /cognitive_summary/);
-  assert.match(prompt, /long_term_callbacks/);
+  assert.match(prompt, /一封信只写一件事/);
 });

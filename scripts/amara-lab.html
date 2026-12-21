@@ -35,7 +35,7 @@
         <p id="welcome">聊到一半也能调人格，随时重答上一句。</p>
         <div id="suggest">
           <button>今天你来挑话题吧。</button>
-          <button>你会因为什么改变主意？</button>
+          <button>你最近在琢磨什么？</button>
           <button>我想跟你改个电影结局。</button>
         </div>
       </div>
@@ -57,11 +57,25 @@
         <p>密钥只在本页临时使用，刷新后清除。发送时，回复、审核与记忆整理会调用 DeepSeek 并计费。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></p>
       </section>
       <div id="notice" role="alert" hidden></div>
+      <section id="rehearsal" hidden>
+        <div class="row"><strong>程序预演</strong>
+          <select id="advance" aria-label="模拟间隔">
+            <option value="0">现在</option><option value="3h">三小时后</option><option value="6h">六小时后</option><option value="1">明天</option>
+            <option value="3">三天后</option><option value="7">一周后</option>
+          </select>
+          <button class="icon" id="dismissPreview" aria-label="关闭预演"><svg><use href="#close"/></svg></button>
+        </div>
+        <div id="previewResult" aria-live="polite"></div>
+        <small>仅在本机预演，不调用模型或语义检索，不写入记录。</small>
+      </section>
       <div id="composer">
+        <p id="partsNote" hidden>回车继续写，点发送后才会交给 Amara。</p>
         <textarea id="message" aria-label="给 Amara 发消息" rows="2" maxlength="4000" placeholder="和 Amara 说点什么…"></textarea>
         <div class="row">
           <button id="badge" title="查看当前人格">人格 v1</button>
           <span id="memoryState">跨对话记忆</span>
+          <button id="inspect" title="不发送消息，查看程序如何选择" disabled>预演</button>
+          <button id="parts" aria-pressed="false" title="回车只换行，写完后点发送">分段说</button>
           <span class="hint">Enter 发送 · Shift + Enter 换行</span>
           <button id="send" aria-label="发送" class="solid" disabled><svg><use href="#up"/></svg></button>
         </div>
@@ -75,6 +89,7 @@
       <div class="row"><h2>调校</h2><button class="icon" id="hideStudio" aria-label="收起调校区"><svg><use href="#close"/></svg></button></div>
       <nav aria-label="调校内容">
         <button data-tab="profile" aria-pressed="true">人格</button>
+        <button data-tab="projects" aria-pressed="false">目标</button>
         <button data-tab="memory" aria-pressed="false">记忆</button>
         <button data-tab="trace" aria-pressed="false">本轮变化</button>
       </nav>
@@ -82,6 +97,8 @@
     <div id="panel">
       <section id="profile">
         <div class="row"><h3 id="version">人格 v1</h3><button id="edit" class="outline">编辑人格</button></div>
+        <section id="inner" hidden aria-label="Amara 当前状态"></section>
+        <button id="tryDialogue" class="outline" aria-haspopup="dialog">试试怎样接话 <svg><use href="#arrow"/></svg></button>
         <div id="fields"></div>
         <div id="editActions" class="row" hidden><button id="cancelEdit">取消</button><button id="save" class="solid">保存为新版</button></div>
         <div class="divider">
@@ -89,6 +106,19 @@
           <p>切换版本只改变人格，已有对话和记忆会保留。</p>
           <div id="versions"></div>
         </div>
+      </section>
+      <section id="projects" hidden>
+        <div class="row"><h3>个人创作</h3>
+          <select id="projectTime" aria-label="查看目标进度">
+            <option value="0">当前存档</option>
+            <option value="1">预演一天后</option>
+            <option value="3">预演三天后</option>
+            <option value="7">预演一周后</option>
+            <option value="30">预演一个月后</option>
+          </select>
+        </div>
+        <div id="projectContent" aria-live="polite"></div>
+        <p class="subtle projectHint">本机服务每 15 分钟检查一次。只使用预设的虚构素材，不读取聊天，也不调用模型。清空试聊会保留作品。</p>
       </section>
       <section id="memory" hidden>
         <div class="row"><h3>跨对话记忆</h3><label class="switch"><input id="enable" type="checkbox" aria-label="启用跨对话记忆"><span></span></label></div>
@@ -103,6 +133,17 @@
 <dialog id="past" aria-label="历史对话">
   <div class="row"><h2>历史对话</h2><button id="closePast" class="icon" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
   <div id="pastContent"></div>
+</dialog>
+<dialog id="dialogueLab" aria-labelledby="dialogueTitle">
+  <div class="row"><h2 id="dialogueTitle">试试怎样接话</h2><button class="icon" id="closeDialogue" aria-label="关闭接话测试"><svg><use href="#close"/></svg></button></div>
+  <small>只检查下面这段对话，不调用模型，不保存。示例可以改。</small>
+  <form id="dialogueForm">
+    <label>Amara 上一句（可留空）<input id="priorLine" maxlength="1000" value="你喜欢什么样的天气？"></label>
+    <label>你的话<textarea id="yourLine" maxlength="1000" required rows="2">我喜欢阴天，尤其是快到傍晚的时候。</textarea></label>
+    <label>待检查的回复<textarea id="draftLine" maxlength="1000" required rows="3">我也偏爱那一小会儿，路灯亮了，天还没黑。你为什么喜欢阴天？跟以前的经历有关吗？</textarea></label>
+    <div class="row"><button type="reset">恢复示例</button><button type="submit" class="solid">检查回复</button></div>
+  </form>
+  <div id="replyCheck" aria-live="polite" hidden></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
 </body>
