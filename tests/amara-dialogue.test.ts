@@ -9,6 +9,7 @@ import { finishDialogue } from "../lib/amara-dialogue";
 import { limitQuestions, questionDistance } from "../lib/amara-questions";
 import { firstProfile, newLab, prepareLabTurn, prepareVoiceTurn } from "../lib/amara-lab";
 import { prepareCompanionVoice } from "../lib/companion-voice";
+import { homeCopy } from "../lib/home-copy";
 
 const assistant = (content:string) => ({role:"assistant" as const,content});
 const previous = "下班后最喜欢去哪儿？";
@@ -16,6 +17,63 @@ const history = [assistant(previous)];
 function plan(user:string, prior=history, locale:"zh"|"en"="zh") {
   return prepareVoiceTurn({user,locale,history:prior,memory:{entries:[],invited:[],focus:[]}});
 }
+
+test("Conversation preserves a reaction, a check-in or a playful offer without turning it into an interview",()=>{
+  for (const [user,reply] of [
+    ["就你会偷懒。","我这也算偷懒？"],
+    ["我今天累得不行。","怎么了？"],
+    ["脚踝磕了一下。","是不是很疼？"],
+    ["你是不是在躲我？","？我刚刚还在夸你呢"],
+    ["这俩明明一样。","这能一样吗"],
+    ["我自己去吹风了。","要我陪你去吗？"],
+    ["我起来了。","要喝水吗，还是先休息？"],
+  ]) {
+    const {turn,messages}=plan(user,[]);
+    assert.equal(finishDialogue(reply,turn,"zh"),reply);
+    assert.doesNotMatch(messages[0].content,/停在陈述上|不提问/);
+  }
+  assert.equal(finishDialogue("You okay?",plan("What a day.",[],"en").turn,"en"),"You okay?");
+  const answer=plan("你觉得这两张画有什么区别？").turn;
+  assert.equal(finishDialogue("这也能混在一起吗？左边那张画的是海。",answer,"zh"),"这也能混在一起吗？左边那张画的是海。");
+  const fresh=plan("今天去看展了。",[]).turn;
+  assert.equal(finishDialogue("好看吗？哪个展厅？拍照了吗？",fresh,"zh"),"好看吗？");
+  assert.equal(finishDialogue("我喜欢这张。你呢？",fresh,"zh"),"我喜欢这张。");
+  assert.equal(finishDialogue("我喜欢这张。说说你的理由。",fresh,"zh"),"我喜欢这张。");
+  assert.equal(finishDialogue("我喜欢这张。我猜你其实不满意，对吧？",fresh,"zh"),"我喜欢这张。");
+  assert.equal(finishDialogue("？后来呢？我选左边。",fresh,"zh"),"我选左边。");
+});
+
+test("Both branches of each public chat example survive the same turn pipeline in both languages",()=>{
+  for (const locale of ["zh","en"] as const) {
+    for (const {opening,answer,replies} of homeCopy[locale].scenes) {
+      const first=plan(opening,[],locale);
+      const shown=finishDialogue(answer,first.turn,locale);
+      assert.equal(shown,answer);
+      const prior=[{role:"user" as const,content:opening},assistant(shown)];
+      for (const [user,reply] of replies) {
+        const next=prepareVoiceTurn({user,history:prior,locale,memory:{entries:[],invited:[],focus:[]}});
+        assert.equal(finishDialogue(reply,next.turn,locale),reply);
+      }
+    }
+  }
+});
+
+test("A conversational question never overrides a pause, active refusal or a recent follow-up",()=>{
+  const check="拍下来了吗？";
+  for (const user of ["我还没讲完","先别问了","我不想说","我想跟你分享个事","还行"]) {
+    assert.equal(finishDialogue("好，我陪着你。"+check,plan(user,[]).turn,"zh"),"好，我陪着你。");
+  }
+  const history=[{role:"user" as const,content:"先别问我问题。"},assistant("好。")];
+  const next=prepareVoiceTurn({user:"露台的猫睡着了。",history,locale:"zh",memory:null});
+  assert.equal(finishDialogue("睡得真香。"+check,next.turn,"zh"),"睡得真香。");
+  assert.equal(finishDialogue("公园也不错。你后来去了哪？",plan("去了公园").turn,"zh"),"公园也不错。");
+  assert.equal(finishDialogue("Sounds nice. Where did you go?",plan("Outside.",[assistant("How was your day?")],"en").turn,"en"),"Sounds nice.");
+  const invite="现在你问我一个问题吧";
+  const asking=prepareVoiceTurn({user:invite,history,locale:"zh",memory:null});
+  assert.equal(finishDialogue(check+"好看吗？",asking.turn,"zh"),check);
+  const resumed=prepareVoiceTurn({user:"去看猫了。",history:[...history,{role:"user",content:invite},assistant(check)],locale:"zh",memory:null});
+  assert.equal(resumed.turn.dialogue?.quiet,false);
+});
 
 test("A real question rests for three replies without relying on saved memory or private state",()=>{
   for(const text of [previous,"然后呢","方便展开说说吗","你最喜欢什么","跟我讲讲吧","What happened next?"]) {
@@ -127,6 +185,9 @@ test("Production web, QQ, memory-off and private turns share the pre-review guar
     const {turn} = await prepareCompanionVoice({}, {userId:"u",companionId:"a",sessionId,turnId:"t",messageId:"m"},{...options,enabled,ephemeral});
     assert.equal(turn.dialogue?.recent,1);
     assert.equal(finishDialogue("江边确实安静。你常去吗？",turn,"zh"),"江边确实安静。");
+    const fresh=await prepareCompanionVoice({}, {userId:"u",companionId:"a",sessionId,turnId:"t2",messageId:"m2"},
+      {...options,history:[],message:"你还好意思说我。",enabled,ephemeral});
+    assert.equal(finishDialogue("这也怪我？",fresh.turn,"zh"),"这也怪我？");
   }
 });
 

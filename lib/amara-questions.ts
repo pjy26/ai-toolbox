@@ -12,11 +12,13 @@ const implicit = /^(?:(?:那|所以|然后|再|可|还有|但|不过|嗯|也|对
 const questionEnd = /(?:吗|是吧|对吧|好不好|行不行|愿意么|可以么|好吗|好么|呢)[。！!…~～\s]*$/u;
 const interrogative = /^(?:(?:那|所以|后来|然后|当时|现在|刚才|再后来|其实|最后|最[近后]|说起来|对了)[，, ]*){0,3}(?:(?:你|您|他|她|对方|你们|那次|这次|那天|那时候|这件事|最让你|是什么|是什么让你|有什么|还有什么|想问下).{0,22}(?:什么|怎样|哪[个次里种一]|为什么|怎么|多久|多长|几[次个天年]|多少|谁|有没有|是不是|会不会|要不要|想不想|愿意吗)|哪里|是谁|哪天|什么让你|什么样|怎么会|有多|多久|干嘛)/;
 
+const speculation = /^(?:那|所以)?(?:我(?:大胆|有点|在|瞎)?猜(?:一猜|一下)?[，, ]*(?:你|是因为)|你(?:其实|心里|肯定|一定|是不是|一定是).{0,24}(?:对吧|没说|瞒着|藏着|原因吧)|是想.{1,24}吧|想听听你|可以多说一点|有没有可能你)|^(?:i bet you|let me guess)\b/i;
+
 function isQuestion(text: string) {
   const s = text.trim();
   if (!s) return false;
   if (/[?？]/.test(s)) return true;
-  if (/^(?:那|所以)?(?:我(?:大胆|有点|在|瞎)?猜(?:一猜|一下)?[，, ]*(?:你|是因为)|你(?:其实|心里|肯定|一定|是不是|一定是).{0,24}(?:对吧|没说|瞒着|藏着|原因吧)|是不是|是想.{1,24}吧|想听听你|可以多说一点|有没有可能你)|^(?:i bet you|let me guess)\b/i.test(s)) return true;
+  if (speculation.test(s)) return true;
   if (/(?:没关系|都(?:行|可以|好)|也可以|不用说|不必解释|也没事|也无妨|很正常)[。！!…~～\s]*$/.test(s)) return false;
   if (/^(?:你|她|他)(?:也|还|并|就|又|都|却)*(?:没(?:有)?|不曾|不用|不必|不需要|不敢)(?:问|说|解释|在意|管|告诉)/.test(s)) return false;
   if (/(?:知道|明白|记得|理解|懂得|没说|没有说|没解释|没有解释|告诉我了|在想|想清楚|不在乎|不管|无论).{0,10}(?:为什么|什么|怎么|谁|哪|多少|是不是|有没有)/.test(s) && !questionEnd.test(s)) return false;
@@ -69,18 +71,35 @@ export function* sentences(text: string) {
   }
 }
 
-// Enforce the budget on the completed reply before review, delivery or
-// indexing. Requested writing, translations and safety turns bypass this.
-export function limitQuestions(text: string, budget: 0 | 1, locale: "zh" | "en") {
+// In ordinary chat a question mark can signal a reaction. After a recent
+// question, look for an actual request for information before cutting it.
+const passBack = /^(?:那|所以|然后|还有)?(?:你呢|您呢|后来呢|然后呢|再后来呢|你觉得呢|你说呢|你怎么看|为什么|为啥|what about you|how about you|and you|what happened next|why)[啊呀嘛吧。！!？?…~～\s]*$/i;
+function asksForMore(clause: string) {
+  const plain = clause.replace(/[?？]/g,"").trim();
+  return isQuestion(plain) || /哪|几点|多少|多久|为啥|怎么|什么|谁|啥|^(?:who|what|when|where|why|which|how|can|could|are|do|did|is|was|were|have|would|will)\b/i.test(plain);
+}
+
+// 0 and 1 keep the strict rules for boundaries and explicitly invited questions.
+export function limitQuestions(text: string, policy: 0 | 1 | "chat" | "rest", locale: "zh" | "en") {
+  const chat = policy === "chat" || policy === "rest";
+  let budget = policy === 0 ? 0 : 1;
   let result = "";
-  for (const { raw, segment } of sentences(text)) {
-    const ask = segment.split(comma).some(isQuestion);
-    const push = requestMore.test(segment);
+  // A leading surprised “?” belongs to the sentence that follows it.
+  let lead = chat ? text.match(/^\s*[?？]+[ \t]*(?=[^?？\s])/)?.[0] ?? "" : "";
+  for (const sentence of sentences(text.slice(lead.length))) {
+    const raw = lead + sentence.raw;
+    const segment = " ".repeat(lead.length) + sentence.segment;
+    lead = "";
+    const parts = segment.split(comma).map(s=>s.trim());
+    const ask = parts.some(isQuestion);
+    const push = requestMore.test(segment) || (chat && parts.some(s =>
+      speculation.test(s) || passBack.test(s) || (policy === "rest" && ask && asksForMore(s))));
     if (!ask && !push) { result += raw; continue; }
     if (ask && budget && !push) {
       const clauses = Array.from(segment.matchAll(comma));
       const first = clauses.find(m => isQuestion(segment.slice(0,m.index)));
-      const cut = first && isQuestion(segment.slice(first.index! + first[0].length));
+      const rest = first && segment.slice(first.index! + first[0].length);
+      const cut = rest && isQuestion(rest) && !/^(?:还是|或者|or\b)/i.test(rest);
       result += cut ? raw.slice(0,first.index).trimEnd() + (locale === "zh" ? "？" : "?") : raw;
       budget = 0;
     } else {

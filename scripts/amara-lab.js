@@ -575,14 +575,14 @@ $("closePast").onclick = () => $("past").close();
 function dialogueNote(plan) {
   const reason = {
     listen:"让对方讲，简短回应细节。", space:"留点空间，不要求解释。",
-    detail:"回应一个具体细节，在这里停住。", contrast:"接住话里的反差，不替对方下结论。",
-    taste:"可以顺带说一点自己的偏好，话题留给对方。", answer:"把答案说完整，不反问。",
+    detail:"回应一个具体细节，可以自然接梗或关心。", contrast:"接住话里的反差，不替对方下结论。",
+    taste:"可以顺带说一点自己的偏好，话题留给对方。", answer:"说清自己的看法，别把问题抛回去。",
     open:"可以自然开场，最多问一件事。", invited:"应邀提一个问题，等对方回答。",
     clarify:"任务缺少必要材料时，只确认这一件事。",
     content:"按要求保留作品或题目中的问句。",
   }[plan.style];
-  const rest = plan.recent && !["invited","content"].includes(plan.style)
-    ? (plan.recent === 1 ? "上轮问过了，这轮不追问。" : "最近问过了，先不再问。") : "";
+  const rest = plan.quiet ? "对方说过不想被问，给对方留点空间。"
+    : plan.recent && !["invited","content"].includes(plan.style) ? "最近问过了，不连续追问。" : "";
   return rest + reason;
 }
 const dialogueForm = $("dialogueForm");

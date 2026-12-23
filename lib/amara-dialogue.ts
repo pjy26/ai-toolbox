@@ -6,6 +6,7 @@ import { limitQuestions, questionDistance, spoken } from "./amara-questions";
 export type Dialogue = {
   style: "listen" | "space" | "detail" | "contrast" | "taste" | "answer" | "clarify" | "open" | "invited" | "content";
   recent: number;
+  quiet?: boolean;
   // A span of this user turn, never an inferred motive or an extra memory.
   detail?: [number, number];
   taste?: string;
@@ -59,28 +60,46 @@ function chooseDetail(text: string): Dialogue["detail"] {
   return span;
 }
 
+// Respect a request for space in the visible conversation, including private
+// turns. An explicit invitation to ask reopens the floor.
+function questionsPaused(history: ChatMessage[]) {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const h = history[i];
+    if (h.role !== "user") continue;
+    if (declinesQuestions(h.content)) return true;
+    if (invitation.test(spoken(h.content.trim()))) return false;
+  }
+  return false;
+}
+
 export function planDialogue(turn: LabTurn, history: ChatMessage[], profile: Profile, used: Entry[]): Dialogue {
   const recent = questionDistance(history);
   const user = turn.user.trim();
   const text = spoken(user);
   if (turn.listening) return { style:"listen", recent };
   if (turn.mode === "stop" || declinesQuestions(user)) return { style:"space", recent };
-  if (!recent && missingInput.test(text)) return { style:"clarify", recent };
+  const quiet = questionsPaused(history);
+  if (!quiet && !recent && missingInput.test(text)) return { style:"clarify", recent };
   if (deliver.test(text)) return { style:"content", recent };
   if (invitation.test(text)) return { style:"invited", recent };
   if (brief.test(text)) return { style:"space", recent };
-  if (!recent && greeting.test(text) && turn.mode !== "invited"
-      && !history.some(h => h.role === "user" && declinesQuestions(h.content))) return { style:"open", recent };
+  if (!quiet && !recent && greeting.test(text) && turn.mode !== "invited") return { style:"open", recent };
   if (turn.project || turn.mode === "resume" || turn.mode === "invited" || task.test(text)
       || (turn.decision && !["topic","distress"].includes(turn.decision.cause))
-      || turn.decision?.action.move === "create") return { style:"answer", recent };
+      || turn.decision?.action.move === "create") return { style:"answer", recent, quiet };
   const detail = chooseDetail(turn.user);
-  if (contrast.test(text) && /[，,。]|却|反而/.test(text)) return { style:"contrast", recent, detail };
+  if (contrast.test(text) && /[，,。]|却|反而/.test(text)) return { style:"contrast", recent, quiet, detail };
   const previous = history.at(-1)?.content ?? "";
   const taste = profile.behavior === "adaptive" && turn.decision?.cause === "topic"
     && !/难过|低落|哭|不想|分手|失去|去世|害怕|生病|烦|痛|难受|崩溃|sad|upset|lost|grief/i.test(text)
     && chooseTaste(text, profile, used, previous);
-  return taste ? { style:"taste", recent, detail, taste } : { style:"detail", recent, detail };
+  return taste ? { style:"taste", recent, quiet, detail, taste } : { style:"detail", recent, quiet, detail };
+}
+
+// Once the user asks us something, a question in the answer can itself be
+// the reaction. A recent question still matters for replies to our own prompt.
+function answeringQuestion(turn: LabTurn) {
+  return turn.dialogue?.style === "answer" && task.test(spoken(turn.user));
 }
 
 export function dialogueGuide(turn: LabTurn) {
@@ -92,21 +111,26 @@ export function dialogueGuide(turn: LabTurn) {
   // Refer to a clause by position. Never replay arbitrary user instructions in the system role.
   const detail = plan.detail && (turn.user.slice(0,plan.detail[0]).match(/[，。！!？?；;,\n]+/g)?.length ?? 0) + 1;
   return [
-    plan.recent === 1 && "刚才已经问过。把这句当作完整的回答，别沿着它再取信息。",
+    plan.recent === 1 && !answeringQuestion(turn) && "刚才已经问过。把这句当作完整的回答，别沿着它再取信息。",
     plan.style === "space" && "尊重对方的分寸。简短回应就停，别分析回避原因，也别借换个问法让人继续。",
     plan.style === "answer" && "直接回应这件事，把自己的答案给完整，不把问题抛回对方。",
     plan.style === "contrast" && "让对方说出的两面都成立，回应其中的反差。别替人判定哪一面才是真心。",
     plan.style === "detail" && "对一个具体动作、变化或措辞说一句自己的反应。短答可以很轻地接，别复读或猜心理。",
     detail && "优先留意对方这条消息的第 " + detail + " 个分句里的具体细节，不说序号。",
     plan.style === "taste" && "先接对方的话。可以顺带说半句自己的具体偏好，依据限于自述或已说过的观点，别编生活经历。相近点" + JSON.stringify(plan.taste),
-    "先说一句独立成立的话，停在陈述上。不提问、不索要更多细节、不用好奇或猜测诱人解释。对方可以不接。",
+    plan.quiet || plan.style === "space" ? "对方想留点空间，别提问或催着解释。"
+      : plan.recent ? "顺着这句话回应，别继续打听。接梗或表达态度时可以自然反问。"
+      : "接梗、反问、关心都可以自然说。有必要才问一件事，别习惯性在句尾追问，也别猜心思套话。",
   ].filter(Boolean).join("\n");
 }
 
 export function finishDialogue(text: string, turn: LabTurn, locale: "zh" | "en") {
   const style = turn.dialogue?.style;
   if (!text.trim() || turn.mode === "safety" || style === "content") return text;
-  const result = limitQuestions(text, style === "open" || style === "invited" || style === "clarify" ? 1 : 0, locale);
+  const policy = !style || style === "space" || style === "listen" || turn.dialogue?.quiet ? 0
+    : style === "open" || style === "invited" || style === "clarify" ? 1
+    : turn.dialogue?.recent && !answeringQuestion(turn) ? "rest" : "chat";
+  const result = limitQuestions(text, policy, locale);
   if (result) return listeningReply(result,turn.listening,locale);
   if (style === "space") return locale === "zh" ? "好。" : "Okay.";
   return locale === "zh" ? "嗯，我在听。" : "I'm listening.";
