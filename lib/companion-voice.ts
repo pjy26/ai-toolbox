@@ -1,5 +1,6 @@
 import { extractVoiceChanges, prepareVoiceTurn, type Entry, type LabTurn, type VoiceMemory } from "./amara-lab";
 import type { Action, Activity } from "./amara-agency";
+import { analogyKey, isBasis, isCriterion, principleText, type Basis, type Criterion } from "./amara-judgment";
 import { listeningMode } from "./amara-listening";
 import { declinesQuestions } from "./amara-dialogue";
 import { projectRequest } from "./amara-project-talk";
@@ -22,6 +23,7 @@ export type VoiceMemoryItem = {
   quote: string;
   speaker: "user" | "amara";
   reason?: string; by?: "user" | "amara";
+  basis?: Basis; criterion?: Criterion; principle?: string; previous?: string;
   at: string;
   session: string;
 };
@@ -29,7 +31,10 @@ type Pointer = {
   id: string; kind: Exclude<Entry["kind"], "done">; source: string; session: string;
   start: number; length: number; topicStart: number; topicLength: number; userTopic: boolean;
   userQuote?: boolean;
-  evidence?: { start: number; length: number; user: boolean };
+  evidence?: { start: number; length: number; user: boolean; basis?: Basis; criterion?: Criterion };
+  principle?: { start: number; length: number };
+  previous?: { source: string; start: number; length: number };
+  originalTopic?: { source: string; start: number; length: number; user: boolean };
   at: string;
 };
 type Focus = { action?: Action; messageId: string; used: string[]; invited: boolean; at: string; session: string };
@@ -40,8 +45,11 @@ const VALID_POINTER_KINDS = new Set<Exclude<Entry["kind"], "done">>(["plan", "vi
 const VECTOR_CACHE_LIMIT = 512;
 const vectorCache = new Map<string, number[]>();
 
-function entryCacheKey(entry: Pick<Entry, "topic" | "quote">) {
-  return `${entry.topic}\n${entry.quote}`;
+function searchTexts(entry: Entry) {
+  const text = principleText(entry);
+  const items = [{ id:entry.id, text:entry.topic+"："+entry.quote }];
+  if (text) items.push({ id:analogyKey(entry.id), text });
+  return items;
 }
 function rememberVector(key: string, vec: number[]) {
   if (vectorCache.has(key)) vectorCache.delete(key);
@@ -61,27 +69,19 @@ export async function scoreVoiceEntries(
   const cleanQuery = query.trim();
   if (!cleanQuery || !entries.length) return {};
   if (embedBatch === embedTexts && !process.env.EMBEDDING_API_KEY) return {};
-  const uncached: Array<{ key: string; text: string }> = [];
-  const seenKeys = new Set<string>();
-  for (const entry of entries) {
-    const key = entryCacheKey(entry);
-    if (!vectorCache.has(key) && !seenKeys.has(key)) {
-      seenKeys.add(key);
-      uncached.push({ key, text: `${entry.topic}：${entry.quote}` });
-      if (uncached.length >= 32) break;
-    }
-  }
+  const candidates = entries.flatMap(searchTexts);
+  const uncached = [...new Set(candidates.map(e=>e.text))].filter(t=>!vectorCache.has(t)).slice(0,32);
   try {
-    const vectors = await embedBatch([cleanQuery, ...uncached.map((u) => u.text)], timeoutMs);
+    const vectors = await embedBatch([cleanQuery, ...uncached], timeoutMs);
     const queryVec = vectors[0];
     if (!queryVec?.length) return {};
     uncached.forEach((item, idx) => {
       const vec = vectors[idx + 1];
-      if (vec?.length) rememberVector(item.key, vec);
+      if (vec?.length) rememberVector(item, vec);
     });
     const scores: Record<string, number> = {};
-    for (const entry of entries) {
-      const vec = vectorCache.get(entryCacheKey(entry));
+    for (const entry of candidates) {
+      const vec = vectorCache.get(entry.text);
       if (vec?.length === queryVec.length) {
         scores[entry.id] = cosineSimilarity(queryVec, vec);
       }
@@ -119,20 +119,62 @@ function eligible(row: Source, session: string) {
     row.question.session_id === session && row.answer.session_id === session;
 }
 
-function resolvePointer(ref: Pointer, row: Source): VoiceMemoryItem | null {
-  if (!eligible(row, ref.session) || !VALID_POINTER_KINDS.has(ref.kind)) return null;
+// Keep one historical quote for the memory inspector. Never put that old
+// judgment in the active index, search vectors or generation context.
+async function readSources(db: any, scope: { userId:string; companionId:string; sessionId?:string },
+  refs: Pointer[], inspect = false) {
+  const ids = new Set<string>();
+  for (const ref of refs) {
+    ids.add(ref.source);
+    if (ref.originalTopic) ids.add(ref.originalTopic.source);
+    if (inspect && ref.previous) ids.add(ref.previous.source);
+  }
+  const keys = [...ids];
+  const pairs = new Map<string, Source>();
+  const signal = AbortSignal.timeout(inspect ? 2500 : 2200);
+  for (let i=0; i<keys.length; i+=MAX_TOTAL) {
+    const {data,error} = await sources(db,scope).in("id",keys.slice(i,i+MAX_TOTAL)).abortSignal(signal);
+    if (error || !Array.isArray(data)) throw Error("Voice sources unavailable");
+    for (const row of data) pairs.set(row.id,row);
+  }
+  return pairs;
+}
+
+type Span = { start: number; length: number };
+function span(text: string, ref: Span, min: number, max: number) {
+  if (!Number.isInteger(ref.start) || !Number.isInteger(ref.length) || ref.start < 0 ||
+      ref.length < min || ref.length > max || ref.start + ref.length > text.length) return;
+  return text.slice(ref.start,ref.start+ref.length);
+}
+
+function resolvePointer(ref: Pointer, pairs: Map<string,Source>, inspect = false): VoiceMemoryItem | null {
+  const row = pairs.get(ref.source);
+  if (!row || !eligible(row, ref.session) || !VALID_POINTER_KINDS.has(ref.kind)) return null;
   const quoteSource = ref.userQuote ? row.question.content : row.answer.content;
-  const quote = quoteSource.slice(ref.start, ref.start + ref.length);
-  const topic = (ref.userTopic ? row.question : row.answer).content.slice(ref.topicStart, ref.topicStart + ref.topicLength);
-  if (!topic || topic.length > 18 || !quote || quote.length > 180) return null;
-  const proof = ref.kind === "view" && ref.evidence;
-  const reason = proof && proof.start >= 0 && proof.length >= 3 && proof.length <= 120 &&
-    (proof.user ? row.question : row.answer).content.slice(proof.start, proof.start + proof.length);
+  const quote = span(quoteSource,ref,3,180);
+  const ownTopic = span((ref.userTopic ? row.question : row.answer).content,
+    {start:ref.topicStart,length:ref.topicLength},2,18);
+  if (!ownTopic || !quote) return null;
+  const proof = ref.kind === "view" ? ref.evidence : undefined;
+  const reason = proof && span((proof.user ? row.question : row.answer).content,proof,3,120);
+  const basis = reason && isBasis(proof?.basis) ? proof.basis : undefined;
+  const principle = basis && ref.principle && span(row.answer.content,ref.principle,6,100);
+  const origin = reason && ref.originalTopic;
+  const original = origin && pairs.get(origin.source);
+  const topic = original && eligible(original,ref.session) &&
+    span((origin.user ? original.question : original.answer).content,origin,2,18);
+  const old = inspect && reason && ref.previous;
+  const prior = old && pairs.get(old.source);
+  const previous = prior && eligible(prior,ref.session) && span(prior.answer.content,old,3,180);
   return {
-    ...(reason && { reason, by: proof.user ? "user" as const : "amara" as const }),
+    ...(reason && { reason, by: proof?.user ? "user" as const : "amara" as const }),
+    ...(basis && { basis }),
+    ...(basis && isCriterion(proof?.criterion) && {criterion:proof.criterion}),
+    ...(principle && {principle}),
+    ...(previous && {previous}),
     id: ref.id,
     kind: ref.kind,
-    topic,
+    topic: topic || ownTopic,
     quote,
     speaker: ref.userQuote ? "user" : "amara",
     at: ref.at || row.created_at,
@@ -145,20 +187,16 @@ async function resolveMemory(db: any, scope: VoiceScope, live: unknown, history:
   const refs = index.refs.filter(p => p.session === scope.sessionId).slice(0, MAX_ACTIVE);
   const entries: Entry[] = [];
   if (refs.length) {
-    const ids = [...new Set(refs.map(p => p.source))];
-    const { data, error } = await sources(db, scope).in("id", ids).abortSignal(AbortSignal.timeout(2200));
-    if (error || !Array.isArray(data)) throw Error("Voice sources unavailable");
-    const pairs = new Map<string, Source>(data.map((r: Source) => [r.id, r]));
+    const pairs = await readSources(db,scope,refs);
     for (const ref of refs) {
-      const row = pairs.get(ref.source);
-      if (!row) continue;
-      const item = resolvePointer(ref, row);
+      const item = resolvePointer(ref, pairs);
       if (!item) continue;
       entries.push({
         id: item.id,
         topic: item.topic,
         quote: item.quote, at: item.at,
-        ...(item.reason && { reason: item.reason, by: item.by }),
+        ...(item.reason && { reason:item.reason, by:item.by, basis:item.basis,
+          criterion:item.criterion, principle:item.principle }),
         kind: item.kind,
         ...(item.kind === "shared" ? { speaker: item.speaker } : {}),
       });
@@ -204,7 +242,7 @@ export async function prepareCompanionVoice(db: any, scope: VoiceScope, options:
   return { ...prepareVoiceTurn({ history, user: message, memory, locale, now, seed: scope.messageId, projects }), memory };
 }
 
-function makePointer(e: Entry, row: Source, session: string): Pointer | null {
+function makePointer(e: Entry, row: Source, session: string, old?: Pointer): Pointer | null {
   if (e.kind === "done") return null;
   const answer = row.answer.content;
   const question = row.question.content;
@@ -228,8 +266,8 @@ function makePointer(e: Entry, row: Source, session: string): Pointer | null {
   if (start < 0) return null;
   // A revised opinion can inherit an older topic absent from both new texts.
   // Keep the replacement self-contained even if the original is later deleted.
-  let topic = e.topic;
-  if (!answer.includes(topic) && !question.includes(topic)) topic = e.quote.slice(0, 16);
+  const inherits = !answer.includes(e.topic) && !question.includes(e.topic);
+  const topic = inherits ? e.quote.slice(0,16) : e.topic;
   const userTopic = userQuote ? question.includes(topic) : !answer.includes(topic);
   const topicSource = userTopic ? question : answer;
   const topicStart = topicSource.indexOf(topic);
@@ -237,9 +275,21 @@ function makePointer(e: Entry, row: Source, session: string): Pointer | null {
   const reason = e.kind === "view" ? e.reason : undefined;
   const user = e.by === "user";
   const offset = reason ? (user ? question : answer).indexOf(reason) : -1;
+  if (e.kind === "view" && old && (!reason || offset < 0)) return null;
+  const proof = reason && offset >= 0 && old?.kind === "view";
+  const principleStart = e.principle ? answer.indexOf(e.principle) : -1;
   return {
     id: e.id, kind: e.kind, source: row.id, session, at: row.created_at, start, length: e.quote.length,
-    ...(reason && offset >= 0 && { evidence: { start: offset, length: reason.length, user } }),
+    ...(proof && {
+      evidence: { start:offset, length:reason.length, user,
+        ...(isBasis(e.basis) && {basis:e.basis}),
+        ...(isCriterion(e.criterion) && {criterion:e.criterion}) },
+      previous: {source:old.source,start:old.start,length:old.length},
+      ...(inherits && {originalTopic:old.originalTopic ?? {
+        source:old.source,start:old.topicStart,length:old.topicLength,user:old.userTopic,
+      }}),
+      ...(e.principle && principleStart >= 0 && {principle:{start:principleStart,length:e.principle.length}}),
+    }),
     topicStart, topicLength: topic.length, userTopic, ...(userQuote ? { userQuote: true } : {}),
   };
 }
@@ -248,12 +298,11 @@ function merge(index: Index, row: Source, scope: VoiceScope, turn: LabTurn): Ind
   const refs = index.refs.slice();
   const fresh: Pointer[] = [];
   for (const e of turn.changes) {
-    if (e.prior) {
-      const old = refs.findIndex(p => p.session === scope.sessionId && p.id === e.prior);
-      if (old < 0) continue; // A concurrent update already closed/replaced it.
-      refs.splice(old, 1);
-    }
-    const pointer = makePointer(e, row, scope.sessionId);
+    const old = e.prior ? refs.findIndex(p => p.session === scope.sessionId && p.id === e.prior) : -1;
+    if (e.prior && old < 0) continue; // A concurrent update already closed/replaced it.
+    const pointer = makePointer(e, row, scope.sessionId, refs[old]);
+    if (!pointer && e.kind !== "done") continue;
+    if (old >= 0) refs.splice(old,1);
     if (pointer) fresh.push(pointer);
   }
   const focus = {
@@ -306,10 +355,10 @@ export async function saveCompanionVoice(db: any, scope: VoiceScope,
       // Warm vector cache asynchronously for newly saved entries (best-effort).
       const freshEntries = turn.changes.filter((c) => c.kind !== "done");
       if (freshEntries.length && process.env.EMBEDDING_API_KEY) {
-        const texts = freshEntries.map((e) => `${e.topic}：${e.quote}`);
+        const texts = [...new Set(freshEntries.flatMap(searchTexts).map(e=>e.text))];
         void embedTexts(texts, 1200).then((vecs) => {
-          freshEntries.forEach((e, i) => {
-            if (vecs[i]?.length) rememberVector(entryCacheKey(e), vecs[i]!);
+          texts.forEach((text, i) => {
+            if (vecs[i]?.length) rememberVector(text, vecs[i]!);
           });
         }).catch(() => undefined);
       }
@@ -335,15 +384,10 @@ export async function listCompanionVoiceEntries(
     ? index.refs.filter((p) => p.session === scope.sessionId)
     : index.refs;
   if (!refs.length) return [];
-  const ids = [...new Set(refs.map((p) => p.source))];
-  const { data, error } = await sources(db, scope).in("id", ids).abortSignal(AbortSignal.timeout(2500));
-  if (error || !Array.isArray(data)) throw Error("Voice sources unavailable");
-  const pairs = new Map<string, Source>(data.map((r: Source) => [r.id, r]));
+  const pairs = await readSources(db,scope,refs,true);
   const items: VoiceMemoryItem[] = [];
   for (const ref of refs) {
-    const row = pairs.get(ref.source);
-    if (!row) continue;
-    const item = resolvePointer(ref, row);
+    const item = resolvePointer(ref,pairs,true);
     if (item) items.push(item);
   }
   return items.sort((a, b) => b.at.localeCompare(a.at));

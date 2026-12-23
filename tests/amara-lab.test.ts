@@ -56,7 +56,7 @@ test("Lab quote validation, stance revision, completion, archiving and cancellat
   assert.deepEqual(pressure.changes, []);
   assert.equal(activeEntries(state)[0].quote, view.quote);
   const reason = "她先问了他想去哪";
-  const revised = accept(state, "结局改了，" + reason, changed.quote, [{ ...changed, reason }]);
+  const revised = accept(state, "结局改了，" + reason, changed.quote, [{ ...changed, reason, basis:"fact" }]);
   assert.equal(revised.changes[0].prior,t.changes[0].id);
   assert.equal(revised.changes[0].by,"user");
   assert.deepEqual(activeEntries(state).map(e => e.quote), [changed.quote]);

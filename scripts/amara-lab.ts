@@ -7,6 +7,7 @@ import {
   activeEntries, extractVoiceChanges, newLab, parseProfile, prepareLabTurn, prepareVoiceTurn, restoreProfile, labInnerState,
   type LabState,
 } from "../lib/amara-lab";
+import { criterionQuestions } from "../lib/amara-criteria";
 import { scoreVoiceEntries } from "../lib/companion-voice";
 import { experiment } from "../lib/amara-agency";
 import { advanceShelf, parseShelf, projectView, type Shelf } from "../lib/amara-projects";
@@ -110,7 +111,7 @@ export function createLab(file: string, defaultKey: string, createClient: Client
   let busy = false;
   return async (input: any, signal: AbortSignal, onReviewed?: (text: string) => void) => {
     current ??= load(file);
-    const result = () => ({ ...current!, active: activeEntries(current!) });
+    const result = () => ({ ...current!, active: activeEntries(current!), criteria: criterionQuestions.zh });
     if (input?.action === "read") return result();
     if (input?.action === "projects") {
       const shelf = readProjects();

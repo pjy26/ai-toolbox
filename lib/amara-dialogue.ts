@@ -1,6 +1,7 @@
 import type { ChatMessage } from "./companion-context";
 import type { Entry, LabTurn, Profile } from "./amara-lab";
 import { listeningReply } from "./amara-listening";
+import { counterpoint, pressure } from "./amara-judgment";
 import { limitQuestions, questionDistance, spoken } from "./amara-questions";
 
 export type Dialogue = {
@@ -84,7 +85,8 @@ export function planDialogue(turn: LabTurn, history: ChatMessage[], profile: Pro
   if (invitation.test(text)) return { style:"invited", recent };
   if (brief.test(text)) return { style:"space", recent };
   if (!quiet && !recent && greeting.test(text) && turn.mode !== "invited") return { style:"open", recent };
-  if (turn.project || turn.mode === "resume" || turn.mode === "invited" || task.test(text)
+  if (turn.project || turn.analogy || turn.mode === "resume" || turn.mode === "invited" || task.test(text)
+      || (used.some(e => e.kind === "view") && (counterpoint(user) || pressure(user) === "mixed"))
       || (turn.decision && !["topic","distress"].includes(turn.decision.cause))
       || turn.decision?.action.move === "create") return { style:"answer", recent, quiet };
   const detail = chooseDetail(turn.user);

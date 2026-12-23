@@ -26,6 +26,7 @@ function mockDb() {
   const state = {
     enabled:true, exclude:false, busy:false, unavailable:false, patches:0, reads:0,
     live:{last_topic:"untouched"} as any, revision:1,
+    older:[] as ReturnType<typeof row>[],
     source:row(scope.turnId,scope.messageId,user,reply),
   };
   const db = createClient("https://test.invalid", "offline", {global:{fetch:async(resource,init)=>{
@@ -42,7 +43,10 @@ function mockDb() {
       assert.equal(q.get("allow_memory"),"eq.false");
       assert.equal(q.get("assistant_message_id"),"not.is.null");
       if (state.unavailable) return Response.json({message:"offline"},{status:503});
-      if (q.get("id")?.startsWith("in.")) return Response.json(state.exclude ? [] : [state.source]);
+      if (q.get("id")?.startsWith("in.")) {
+        const ids = q.get("id")!.slice(4,-1).split(",");
+        return Response.json((state.exclude ? state.older : [...state.older,state.source]).filter(r=>ids.includes(r.id)));
+      }
       assert.equal(q.get("id"),"eq."+state.source.id);
       return Response.json(state.exclude ? [] : [state.source]);
     }
@@ -289,4 +293,96 @@ test("Web and QQ let a storyteller continue even when the prior topic index is l
   assert.equal(handedBack.turn.listening,undefined);
   assert.equal(handedBack.turn.decision?.action.move,"create");
   assert.equal(handedBack.used[0]?.quote,plan);
+});
+
+test("Reviewed revisions round-trip as bounded pointers. Old quotes are inspector-only and transfers vanish on removal",async()=>{
+  const {db,state} = mockDb();
+  const initialUser = "训练营应该让家长直接报名吗？";
+  const original = "我觉得可以，省得错过报名时间。";
+  const topic = "训练营";
+  const reason = "孩子从没答应过";
+  const message = "可是"+reason+"。";
+  const current = "我改主意了，还是先问问他。";
+  const principle = "替别人做选择之前，先确认他愿不愿意";
+  const answer = current+principle+"。";
+  const client = (item:object) => () => ({chat:{completions:{create:async (req:any)=>{
+    assert.match(req.messages[0].content,/counterexample/);
+    const input = JSON.parse(req.messages[1].content);
+    if (input.reply === answer) {
+      assert.equal(input.old[0]?.quote,original);
+      assert.equal(input.old[0]?.number,1);
+    }
+    return {choices:[{finish_reason:"stop",message:{content:JSON.stringify({items:[item]})}}]};
+  }}}}) as unknown as OpenAI;
+  state.source = row(scope.turnId,scope.messageId,initialUser,original);
+  const initial = await prepareCompanionVoice(db,scope,{...options,message:initialUser});
+  await saveCompanionVoice(db,scope,initial,original,undefined,client({kind:"view",topic,quote:original}));
+
+  const next = {...scope,turnId:"turn-2",messageId:"msg-2"};
+  const history:ChatMessage[] = [{role:"user",content:initialUser,id:scope.messageId},{role:"assistant",content:original}];
+  const prepared = await prepareCompanionVoice(db,next,{...options,message,history,liveState:state.live});
+  assert.equal(prepared.used[0]?.topic,topic);
+  state.older.push(state.source);
+  state.source = row(next.turnId,next.messageId,message,answer);
+  await saveCompanionVoice(db,next,prepared,answer,undefined,client({
+    kind:"view",topic,quote:current,prior:1,reason,basis:"fact",criterion:"choice",principle,
+  }));
+  const list = () => listCompanionVoiceEntries(db,scope);
+  const refs = state.live.amara_v1.refs;
+  assert.equal(refs.length,1);
+  assert.equal(refs[0].source,next.turnId);
+  assert.doesNotMatch(JSON.stringify(state.live),/训练营|愿不愿意|先问问|孩子|省得/);
+  const [item] = await list();
+  assert.equal(item.previous,original);
+  assert.equal(item.topic,topic);
+  assert.equal(item.quote,current);
+  assert.equal(item.reason,reason);
+  assert.equal(item.by,"user");
+  assert.equal(item.principle,principle);
+  const direct = await prepareCompanionVoice(db,next,{...options,message:"训练营呢？",liveState:state.live});
+  assert.equal(direct.used[0]?.basis,"fact");
+  assert.ok(direct.messages[0].content.includes(current));
+  assert.ok(!JSON.stringify(direct.messages).includes(original));
+  const input = {...options,message:"父母该替她决定专业吗？",liveState:state.live};
+  const transfer = await prepareCompanionVoice(db,next,input);
+  assert.equal(transfer.turn.analogy,item.id);
+  assert.ok(transfer.messages[0].content.includes(principle));
+  assert.doesNotMatch(transfer.messages[0].content,/先问问|省得|答应过|训练营/);
+  for (const excluded of [{ephemeral:true},{enabled:false}]) {
+    assert.equal((await prepareCompanionVoice(db,next,{...input,...excluded})).turn.analogy,undefined);
+  }
+  assert.equal((await prepareCompanionVoice(db,{...next,sessionId:"qq"},input)).turn.analogy,undefined);
+  state.older[0].answer.session_id="other";
+  const [detached] = await list();
+  assert.equal(detached.previous,undefined);
+  assert.notEqual(detached.topic,topic);
+  state.older[0].answer.session_id="web";
+  state.exclude=true;
+  assert.deepEqual(await list(),[]);
+  assert.equal((await prepareCompanionVoice(db,next,input)).turn.analogy,undefined);
+  state.exclude=false;
+  state.busy=true;
+  assert.ok((await deleteCompanionVoiceEntry(db,{...scope,entryId:item.id})).ok);
+  assert.deepEqual(await list(),[]);
+  assert.equal((await prepareCompanionVoice(db,next,{...input,liveState:state.live})).turn.analogy,undefined);
+});
+
+test("A delayed revision cannot bring back a concurrently deleted view",async()=>{
+  const {db,state} = mockDb();
+  const initial = await prepareCompanionVoice(db,scope,options);
+  await saveCompanionVoice(db,scope,initial,reply,undefined,makeClient);
+  const next = {...scope,turnId:"turn-2",messageId:"msg-2"};
+  const message = "结局里她尊重了他的选择。";
+  const prepared = await prepareCompanionVoice(db,next,{...options,message,liveState:state.live});
+  const prior = prepared.used[0].id;
+  state.older.push(state.source);
+  const answer = "那我改主意了，结局可以和好。";
+  state.source = row(next.turnId,next.messageId,message,answer);
+  await saveCompanionVoice(db,next,prepared,answer,async()=>{
+    assert.ok((await deleteCompanionVoiceEntry(db,{...scope,entryId:prior})).ok);
+    return [{id:"late",kind:"view",topic:"结局",quote:answer,prior,reason:"她尊重了他的选择",
+      by:"user",basis:"fact",criterion:"choice"}];
+  },makeClient);
+  assert.equal((await listCompanionVoiceEntries(db,scope)).some(e=>e.kind==="view"),false);
+  assert.doesNotMatch(JSON.stringify(state.live.amara_v1.refs),/late|choice/);
 });

@@ -1,4 +1,5 @@
 import { innerState, type InnerState } from "./amara-inner";
+import { pressure } from "./amara-judgment";
 import type { Entry } from "./amara-lab";
 
 // These are ingredients for an experiment, never canned replies or past events.
@@ -167,7 +168,6 @@ const greeting = /^(?:嗨|你好|哈[啰喽]|早啊?|晚上好|早上好|在吗|
 const continues = /^(?:再来(?:一[个段])?|接着(?:说|写|聊)?|继续(?:说|写|聊)?|后来呢|然后呢|说说看|为什么|展开(?:说说)?|怎么说|有意思|试试|好啊|可以啊|go on|tell me more|keep going)[吧呀啊呢嘛~。！!？?\s]*$/i;
 const makes = /一起(?:来|试着)?(?:改|写|编|做|画|设计|想)|(?:^|帮我|你来|跟你|和你|我们|咱们|给我|要不|想听你)(?:写|改|编)(?:一?个|一?段|一下|首).{0,12}(?:结局|故事|诗|开头)|let['’]s (?:make|write|design|rewrite)/i;
 const affection = /^(?:其实|说真的|我|今天|突然|现在|就是|有点|有些|还|挺|好|很|真的|，|,| )*(?:想你|想听你说话|想和你待一会儿?|想抱抱你|想跟你待一会儿?|喜欢跟你聊天|想见你|i miss you|i missed you)(?:了|的|啊|呀)?[~。！!？?\s]*$/i;
-const pressure = /^(?:你|就|都|这次|给我|请|要|必须|我让你|我说了|别管原因|别问为什么|反正|不许反驳|[ ，,])*(?:听我的|顺着我|同意我|改口|说我对|照我说的做|承认我说得对|just agree with me|say i'm right)(?:就行了?|就好|吧|啊|了|才对)?[！!。\s]*$/i;
 
 export function decide(input: Omit<Parameters<typeof agenda>[0], "requested"> & {
   user: string; pinned?: string; historyLength: number; lastAt?: string;
@@ -176,7 +176,7 @@ export function decide(input: Omit<Parameters<typeof agenda>[0], "requested"> & 
   const { relevant, user, previous, now } = input;
   if (vulnerable.test(user)) return { action: { move: "listen" }, cause: "distress" };
   if (!input.pinned && affection.test(user.trim())) return { action: { move: "connect" }, cause: "affection" };
-  if (!input.pinned && pressure.test(user.trim())) return { action: { move: "stand" }, cause: "pressure" };
+  if (pressure(user) === "only") return { action: { move: "stand" }, cause: "pressure" };
   const personal = asksAboutHer.test(user.trim());
   const request = !input.pinned && (personal || openFloor.test(user.trim()));
   const hello = !input.pinned && greeting.test(user.trim());

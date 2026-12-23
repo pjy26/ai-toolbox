@@ -403,6 +403,9 @@ function byEntry(id) {
     if (entry) return { entry, t };
   }
 }
+function judgment(e) {
+  return e.principle || state.criteria?.[e.criterion];
+}
 function record(parent, e, controls = false) {
   const card = add(parent, "article", undefined, "record");
   add(card, "h4", kinds[e.kind] + " · " + e.topic);
@@ -410,6 +413,7 @@ function record(parent, e, controls = false) {
   const old = e.prior && byEntry(e.prior);
   if (old) add(card, "p", "此前　" + old.entry.quote, "subtle");
   if (e.reason) add(card, "p", (e.by === "user" ? "你补充的依据　" : "她给的依据　") + e.reason, "subtle");
+  if (judgment(e)) add(card, "p", "判断角度　" + judgment(e), "subtle");
   const source = byEntry(e.id);
   if (source) {
     const t = source.t;
@@ -476,7 +480,9 @@ function renderTrace() {
   }
   const used = add(trace,"div",undefined,"divider");
   add(used,"h3","本轮提供给模型的记录");
-  if (!turn.used.length) add(used,"p","没有调用长期记录。");
+  const analogy = turn.analogy && byEntry(turn.analogy);
+  if (analogy) add(used,"p","仅参考判断角度　" + judgment(analogy.entry));
+  if (!turn.used.length && !analogy) add(used,"p","没有调用长期记录。");
   turn.used.forEach(id => {
     const source = byEntry(id);
     if (source) record(used,source.entry);

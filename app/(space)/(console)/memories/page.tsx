@@ -434,6 +434,26 @@ export default function MemoriesPage() {
                                   <span className="text-sm font-semibold text-[#282621]">{item.topic}</span>
                                 </div>
                                 <p className="mt-2 text-base leading-7 text-[#37332d]">“{item.quote}”</p>
+                                {item.kind === "view" && item.reason && (
+                                  <details className="mt-2 break-words text-sm leading-6 text-[#6e574d]">
+                                    <summary className="cursor-pointer">{copy.voiceChange}</summary>
+                                    <dl className="mt-2 space-y-2 border-l-2 border-[#ebe3d8] pl-3">
+                                      {item.previous && (
+                                        <div><dt className="text-xs">{copy.voicePrevious}</dt><dd>“{item.previous}”</dd></div>
+                                      )}
+                                      <div>
+                                        <dt className="text-xs">{item.by === "user" ? copy.voiceEvidenceUser : copy.voiceEvidenceAmara}</dt>
+                                        <dd>“{item.reason}”</dd>
+                                      </div>
+                                      {(item.principle || item.criterion) && (
+                                        <div>
+                                          <dt className="text-xs">{copy.voicePrinciple}</dt>
+                                          <dd>{item.principle || (item.criterion && copy.voiceCriteria[item.criterion])}</dd>
+                                        </div>
+                                      )}
+                                    </dl>
+                                  </details>
+                                )}
                                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-5 text-[#817a70]">
                                   <span>
                                     {item.speaker === "user" ? copy.voiceSpeakerUser : copy.voiceSpeakerAmara}

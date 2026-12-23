@@ -147,7 +147,7 @@ test("A grounded change of view carries its reason, but not a displaced opinion"
   const reason = "她先问了他想去哪";
   const { turn, used } = prepareLabTurn(lab, "这个结局里，"+reason);
   turn.reply = "我觉得可以再试一次。";
-  turn.changes = readChanges(JSON.stringify({items:[{kind:"view",topic:"结局",quote:turn.reply,prior:1,reason}]}), turn, used, activeEntries(lab));
+  turn.changes = readChanges(JSON.stringify({items:[{kind:"view",topic:"结局",quote:turn.reply,prior:1,reason,basis:"fact"}]}), turn, used, activeEntries(lab));
   lab.turns.push(turn);
   lab.session++;
   const after = prepareLabTurn(lab, "还喜欢那个结局吗");

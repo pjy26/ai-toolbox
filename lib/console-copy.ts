@@ -1,3 +1,4 @@
+import { criterionQuestions } from "./amara-criteria";
 import type { Locale } from "@/lib/i18n";
 
 export const consoleCopy = {
@@ -65,6 +66,12 @@ export const consoleCopy = {
       },
       voiceSpeakerUser: "From your words",
       voiceSpeakerAmara: "From Amara’s words",
+      voiceChange: "What changed her mind",
+      voicePrevious: "Earlier view",
+      voiceEvidenceUser: "You added",
+      voiceEvidenceAmara: "Amara noticed",
+      voicePrinciple: "What she considers",
+      voiceCriteria: criterionQuestions.en,
       voiceDeleteTitle: "Remove this chat memory?",
       voiceDeleteBody: "Amara will immediately stop recalling this in future replies.",
       voiceDeleteConfirm: "Remove",
@@ -273,6 +280,12 @@ export const consoleCopy = {
       },
       voiceSpeakerUser: "来自你的原话",
       voiceSpeakerAmara: "来自 Amara 的原话",
+      voiceChange: "她为什么改了主意",
+      voicePrevious: "她原来的看法",
+      voiceEvidenceUser: "你补充的依据",
+      voiceEvidenceAmara: "她注意到的细节",
+      voicePrinciple: "她会考虑",
+      voiceCriteria: criterionQuestions.zh,
       voiceDeleteTitle: "忘记这条对话记忆？",
       voiceDeleteBody: "删除后 Amara 在后续对话中将立即停止引用这条内容，无法恢复。",
       voiceDeleteConfirm: "确认忘记",
