@@ -1,10 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { activeEntries, newLab, prepareLabTurn, readChanges, type Entry } from "../lib/amara-lab";
-import { homeCopy } from "../lib/home-copy";
 import { scoreVoiceEntries } from "../lib/companion-voice";
 
-const scene = homeCopy.zh.scenes.find(s => s.opening.includes("面馆"))!;
+const scene = {
+  opening: "电影最后一幕，让他回那家面馆吧。",
+  answer: "我不同意。好不容易放下了，回去干嘛，再碰见前任一次？",
+  replies: [
+    ["他从小就吃那家面。凭什么分个手，连面都不能吃了？", "……行，这句把我说服了。\n回去吃。加个蛋。前任那桌不用打招呼。"],
+    ["导演说了算，听我的。", "导演，拿职位压我啊？\n你得给我个理由，面馆那场戏我才肯加。"],
+  ],
+};
 const [[evidence, revised], [demand]] = scene.replies;
 const reason = "他从小就吃那家面";
 const update = { kind:"view", prior:1, topic:"面馆", quote:revised, reason, basis:"fact", criterion:"independent" };
