@@ -3,6 +3,7 @@ import { getAuthUser } from "@/lib/auth";
 import { ensureWebChatSession, webChatSessionId } from "@/lib/chat-session";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { createServerAdminClient } from "@/lib/supabase";
+import { readReplyCues } from "@/lib/reply-cue-store";
 import { decodeThreadCursor, encodeThreadCursor, normalizeThreadLimit } from "@/lib/thread-cursor";
 
 export async function GET(req: Request) {
@@ -47,8 +48,11 @@ export async function GET(req: Request) {
     const result = await query.order("created_at", { ascending: false })
       .order("id", { ascending: false }).limit(limit + 1);
     if (result.error || !result.data) throw Error("Thread unavailable");
-    const messages = result.data.slice(0, limit).reverse().map(({ id, role, content, created_at }) => ({
-      id, role, content, created_at,
+    const rows = result.data.slice(0, limit).reverse();
+    const cues = await readReplyCues(admin, user.id, companion.id,
+      rows.filter(row => row.role === "assistant").map(row => row.id));
+    const messages = rows.map(({ id, role, content, created_at }) => ({
+      id, role, content, created_at, cue: role === "assistant" ? cues.get(id) : undefined,
     }));
     let next: string | null = null;
     if (result.data.length > limit) {

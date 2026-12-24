@@ -6,9 +6,9 @@ import {
   resolveCrisisState,
 } from "./safety-policy";
 
-export type ChatMessage = { role: "user" | "assistant"; content: string; created_at?: string; id?: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string; created_at?: string; id?: string; cue?: string };
 type SavedMessage = ChatMessage & { session_id: string };
-type TurnPair = { question: SavedMessage | null; answer: SavedMessage | null };
+type TurnPair = { question: SavedMessage | null; answer: SavedMessage | null; reply_cue?: string | null };
 
 export const HISTORY_TURNS = 15;
 
@@ -41,8 +41,8 @@ export async function loadSessionHistory(admin: any, scope: {
 
   // The old turn_history RPC spans every session. Limit both sides of each
   // completed pair to this session, and don't include failed or excluded turns.
-  const { data, error } = await privacy(admin.from("chat_turns")
-    .select("question:chat_messages!user_message_id(id,session_id,role,content,created_at),answer:chat_messages!assistant_message_id(id,session_id,role,content,created_at)")
+  const pairs = (withCue: boolean) => privacy(admin.from("chat_turns")
+    .select((withCue ? "reply_cue," : "") + "question:chat_messages!user_message_id(id,session_id,role,content,created_at),answer:chat_messages!assistant_message_id(id,session_id,role,content,created_at)")
     .eq("user_id", userId)
     .eq("companion_id", companionId)
     .eq("session_id", sessionId)
@@ -52,13 +52,17 @@ export async function loadSessionHistory(admin: any, scope: {
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(HISTORY_TURNS);
+  let result = await pairs(true);
+  // Rolling upgrades can still serve the same isolated history without cues.
+  if (result.error?.code === "42703" || result.error?.code === "PGRST204") result = await pairs(false);
+  const { data, error } = result;
   if (error || !Array.isArray(data)) throw Error("History unavailable");
 
-  return (data as TurnPair[]).reverse().flatMap(({ question, answer }) => {
+  return (data as TurnPair[]).reverse().flatMap(({ question, answer, reply_cue }) => {
     if (question?.session_id !== sessionId || answer?.session_id !== sessionId ||
         question.role !== "user" || answer.role !== "assistant" ||
         !question.content?.trim() || !answer.content?.trim()) return [];
-    return [question, answer];
+    return [question, reply_cue ? { ...answer, cue: reply_cue } : answer];
   });
 }
 

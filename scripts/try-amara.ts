@@ -82,9 +82,9 @@ export function previewServer(defaultKey = "", createClient = clientForKey, save
         // Let the user read a reviewed answer while the memory index is being
         // extracted. Only the final event acknowledges a durable turn.
         const stream = req.headers.accept === "application/x-ndjson";
-        const data = await lab(input, controller.signal, stream ? (reply) => {
+        const data = await lab(input, controller.signal, stream ? (reply, cue) => {
           res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
-          res.write(JSON.stringify({ reply }) + "\n");
+          res.write(JSON.stringify({ reply, cue }) + "\n");
         } : undefined);
         if (res.headersSent) { res.end(JSON.stringify({ data }) + "\n"); return; }
         return send(200, data);

@@ -32,5 +32,6 @@ export function projectTopic(s: Shelf, user: string, previous?: Action) {
     page.edit && /初稿|草稿|怎么改|改了什么|draft/i.test(user) && "原先的初稿　" + page.draft,
     page.edit?.note, page.final?.note, !c.finished && "下一步　" + nextTask(c),
   ].filter(Boolean).join(" ");
-  return { text, id: c.id, index };
+  const stage = page.final ? "final" : page.edit ? "edit" : "draft";
+  return { text, id: c.id, index, page: { title: page.title, stage } as const };
 }

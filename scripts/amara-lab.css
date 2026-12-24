@@ -92,6 +92,7 @@ footer a:hover,footer button:hover,.aside-bottom button:hover{color:var(--accent
 .speech{display:flex;gap:13px;padding-top:22px;line-height:1.85;font-size:16px}
 .speech img{align-self:flex-start;margin-top:3px}
 .speech p{min-width:0}
+.reply-cue{font-size:.88em;color:#88604d;margin-right:4px}
 .meta{color:var(--muted);margin:7px 0 0 33px;font-size:12px;padding:5px 6px}
 .compare{margin:5px 0 0 38px;color:var(--muted);font-size:13px}
 .compare p{white-space:pre-wrap;overflow-wrap:anywhere;margin-block:7px;border-left:2px solid var(--line);padding-left:12px;font-size:15px}

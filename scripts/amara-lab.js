@@ -105,7 +105,7 @@ async function post(data, signal, onReviewed) {
         const event = JSON.parse(line);
         if (event.error) throw Error(event.error);
         if (event.data) return event.data;
-        if (event.reply) onReviewed(event.reply);
+        if (event.reply) onReviewed(event.reply, event.cue);
       }
     }
   }
@@ -142,13 +142,18 @@ async function action(data, success) {
   } finally { lock(false); }
 }
 
-function showReply(parent, text, pending = false) {
+function fillReply(node, text, cue) {
+  node.replaceChildren();
+  if (cue) add(node, "span", cue, "reply-cue");
+  node.append(text);
+}
+function showReply(parent, text, cue, pending = false) {
   const row = add(parent, "div", undefined, "speech");
   const icon = add(row, "img");
   icon.src = "/logo.svg";
   icon.width = icon.height = 25;
   icon.alt = "Amara";
-  add(row, "p", text, pending ? "pending" : "");
+  fillReply(add(row, "p", undefined, pending ? "pending" : ""), text, cue);
 }
 function renderChat(pending, retry = false) {
   const turns = current();
@@ -164,7 +169,7 @@ function renderChat(pending, retry = false) {
   for (const turn of (retry ? turns.slice(0,-1) : turns)) {
     const box = add(chat, "article", undefined, "exchange");
     add(box, "p", turn.user, "mine");
-    showReply(box, turn.reply);
+    showReply(box, turn.reply, turn.cue);
     const changes = turn.skipped ? "记忆整理失败" : turn.changes.length ? turn.changes.length + " 处变化" : "查看本轮";
     const version = turn.mode === "safety" ? "安全优先" : "v" + turn.version;
     button(box, version + "  ·  " + changes + "  ›", () => {
@@ -175,13 +180,13 @@ function renderChat(pending, retry = false) {
     if (comparison?.id === turn.id) {
       const details = add(box, "details", undefined, "compare");
       add(details, "summary", "对照重答前的回复 · v" + comparison.version);
-      add(details, "p", comparison.reply);
+      fillReply(add(details, "p"), comparison.reply, comparison.cue);
       add(details, "small", "仅本页对照，不参与后续对话。");
     }
   }
   if (pending) {
     add(chat, "p", pending, "mine");
-    showReply(chat, "正在回复…", true);
+    showReply(chat, "正在回复…", undefined, true);
     button(chat, "取消发送", () => requestController?.abort(), "meta").id = "stopSending";
   }
   $("scroll").scrollTop = empty ? 0 : $("scroll").scrollHeight;
@@ -531,15 +536,15 @@ async function send(retry = false) {
     state = await post({
       action:"send", key:key.value.trim(), message:user, retry,
       pinned:retry ? undefined : pinned,
-    }, requestController.signal, reply => {
+    }, requestController.signal, (reply, cue) => {
       const text = $("chat").querySelector(".pending");
-      text.textContent = reply;
+      fillReply(text, reply, cue);
       text.classList.remove("pending");
       $("stopSending").textContent = "正在整理记忆，尚未保存…";
       $("stopSending").disabled = true;
       $("scroll").scrollTop = $("scroll").scrollHeight;
     });
-    if (retry) comparison = { id:state.turns.at(-1).id, version:last.version, reply:last.reply };
+    if (retry) comparison = { id:state.turns.at(-1).id, version:last.version, reply:last.reply, cue:last.cue };
     pinned = null;
     selectedTurn = null;
     paint();
@@ -614,7 +619,7 @@ dialogueForm.onsubmit = async event => {
     if (data.safety) add(result,"p","安全回应优先，跳过日常接话检查。");
     else {
       add(result,"strong",data.reply === candidate ? "保留原回复" : "调整后的回复");
-      add(result,"p",data.reply);
+      fillReply(add(result,"p"),data.reply,data.cue);
       add(result,"div",dialogueNote(data.dialogue));
     }
   } catch (err) {

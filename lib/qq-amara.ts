@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createServerAdminClient } from "@/lib/supabase";
 import { getActiveCompanionId } from "@/lib/companions";
 import { runCompanionTurn } from "@/lib/companion-turn";
-import { readSavedReply } from "@/lib/chat-reply";
+import { readChatReply } from "@/lib/chat-reply";
 import {
   parseAllowedQQOpenIds,
   qqEventTurnId,
@@ -137,6 +137,6 @@ export async function handleQQAmaraMessage(message: QQIncomingMessage): Promise<
     await sendConversationError(message, response);
     return;
   }
-  const reply = await readSavedReply(response, "QQ reply unavailable");
-  await sendQQText(message, reply);
+  const { reply, cue } = await readChatReply(response, "QQ reply unavailable");
+  await sendQQText(message, cue ? cue + reply : reply);
 }

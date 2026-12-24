@@ -64,7 +64,7 @@ export function localProjects(file: string) {
 
 type ClientForKey = (apiKey: string) => OpenAI;
 async function converse(state: LabState, input: any, client: OpenAI, model: string, signal: AbortSignal,
-  projects?: Shelf, onReviewed?: (text: string) => void) {
+  projects?: Shelf, onReviewed?: (text: string, cue?: string) => void) {
   // Work on a private snapshot. The current turn and all its effects survive a failed retry.
   const previous = state.turns.at(-1);
   if (input.retry === true && (!previous || previous.session !== state.session)) throw new LabError(400, "当前没有可重答的消息。");
@@ -85,14 +85,15 @@ async function converse(state: LabState, input: any, client: OpenAI, model: stri
   await review(draft.turn.user, "input");
   const scores = live.length && !pinned && !draft.turn.listening && draft.turn.mode === "normal" && draft.turn.decision?.cause !== "pause" && draft.turn.dialogue?.style !== "space"
     ? await scoreVoiceEntries(user.trim(), live) : undefined;
-  const { messages, turn, used } = scores && Object.keys(scores).length
+  const { messages, turn, used, cueFor } = scores && Object.keys(scores).length
     ? prepareLabTurn(state, user.trim(), pinned, scores, clock) : draft;
   const { text } = await generateCompanionText({ client, model, messages, mode: "stream", signal });
   if (!text.trim()) throw new LabError(502, "没有收到完整回复，请再发一次。");
   turn.reply = finishDialogue(text.trim(), turn, "zh");
   await review(turn.reply, "output");
+  turn.cue = cueFor(turn.reply);
   if (turn.mode !== "safety" && turn.mode !== "paused" && turn.mode !== "stop") {
-    onReviewed?.(turn.reply);
+    onReviewed?.(turn.reply, turn.cue);
     try {
       turn.changes = await extractVoiceChanges(client, model, turn, used, live, AbortSignal.any([signal, AbortSignal.timeout(9_000)]));
     } catch {
@@ -109,7 +110,7 @@ export function createLab(file: string, defaultKey: string, createClient: Client
   // A single local user per OS account. No page key is retained in the state.
   let current: LabState | undefined;
   let busy = false;
-  return async (input: any, signal: AbortSignal, onReviewed?: (text: string) => void) => {
+  return async (input: any, signal: AbortSignal, onReviewed?: (text: string, cue?: string) => void) => {
     current ??= load(file);
     const result = () => ({ ...current!, active: activeEntries(current!), criteria: criterionQuestions.zh });
     if (input?.action === "read") return result();
@@ -130,13 +131,14 @@ export function createLab(file: string, defaultKey: string, createClient: Client
       const { previous, message, candidate } = input;
       if (![previous,message,candidate].every(v => typeof v === "string" && v.length <= 1000)
           || !message.trim() || !candidate.trim()) throw new LabError(400, "请填入你的话和待检查的回复，每项最多 1000 字。");
-      const { turn } = prepareVoiceTurn({
+      const { turn, cueFor } = prepareVoiceTurn({
         locale: "zh", user: message.trim(), profile: current.versions[current.version-1].profile,
         history: previous.trim() ? [{role:"assistant",content:previous.trim()}] : [],
         memory: current.enabled ? { entries:[], focus:[], invited:[] } : null,
       });
       if (turn.mode === "safety") return { safety:true };
-      return { dialogue:turn.dialogue, reply:finishDialogue(candidate.trim(),turn,"zh") };
+      const reply = finishDialogue(candidate.trim(),turn,"zh");
+      return { dialogue:turn.dialogue, reply, cue:cueFor(reply) };
     }
     // Read-only rehearsal. Never call a provider, store a draft or write a turn.
     if (input.action === "inspect") {

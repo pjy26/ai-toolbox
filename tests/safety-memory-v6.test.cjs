@@ -160,7 +160,15 @@ test("Isolated chat persists verbatim, replays once, and never queues a memory j
     const saved = await one("update chat_turns set allow_memory=false where id=$1 and user_id=$2 and companion_id=$3 and session_id=$4 and request_lease=$5 and is_ephemeral=false and assistant_message_id is null returning created_at", [t,u,c,sid,lease]);
     assert.ok(saved.created_at);
     const reply = "  a\n\na\n\nb  ";
-    await db.query("select finish_companion_turn($1,$2,$3)", [t,lease,reply]);
+    const finish = "select finish_companion_turn_with_cue($1,$2,$3,$4)";
+    const cue = "（安静听着）";
+    await assert.rejects(db.query(finish, [t,randomUUID(),reply,cue]));
+    await assert.rejects(db.query(finish, [t,lease,reply,"invalid\ncue"]));
+    assert.equal((await one("select assistant_message_id from chat_turns where id=$1", [t])).assistant_message_id, null);
+    await db.query(finish, [t,lease,reply,cue]);
+    await assert.rejects(db.query(finish, [t,lease,"replacement","（轻声）"]));
+    assert.equal((await one("select reply_cue from chat_turns where id=$1", [t])).reply_cue, cue);
+    assert.equal((await one("select has_function_privilege('authenticated','finish_companion_turn_with_cue(uuid,uuid,text,text)','execute') as ok")).ok, false);
     assert.deepEqual(await one("select job_state,allow_memory,is_ephemeral from chat_turns where id=$1", [t]),
       { job_state: "done", allow_memory: false, is_ephemeral: false });
     const replay = (await one(begin, [t,u,c,sid,randomUUID()])).result;

@@ -1,10 +1,19 @@
-/** A dropped connection before DONE is retryable using the same turn ID. */
 export async function readSavedReply(
   response: Response,
   fallback: string,
   onChunk?: (delta: string, fullText: string) => void,
 ): Promise<string> {
+  return (await readChatReply(response, fallback, onChunk)).reply;
+}
+
+/** A dropped connection before DONE is retryable using the same turn ID. */
+export async function readChatReply(
+  response: Response,
+  fallback: string,
+  onChunk?: (delta: string, fullText: string) => void,
+): Promise<{ reply: string; cue?: string }> {
   let text = "";
+  let cue: string | undefined;
   let sawDone = false;
 
   const parseLine = (line: string) => {
@@ -18,6 +27,7 @@ export async function readSavedReply(
     if (event.error) throw Error(event.error);
     const delta = event.choices?.[0]?.delta?.content || "";
     if (delta) {
+      if (!text && typeof event.cue === "string") cue = event.cue;
       text += delta;
       onChunk?.(delta, text);
     }
@@ -37,14 +47,14 @@ export async function readSavedReply(
         buffer = lines.pop() ?? "";
         for (const line of lines) {
           parseLine(line);
-          if (sawDone && text) return text;
+          if (sawDone && text) return { reply: text, cue };
         }
       }
       buffer += decoder.decode();
       if (buffer) {
         for (const line of buffer.split(/\r?\n/)) {
           parseLine(line);
-          if (sawDone && text) return text;
+          if (sawDone && text) return { reply: text, cue };
         }
       }
     } finally {
@@ -54,10 +64,10 @@ export async function readSavedReply(
     const body = await response.text();
     for (const line of body.split(/\r?\n/)) {
       parseLine(line);
-      if (sawDone && text) return text;
+      if (sawDone && text) return { reply: text, cue };
     }
   }
 
-  if (sawDone && text) return text;
+  if (sawDone && text) return { reply: text, cue };
   throw Error(fallback);
 }

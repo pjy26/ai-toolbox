@@ -7,7 +7,7 @@ import Link from "next/link";
 import { Send, User, Crown, LogOut, ChevronRight, EyeOff, X } from "lucide-react";
 import { formatDate } from "@/components/amara-ui";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
-import { readSavedReply } from "@/lib/chat-reply";
+import { readChatReply } from "@/lib/chat-reply";
 import { recoverPersistedReply } from "@/lib/chat-recovery";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
 import { formatUsd, SUPPORT_EMAIL } from "@/lib/membership-plans";
@@ -23,6 +23,7 @@ import {
 } from "@/lib/chat-timeline";
 
 type Message = ChatTimelineMessage;
+type StoredMessage = Pick<Message, "role" | "content" | "created_at" | "cue"> & { id: string };
 type PendingTurn = {
   fingerprint: string;
   id: string;
@@ -206,7 +207,7 @@ function ChatInner() {
       if (!threadRes.ok) throw new Error("Could not load conversation");
       const threadData = await threadRes.json() as {
         session_id: string;
-        messages: Array<{ id: string; role: "user" | "assistant"; content: string; created_at?: string }>;
+        messages: StoredMessage[];
         has_more: boolean;
         next_before: string | null;
       };
@@ -285,7 +286,7 @@ function ChatInner() {
       );
       if (!response.ok) throw new Error("Could not load earlier messages");
       const data = await response.json() as {
-        messages: Array<{ id: string; role: "user" | "assistant"; content: string; created_at?: string }>;
+        messages: StoredMessage[];
         has_more: boolean;
         next_before: string | null;
       };
@@ -352,13 +353,13 @@ function ChatInner() {
 
     const deliverSavedReply = (
       savedReply: string,
-      meta: { userMessageId?: string; replyId?: string },
+      meta: { userMessageId?: string; replyId?: string; cue?: string },
     ) => {
       setMessages((current) => current.map((message) => {
         if (message.localId === userKey) return { ...message, id: meta.userMessageId };
         if (message.localId === replyKey) {
           return {
-            ...message, id: meta.replyId, content: savedReply, typing: false,
+            ...message, id: meta.replyId, content: savedReply, cue: meta.cue, typing: false,
             created_at: new Date().toISOString(),
           };
         }
@@ -453,9 +454,10 @@ function ChatInner() {
         const problem = await response.json().catch(() => ({})) as { code?: string; error?: string };
         throw Error(localizeServerError(problem, response.status));
       }
-      const savedReply = await readSavedReply(response, chatCopy[requestLocale].networkError);
+      const { reply: savedReply, cue } = await readChatReply(response, chatCopy[requestLocale].networkError);
       if (!isCurrentCompanion(runId, companionId)) return;
       deliverSavedReply(savedReply, {
+        cue,
         userMessageId: response.headers.get("x-user-message-id") || undefined,
         replyId: response.headers.get("x-reply-message-id") || undefined,
       });
@@ -657,8 +659,10 @@ function ChatInner() {
                           animation: msg.animate ? "bubblePop 0.22s cubic-bezier(0.22, 1, 0.36, 1)" : "none",
                         }}
                       >
-                        <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.68]" style={{ letterSpacing: 0.12 }}>
-                          {msg.content}
+                        <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.68] [text-wrap:pretty]" style={{ letterSpacing: 0.12 }}>
+                          {!isUser && msg.cue && (
+                            <span data-reply-cue className="mr-1 text-[13px] text-[#88604D]">{msg.cue}</span>
+                          )}{msg.content}
                         </p>
                       </div>
                     )}

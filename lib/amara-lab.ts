@@ -2,6 +2,7 @@ import { decide, experiment, type Activity, type Decision } from "./amara-agency
 import { analogyKey, analogyScore, counterpoint, criterionOptions, pressure, principleText, revision,
   type Basis, type Criterion } from "./amara-judgment";
 import { innerState, type InnerState } from "./amara-inner";
+import { replyCue } from "./amara-cue";
 import type { Shelf } from "./amara-projects";
 import { projectTopic } from "./amara-project-talk";
 import { listeningGuide, listeningMode, relatedAside, type Listening } from "./amara-listening";
@@ -38,6 +39,7 @@ export type LabTurn = {
   decision?: Decision; seed?: string; inner?: InnerState; listening?: Listening; project?: string;
   dialogue?: Dialogue;
   analogy?: string;
+  cue?: string;
 };
 export type LabState = {
   revision: string; session: number; enabled: boolean;
@@ -257,7 +259,7 @@ export function prepareLabTurn(state: LabState, user: string, pinned?: string, s
   const recent = state.turns.filter(t => t.session === state.session).slice(-HISTORY_TURNS);
   const history = recent.flatMap(t => [
     { role: "user" as const, content: t.user, created_at: t.at },
-    { role: "assistant" as const, content: t.reply, created_at: t.at },
+    { role: "assistant" as const, content: t.reply, created_at: t.at, cue: t.cue },
   ]);
   const last = recent.at(-1);
   const entries = state.enabled ? activeEntries(state) : [];
@@ -287,6 +289,7 @@ export function prepareVoiceTurn({
   };
   let used: Entry[] = [];
   let analogy: Entry | undefined;
+  let page: NonNullable<ReturnType<typeof projectTopic>>["page"] | undefined;
   const messages = buildCompanionMessages({
     locale, message: user, history, now,
     persona: () => {
@@ -332,6 +335,7 @@ export function prepareVoiceTurn({
           if (project) {
             turn.mode = "normal";
             turn.project = project.text;
+            page = project.page;
             turn.decision = { cause: "project", action: { move: "develop", project: project.id, page: project.index } };
             used = [];
           } else if (action.offered) {
@@ -369,7 +373,7 @@ export function prepareVoiceTurn({
       return persona(profile, used, turn, analogy) + (locale === "en" ? "\nSpeak natural, conversational English unless the other person chooses another language. Don't translate or recite this profile." : "");
     },
   });
-  return { messages, turn, used };
+  return { messages, turn, used, cueFor: (reply: string) => replyCue(turn, reply, locale, history, page) };
 }
 
 export const extractionPrompt = [

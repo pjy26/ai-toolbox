@@ -36,5 +36,6 @@
   "migrations/memory_reliability_v8.sql",
   "migrations/companion_pets.sql",
   "migrations/mamo_journey.sql",
-  "migrations/amara_projects.sql"
+  "migrations/amara_projects.sql",
+  "migrations/amara_reply_cues.sql"
 ]

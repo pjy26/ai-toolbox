@@ -15,6 +15,7 @@ import {
 import { generateCompanionText, getCompanionModel } from "@/lib/companion-model";
 import { createPromptDebugRecorder, isPromptDebugEnabled } from "@/lib/prompt-debug";
 import { createCompanionStream } from "@/lib/companion-stream";
+import { persistChatReply, readReplyCues } from "@/lib/reply-cue-store";
 import { recordProductEvent } from "@/lib/product-events";
 import { isValidTimeZone, resolveEffectiveTimeZone } from "@/lib/timezone";
 
@@ -172,7 +173,8 @@ export async function runCompanionTurn({
       ...(ephemeralMode ? { "x-ephemeral-turn": "1" } : {}),
     };
     if (turn.state === "complete") {
-      const chunk = JSON.stringify({ choices: [{ delta: { content: turn.reply } }] });
+      const cues = await readReplyCues(admin, userId, companion_id, [turn.reply_id]);
+      const chunk = JSON.stringify({ cue: cues.get(turn.reply_id), choices: [{ delta: { content: turn.reply } }] });
       return new Response("data: " + chunk + "\n\ndata: [DONE]\n\n", {
         headers: { ...headers, "x-reply-message-id": turn.reply_id },
       });
@@ -230,10 +232,8 @@ export async function runCompanionTurn({
           });
         },
         onPersist: async (assistantFull) => {
-          const { error } = await admin.rpc("finish_companion_turn", {
-            p_id: turnId, p_lease: lease, p_reply: assistantFull,
-          });
-          if (error) throw Error("Reply persistence failed");
+          const cue = voice.cueFor(assistantFull);
+          await persistChatReply(admin, turnId, lease, assistantFull, cue);
           persistedReply = assistantFull;
           await supabase.from("companions").update({ last_active_at: new Date().toISOString() })
             .eq("id", companion_id).eq("user_id", userId);
@@ -242,6 +242,7 @@ export async function runCompanionTurn({
             locale,
           });
           await promptDebug.finish("completed", assistantFull);
+          return { cue };
         },
       });
 

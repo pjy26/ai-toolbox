@@ -219,6 +219,7 @@ test("Reviewed text can arrive before indexing, with one durable final turn and 
   const reader = response.body!.getReader();
   const first = new TextDecoder().decode((await reader.read()).value);
   assert.equal(JSON.parse(first).reply, plan.quote);
+  assert.match(JSON.parse(first).cue, /^（.+）$/);
   assert.equal((await post({ action: "read" })).data.turns.length, 0);
   assert.equal((await post({ action: "new", revision })).status, 409);
   release();
@@ -230,6 +231,8 @@ test("Reviewed text can arrive before indexing, with one durable final turn and 
   }
   const saved = JSON.parse(final).data;
   assert.equal(saved.turns.length, 1);
+  assert.equal(saved.turns[0].cue, JSON.parse(first).cue);
+  assert.equal(saved.turns[0].reply, plan.quote);
   assert.equal(saved.active[0].quote, plan.quote);
   blocked = true;
   const rejected = await send(saved.revision);

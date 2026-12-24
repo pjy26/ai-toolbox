@@ -21,7 +21,7 @@ interface CompanionStreamOptions {
   requestId: string;
   generate: () => Promise<Pick<CompanionGenerationResult, "text">>;
   review: (text: string) => Promise<ContentReview>;
-  onPersist: (text: string) => Promise<void>;
+  onPersist: (text: string) => Promise<void | { cue?: string }>;
   onError?: (reason: string) => Promise<void>;
   heartbeatIntervalMs?: number;
 }
@@ -105,10 +105,13 @@ export function createCompanionStream({
         }
 
         phase = "persist";
-        await onPersist(assistantFull);
+        const saved = await onPersist(assistantFull);
         stopHeartbeat();
         for (let offset = 0; offset < assistantFull.length; offset += 24) {
-          send({ choices: [{ delta: { content: assistantFull.slice(offset, offset + 24) } }] });
+          send({
+            cue: offset === 0 ? saved?.cue : undefined,
+            choices: [{ delta: { content: assistantFull.slice(offset, offset + 24) } }],
+          });
         }
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
