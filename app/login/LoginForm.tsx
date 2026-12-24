@@ -219,20 +219,20 @@ export default function LoginForm() {
     playingRef.current = requestAnimationFrame(step);
   }, [arrive]);
 
+  // Keep the full sequence available by clicking the logo, without blocking sign-in.
   const handleLogoReady = useCallback(() => {
-    play();
-  }, [play]);
+    cancelAnimationFrame(playingRef.current);
+    playingRef.current = 0;
+    motionRef.current?.setState("idle");
+    arrive(6000);
+    arrivedRef.current = true;
+  }, [arrive]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onReducedChange = () => play();
+    const onReducedChange = () => { if (media.matches) handleLogoReady(); };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      cancelAnimationFrame(playingRef.current);
-      playingRef.current = 0;
-      motionRef.current?.setState("idle");
-      arrive(6000);
-      arrivedRef.current = true;
+      if (event.key === "Escape") handleLogoReady();
     };
 
     media.addEventListener("change", onReducedChange);
@@ -243,7 +243,7 @@ export default function LoginForm() {
       media.removeEventListener("change", onReducedChange);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [arrive, clearIdleTimer, play]);
+  }, [clearIdleTimer, handleLogoReady]);
 
   useEffect(() => {
     if (!forgotMode && !accountCreated && arrivedRef.current && flourishRef.current) {
@@ -441,7 +441,6 @@ export default function LoginForm() {
         ref={chromeLeftRef}
         href="/"
         className="amara-login-chrome absolute left-5 top-5 z-20 inline-flex min-h-11 items-center sm:left-8"
-        style={{ opacity: 0 }}
         aria-label="Amara home"
       >
         <AmaraSymbol size={24} decorative />
@@ -449,7 +448,6 @@ export default function LoginForm() {
       <div
         ref={chromeRightRef}
         className="amara-login-chrome absolute right-5 top-4 z-20 sm:right-8"
-        style={{ opacity: 0 }}
       >
         <LocaleToggle />
       </div>
@@ -473,7 +471,7 @@ export default function LoginForm() {
             />
           </button>
 
-          <div ref={bodyRef} className="amara-login-body" style={{ opacity: 0 }}>
+          <div ref={bodyRef} className="amara-login-body">
             {accountCreated ? (
               <div>
                 <h1>{t.login.confirmationTitle}</h1>
@@ -561,7 +559,7 @@ export default function LoginForm() {
                         strokeWidth="1.7"
                         pathLength={1}
                         strokeDasharray="1 1"
-                        strokeDashoffset={1}
+                        strokeDashoffset={0}
                       />
                     </svg>
                   </em>

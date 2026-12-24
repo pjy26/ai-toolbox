@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { MEMBERSHIP_PLANS, membershipPlans, membershipTier } from "../lib/membership-plans";
+import { MEMBERSHIP_PLANS, membershipPlans, membershipTier, isCheckoutPlanId, isMembershipPlanId } from "../lib/membership-plans";
 import { canAccessConsoleFeature, limitImportantPeople } from "../lib/access";
 import { activeMembershipTier } from "../lib/admin-membership";
 
@@ -12,7 +12,15 @@ assert.equal(byId.plus_trial.price, 0.99);
 assert.equal(byId.plus_trial.autoRenew, false);
 assert.equal(byId.premium_monthly.available, false);
 assert.equal(byId.premium_yearly.available, false);
-assert.equal(membershipPlans(false).find((plan) => plan.id === "plus_trial")?.available, false);
+assert.equal(byId.plus_trial.available, false);
+assert.equal(isMembershipPlanId("plus_trial"), true);
+assert.equal(isCheckoutPlanId("plus_trial"), false);
+assert.equal(isCheckoutPlanId("weekly"), false);
+assert.equal(isCheckoutPlanId("unknown"), false);
+assert.deepEqual(membershipPlans().map(plan => plan.id), [
+  "plus_monthly", "plus_yearly", "premium_monthly", "premium_yearly",
+]);
+assert.deepEqual(MEMBERSHIP_PLANS.map(plan => plan.id).filter(isCheckoutPlanId), ["plus_monthly", "plus_yearly"]);
 
 assert.equal(membershipTier("monthly"), "plus");
 assert.equal(membershipTier("weekly"), "plus");
@@ -35,6 +43,7 @@ assert.deepEqual(limitImportantPeople(["A", "B"], "free"), ["A"]);
 assert.deepEqual(limitImportantPeople(["A", "B"], "plus"), ["A", "B"]);
 
 const now = new Date("2026-11-05T00:00:00.000Z");
+assert.equal(activeMembershipTier({ membership_type: "plus_trial", membership_expires_at: "2026-11-06T00:00:00.000Z", manual_membership_type: null, manual_membership_expires_at: null }, now), "plus");
 assert.equal(activeMembershipTier({ membership_type: "plus_monthly", membership_expires_at: "2026-12-01T00:00:00.000Z", manual_membership_type: null, manual_membership_expires_at: null }, now), "plus");
 assert.equal(activeMembershipTier({ membership_type: "plus_trial", membership_expires_at: "2026-11-01T00:00:00.000Z", manual_membership_type: null, manual_membership_expires_at: null }, now), "free");
 assert.equal(activeMembershipTier({ membership_type: "free", membership_expires_at: null, manual_membership_type: "premium_yearly", manual_membership_expires_at: "2027-01-01T00:00:00.000Z" }, now), "premium");

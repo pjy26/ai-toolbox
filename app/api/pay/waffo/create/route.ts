@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createServerAdminClient } from "@/lib/supabase";
 import { getAuthUser } from "@/lib/auth";
-import { MEMBERSHIP_PLANS, isCheckoutPlanId, type CheckoutPlanId } from "@/lib/membership-plans";
+import { MEMBERSHIP_PLANS, isCheckoutPlanId } from "@/lib/membership-plans";
 import { generateOrderNo } from "@/lib/utils";
 import { getWaffoClient, siteUrl, waffoPriceSnapshot, waffoProductId, waffoStoreId } from "@/lib/waffo";
 
@@ -13,18 +13,20 @@ export async function POST(req: Request) {
 
   let body: { planId?: unknown; locale?: unknown };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "Invalid request." }, { status: 400 }); }
-  if (!isCheckoutPlanId(body.planId)) return NextResponse.json({ error: "Unknown membership plan." }, { status: 400 });
-  const planId: CheckoutPlanId = body.planId;
-  const plan = MEMBERSHIP_PLANS.find((item) => item.id === planId)!;
-  if (plan.tier === "premium" || !plan.available) {
-    return NextResponse.json({ error: "Premium subscriptions are not available yet.", code: "PLAN_UNAVAILABLE" }, { status: 409 });
+  const plan = MEMBERSHIP_PLANS.find((item) => item.id === body.planId);
+  if (!plan) return NextResponse.json({ error: "Unknown membership plan." }, { status: 400 });
+  if (!isCheckoutPlanId(plan.id)) {
+    return NextResponse.json({ error: "This plan is not available for purchase.", code: "PLAN_UNAVAILABLE" }, { status: 409 });
   }
+  const planId = plan.id;
   const locale = body.locale === "zh" ? "zh-Hans" : "en";
   // Orders are server-owned; browser roles have read-only access.
   const supabase = createServerAdminClient();
 
   const { data: currentSubscriptions, error: subscriptionError } = await supabase
     .from("orders").select("id").eq("user_id", user.id).eq("provider", "waffo")
+    // One-time receipts can still be marked active after the access period ends.
+    .or("plan_id.is.null,plan_id.neq.plus_trial,current_period_end.gt." + new Date().toISOString())
     .in("subscription_status", ["active", "canceling", "past_due"]).limit(1);
   if (subscriptionError) {
     console.error("Unable to verify current Waffo subscription", subscriptionError.message);
@@ -40,16 +42,6 @@ export async function POST(req: Request) {
     }
   }
 
-  const { data: paidOrders, error: eligibilityError } = await supabase
-    .from("orders").select("id").eq("user_id", user.id).eq("type", "membership").eq("status", "paid").limit(1);
-  if (eligibilityError) {
-    console.error("Unable to verify introductory offer eligibility", eligibilityError.message);
-    return NextResponse.json({ error: "Pricing is temporarily unavailable." }, { status: 503 });
-  }
-  if (planId === "plus_trial" && (paidOrders || []).length > 0) {
-    return NextResponse.json({ error: "The introductory Plus experience has already been used.", code: "TRIAL_INELIGIBLE" }, { status: 409 });
-  }
-
   const orderNo = generateOrderNo();
   const { error: insertError } = await supabase.from("orders").insert({
     user_id: user.id,
@@ -57,7 +49,7 @@ export async function POST(req: Request) {
     type: "membership",
     amount: plan.price,
     membership_months: planId === "plus_monthly" ? 1 : planId === "plus_yearly" ? 12 : null,
-    membership_weeks: planId === "plus_trial" ? 1 : null,
+    membership_weeks: null,
     status: "pending",
     provider: "waffo",
     plan_id: planId,

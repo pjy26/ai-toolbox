@@ -94,10 +94,7 @@ export const dictionaries = {
     pricing: {
       title: "Unlimited conversations. Ongoing memory.",
       subtitle: "Membership includes unlimited chats, saved memories, and Dreams. Prices are in USD.",
-      limitedTime: "Limited time",
       fixedAccess: "Memberships renew automatically at the price shown until canceled. Cancel anytime in the secure customer portal; access continues through the current paid period.",
-      newUserOffer: "New-user launch offer: experience Plus for 7 days for $0.99. One payment, no automatic renewal. Once per account while available.",
-      oncePerAccount: "New users · 7 days of Plus for $0.99 · no renewal",
       recommended: "Most popular",
       weekly: "Weekly",
       monthly: "Monthly",
@@ -214,10 +211,7 @@ export const dictionaries = {
     pricing: {
       title: "不限次数对话，持续保存记忆。",
       subtitle: "会员包含不限次数对话、记忆保存和梦境，价格以美元计。",
-      limitedTime: "限时",
       fixedAccess: "会员将按页面所示价格自动续费，直至取消。你可以随时在安全客户门户退订；取消后仍可使用至当前已付账期结束。",
-      newUserOffer: "新用户限时优惠：$0.99 体验 7 天 Plus，一次性支付，到期不自动续费。优惠可用期间每个账号仅一次。",
-      oncePerAccount: "新用户 · $0.99 体验 7 天 Plus · 不自动续费",
       recommended: "推荐",
       weekly: "周卡",
       monthly: "月卡",

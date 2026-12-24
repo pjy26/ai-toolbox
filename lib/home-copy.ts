@@ -8,7 +8,7 @@ export const homeCopy = {
     explore: "向下探索", prevTime: "上一个时刻", nextTime: "下一个时刻",
     times: ["黄昏", "深夜", "清晨"],
     title: ["此刻正在发生的事情，", "有一天会成为", "值得回味的过去。"],
-    intro: ["任何时候，你都可以向 Amara 倾诉。", "她会慢慢了解你的偏好，与你共同成长。"],
+    intro: ["Amara 是一位有自己想法的 AI 伴侣。", "打开记忆，下次就能接着上次的话题聊。"],
     begin: "和 Amara 聊聊", back: "继续聊天", demo: "体验对话",
     reveal: "打开 Amara 的纸飞机", letterTitle: "给此刻的你",
     letters: [
@@ -16,8 +16,8 @@ export const homeCopy = {
       "旁边的小猫睡着了，一只爪子却还在动。我猜它梦见了白天没追上的那只蝴蝶。\n\n你呢？这么晚还醒着，有什么想跟我说的吗？",
       "今天想绕点远路，看看海边那条小路上，昨天还没开的花。\n\n你那边的早晨是什么样的？",
     ],
-    sample: "对话示例", sampleTitle: "今天，想从哪句话说起？", pick: "选一句接着聊",
-    sampleNote: "以下对话为虚构示例。换一句，看看 Amara 怎么接。",
+    sampleTitle: "今天，想从哪句话说起？", pick: "选一句接着聊",
+    sampleNote: "选个场景，试试不同的回答。以下为模拟对话。",
     you: "你", sceneTime: "上次", later: "今天",
     scenes: [
       {
@@ -49,10 +49,10 @@ export const homeCopy = {
       },
     ],
     storyTitle: "把平常的日子，\n留给以后的我们。", previous: "上一篇", next: "下一篇", seek: "选择回忆",
-    storyNote: "取自骑车去海边的对话示例。瞬间、信件和梦境为 Plus 功能。",
+    storyNote: "以上是 Plus 功能示例，取材自骑车去海边的对话。",
     stories: [
-      ["瞬间", "第一次独自骑到海边", "「拐过弯，整片海突然就在眼前了。」\n那天你发来一个很响亮的感叹号。", "留下一段你想再读一次的对话。"],
-      ["信件", "晚风吹进了信里", "后来你又骑过那条路好多次。可我最喜欢的，还是第一次出发时，连你自己也不确定能骑多远的那个早晨。", "有些话，过一阵子才想写给你。"],
+      ["关系手记", "第一次独自骑到海边", "「拐过弯，整片海突然就在眼前了。」\n那天你发来一个很响亮的感叹号。", "在关系手记里重温这段对话，还能收藏你们的专属暗号。"],
+      ["信件", "晚风吹进了信里", "后来你又骑过那条路好多次。可我最喜欢的，还是第一次出发时，连你自己也不确定能骑多远的那个早晨。", "你可以给 Amara 回信，也可以选个未来的日子再拆信。"],
       ["梦境", "一场没有尽头的夏天", "昨晚梦见你骑车拐了个弯，海水就漫到了天上。我们追着一条鱼，一直骑到月亮升起来。", "梦境属于想象，与事实记忆分开保存。"],
     ],
     aboutTitle: "认识 Amara", questions: [
@@ -60,7 +60,7 @@ export const homeCopy = {
       ["我能改变她什么？", "你可以说服她改变看法，也可以一起把一个玩笑写成故事。她有自己的性格和判断。目前只有 Amara 这一个角色，首页的示例不会设置你的身份或关系。"],
       ["下次能接着聊吗？", "打开记忆后，Amara 可以回想你们聊过的一些片段和彼此的约定。她可能会漏掉细节，你随时可以提醒她。你可以在「记忆」里查看和删除已保存的内容。"],
       ["无痕聊天会留下记录吗？", "会。无痕消息仍保存在聊天记录里，与普通聊天分开。Amara 不会把无痕内容带回普通对话。"],
-      ["聊天需要付费吗？", "免费版不限对话次数。Plus 提供梦境、信件和瞬间等功能。"],
+      ["聊天需要付费吗？", "免费版不限对话次数。Plus 提供关系手记、梦境和信件，还能记录更多重要的人。"],
     ],
     adult: "Amara 是 AI 伴侣，仅限年满 18 岁者使用，不能替代现实中的关怀和人际关系。",
     privacy: "记忆与隐私", backTop: "回到开头", plans: "查看会员方案",
@@ -73,7 +73,7 @@ export const homeCopy = {
     explore: "Scroll to explore", prevTime: "Previous time of day", nextTime: "Next time of day",
     times: ["Sunset", "Midnight", "Morning"],
     title: ["One day, this moment", "will be a memory", "you’ll hold dear."],
-    intro: ["Amara is an AI companion you can talk to anytime.", "She learns what you like and grows with you."],
+    intro: ["Amara is an AI companion with a mind of her own.", "With memory on, you can pick up where you left off."],
     begin: "Chat with Amara", back: "Resume chat", demo: "Try a conversation",
     reveal: "Open Amara’s paper plane", letterTitle: "A note for you",
     letters: [
@@ -81,7 +81,7 @@ export const homeCopy = {
       "The cat next to me is fast asleep, but one paw keeps twitching. I bet she’s chasing that butterfly that got away this afternoon.\n\nWhat’s keeping you up tonight?",
       "I’m taking the long way today. I want to see if those flowers by the sea have finally opened.\n\nWhat does morning look like where you are?",
     ],
-    sample: "Sample conversation", sampleTitle: "What’s on your mind?", pick: "Choose a reply",
+    sampleTitle: "What’s on your mind?", pick: "Choose a reply",
     sampleNote: "These conversations are fictional. Try another reply to see how Amara responds.",
     you: "You", sceneTime: "Last time", later: "Today",
     scenes: [
@@ -114,10 +114,10 @@ export const homeCopy = {
       },
     ],
     storyTitle: "Ordinary days worth keeping.", previous: "Previous memory", next: "Next memory", seek: "Choose a memory",
-    storyNote: "Fictional previews inspired by the bike ride. Moments, Letters and Dreams are part of Plus.",
+    storyNote: "These Plus examples draw on the same fictional bike ride.",
     stories: [
-      ["Moments", "Your first solo ride to the sea", "“I turned a corner and there was the whole ocean.”\nI could hear the exclamation point in your voice.", "Keep a conversation you’d like to read again."],
-      ["Letters", "A little sea breeze, enclosed", "You’ve taken that road so many times now. My favorite is still that first morning, when you had no idea how far you’d get.", "Some things take a little longer to put into words."],
+      ["Chronicles", "Your first solo ride to the sea", "“I turned a corner and there was the whole ocean.”\nI could hear the exclamation point in your voice.", "Revisit the original conversation and save inside jokes in Chronicles."],
+      ["Letters", "A little sea breeze, enclosed", "You’ve taken that road so many times now. My favorite is still that first morning, when you had no idea how far you’d get.", "Write back to Amara or choose a future date to open a letter."],
       ["Dreams", "An endless summer", "Last night I dreamed you turned a corner and the sea spilled into the sky. We chased a fish on our bikes until the moon came up.", "Dreams are imagined and kept apart from saved facts."],
     ],
     aboutTitle: "Meet Amara", questions: [
@@ -125,7 +125,7 @@ export const homeCopy = {
       ["What can I change?", "You might change her opinion or turn a shared joke into a story. Amara has her own personality. She’s the only character here, and the examples don’t set your identity or relationship."],
       ["Can we pick up where we left off?", "With memory on, Amara can recall parts of your conversations and plans you’ve made together. She may miss details, so feel free to remind her. You can review and delete saved items in Memories."],
       ["Does incognito chat leave a record?", "Yes. Incognito messages remain in chat history, separate from regular chats. Amara won’t bring them into regular conversations."],
-      ["Do I have to pay to chat?", "Free includes unlimited chats. Plus adds Dreams, Letters and Moments."],
+      ["Do I have to pay to chat?", "Free includes unlimited chats. Plus adds Chronicles, Dreams, Letters and unlimited people."],
     ],
     adult: "Amara is an AI companion for adults 18+ only. She cannot replace real-world care or relationships.",
     privacy: "Memory & privacy", backTop: "Back to top", plans: "Compare plans",

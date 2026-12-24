@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin";
 import { createServerAdminClient } from "@/lib/supabase";
-import type { CheckoutPlanId } from "@/lib/membership-plans";
 
 export const runtime = "nodejs";
 

@@ -5,70 +5,18 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight,
-  Menu, Play, Plus, X,
+  BookOpen, Mail, Moon, Play, Plus, X,
 } from "lucide-react";
 import { AmaraLogo } from "@/components/amara-brand";
-import { LocaleToggle, useLocale } from "@/components/locale-provider";
+import { SiteHeader } from "@/components/site-header";
+import { useLocale } from "@/components/locale-provider";
 import { Coast, PaperPlane, SceneControls, times } from "@/components/home-scene";
 import { homeCopy, type HomeCopy } from "@/lib/home-copy";
 import s from "./home.module.css";
 
 const moments = [times[2], times[0], times[1]];
-const anchors = ["first", "how-it-works", "dreams"];
+const chapterIcons = [BookOpen, Mail, Moon];
 const policyLinks = ["/privacy", "/terms", "/cancellation", "/content-policy", "/contact"];
-
-function Header({ t, night, signedIn, about }: { t: HomeCopy; night: boolean; signedIn: boolean; about: () => void }) {
-  const [menu, setMenu] = useState(false);
-  const [current, setCurrent] = useState(0);
-  const [scrolled, setScrolled] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 36);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    const sections = anchors.map(id => document.getElementById(id)!);
-    const observe = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) setCurrent(sections.indexOf(entry.target as HTMLElement));
-      }
-    }, { rootMargin: "-47% 0px -47% 0px" });
-    sections.forEach(section => observe.observe(section));
-    return () => {
-      observe.disconnect();
-      window.removeEventListener("scroll", onScroll);
-    };
-  }, []);
-  return (
-    <header className={s.header} data-open={menu} data-scrolled={scrolled} onKeyDown={e => {
-      if (e.key === "Escape" && menu) {
-        setMenu(false);
-        trigger.current?.focus();
-      }
-    }} onBlur={e => {
-      if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false);
-    }}>
-      <Link href="#first" aria-label={t.home} onClick={() => setMenu(false)}>
-        <AmaraLogo theme={night && !scrolled && !menu ? "night" : "day"} height={29} decorative />
-      </Link>
-      <button type="button" className={s.menu} aria-expanded={menu} ref={trigger}
-        aria-controls="navigation" aria-label={t.menu} onClick={() => setMenu(!menu)}>
-        {menu ? <X /> : <Menu />}
-      </button>
-      <nav id="navigation" aria-label={t.nav} onClick={() => setMenu(false)}>
-        {[t.meet, t.talk, t.memories].map((name, i) =>
-          <a href={"#" + anchors[i]} key={i} aria-current={current === i ? "location" : undefined}>{name}</a>)}
-        <button type="button" onClick={about}>{t.about}</button>
-        <Link href="/pricing">{t.price}</Link>
-      </nav>
-      <div className={s.actions}>
-        <LocaleToggle className={s.language} />
-        <Link className={s.login} href={signedIn ? "/app" : "/login?redirect=/app"}>
-          {signedIn ? t.open : t.login}<ArrowUpRight size={16} />
-        </Link>
-      </div>
-    </header>
-  );
-}
 
 function useMotion() {
   const [paused, setPaused] = useState(true);
@@ -178,7 +126,6 @@ function Sample({ t, chat, signedIn }: { t: HomeCopy; chat: string; signedIn: bo
     <section className={s.conversation} id="how-it-works" aria-labelledby="stage-title">
       <div className={s.stage}>
         <div className={s.panel}>
-          <p className={s.eyebrow}>{t.sample}</p>
           <h2 id="stage-title">{t.sampleTitle}</h2>
           <p className={s.caption}>{t.sampleNote}</p>
           <div className={s.tabs} role="group" aria-label={t.sampleTitle}>
@@ -239,10 +186,14 @@ function Stories({ t }: { t: HomeCopy }) {
       <div className={s.storyText}>
         <h2>{t.storyTitle}</h2>
         <div role="group" className={s.chapters} aria-label={t.seek}>
-          {t.stories.map(([name], i) =>
-            <button key={i} onClick={() => setIndex(i)} type="button" aria-pressed={index === i}
-              tabIndex={index === i ? 0 : -1} onKeyDown={e => moveSelection(e, i, setIndex)}
-              aria-controls="excerpt">{name}</button>)}
+          {t.stories.map(([name], i) => {
+            const Icon = chapterIcons[i];
+            return (
+              <button key={i} onClick={() => setIndex(i)} type="button" aria-pressed={index === i}
+                tabIndex={index === i ? 0 : -1} onKeyDown={e => moveSelection(e, i, setIndex)}
+                aria-controls="excerpt"><Icon size={17} strokeWidth={1.6} aria-hidden="true" />{name}</button>
+            );
+          })}
         </div>
         <div className={s.reader} onTouchStart={e => { start.current = e.touches[0].clientX; }}
           onTouchEnd={e => {
@@ -289,7 +240,7 @@ export default function HomePage() {
 
   return (
     <div className={s.page} data-scene={times[index].name} data-paused={motion.paused} lang={locale === "zh" ? "zh-CN" : "en"}>
-      <Header t={t} night={index === 1} signedIn={signedIn} about={openAbout} />
+      <SiteHeader t={t} night={index === 1} signedIn={signedIn} about={openAbout} />
       <main>
         <Introduction t={t} index={index} select={select} chat={chat} signedIn={signedIn} {...motion} />
         <Sample t={t} chat={chat} signedIn={signedIn} />

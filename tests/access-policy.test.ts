@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { freeBenefits, plusBenefits } from "../components/membership-benefits";
 import { isClientProductEventName, isProductEventName } from "../lib/product-events";
 
 const read = (relative: string) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -29,9 +30,12 @@ assert.match(chatPage, /copy\.freePlanNote/);
 const chatCopy = read("../lib/chat-copy.ts");
 assert.doesNotMatch(chatCopy, /30 free messages|30 句|free messages left/);
 assert.match(chatCopy, /freePlanNote/);
-const pricingPage = read("../app/pricing/page.tsx");
-assert.match(pricingPage, /"Unlimited conversations"/);
-assert.match(pricingPage, /"不限次数对话"/);
+assert.ok(freeBenefits.en.some(([title]) => title === "Unlimited conversations"));
+assert.ok(freeBenefits.zh.some(([title]) => title === "不限次数对话"));
+for (const locale of ["en", "zh"] as const) {
+  assert.equal(plusBenefits[locale].length, 4);
+  assert.ok(plusBenefits[locale].every(([title, description]) => title && description));
+}
 
 // 记忆抽取对所有方案开放；重要人物与共同瞬间仍按会员等级限制。
 const extractRoute = read("../lib/memory-worker.ts");

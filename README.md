@@ -11,7 +11,7 @@ Web and QQ chat share Amara's first versioned personality with the local trial. 
 - **Saved content** — Existing profiles, memories, Dreams, Letters and Moments remain accessible. The new conversation index is separate from personal facts and relationship scores.
 - **User control** — Dedicated surfaces for memories, Dreams, account settings, JSON data export, subscription management, and cancellation.
 - **Bilingual experience** — English and Chinese interfaces across the main product and policy pages.
-- **Membership tiers** — Free includes Today, About You, and one important person. Plus unlocks unlimited people, Moments, Dreams, Letters, and multidimensional analysis at $6.99/month or $59.99/year. A $0.99 one-week Plus experience does not renew. Premium is presented as in development and checkout is disabled.
+- **Membership tiers** — Free includes unlimited chat, Today, Memories and one important person. Plus adds unlimited people, Chronicles, Dreams and Letters at $6.99/month or $59.99/year. Premium is a preview only. One-time Plus passes are closed to new purchases. Existing passes keep their original expiry.
 - **Payments** — Plus checkout, signed Waffo webhooks, and automatic membership updates. New product IDs are documented in `.env.example`; apply `migrations/relationship_membership_plans.sql` before launch.
 - **Trust and safety** — Authentication, content-safety checks, privacy policy, terms of service, and clear cancellation information.
 

@@ -1,15 +1,14 @@
 export const SUPPORT_EMAIL = "admin@amarapjy.xyz";
 export const MEMBERSHIP_CURRENCY = "USD" as const;
-export const PLUS_TRIAL_PRICE = 0.99;
-export const WEEKLY_INTRO_PRICE = PLUS_TRIAL_PRICE;
 
 export type MembershipTier = "free" | "plus" | "premium";
-export type CheckoutPlanId = "plus_trial" | "plus_monthly" | "plus_yearly" | "premium_monthly" | "premium_yearly";
+export type CheckoutPlanId = "plus_monthly" | "plus_yearly";
+export type CatalogPlanId = CheckoutPlanId | "plus_trial" | "premium_monthly" | "premium_yearly";
 export type LegacyMembershipPlanId = "weekly" | "monthly" | "yearly";
-export type MembershipPlanId = CheckoutPlanId | LegacyMembershipPlanId;
+export type MembershipPlanId = CatalogPlanId | LegacyMembershipPlanId;
 
 export type MembershipPlan = {
-  id: CheckoutPlanId;
+  id: CatalogPlanId;
   tier: Exclude<MembershipTier, "free">;
   name: string;
   price: number;
@@ -19,21 +18,20 @@ export type MembershipPlan = {
   hint: string;
   available: boolean;
   autoRenew: boolean;
-  offer?: "new_user_plus_trial";
 };
 
 export const MEMBERSHIP_PLANS: MembershipPlan[] = [
   {
+    // Retained for existing receipts, webhooks and manual grants only.
     id: "plus_trial",
     tier: "plus",
     name: "Plus · one-week experience",
-    price: PLUS_TRIAL_PRICE,
+    price: 0.99,
     period: "/ one week",
     popular: false,
     hint: "One week of Plus, with no automatic renewal",
-    available: true,
+    available: false,
     autoRenew: false,
-    offer: "new_user_plus_trial",
   },
   {
     id: "plus_monthly",
@@ -81,12 +79,9 @@ export const MEMBERSHIP_PLANS: MembershipPlan[] = [
   },
 ];
 
-export function membershipPlans(plusTrialEligible: boolean): MembershipPlan[] {
-  return MEMBERSHIP_PLANS.map((plan) =>
-    plan.id === "plus_trial"
-      ? { ...plan, available: plusTrialEligible, offer: plusTrialEligible ? "new_user_plus_trial" as const : undefined }
-      : { ...plan },
-  );
+// Premium is visible for comparison. Retired offers are never published.
+export function membershipPlans(): MembershipPlan[] {
+  return MEMBERSHIP_PLANS.filter((plan) => plan.id !== "plus_trial");
 }
 
 export function membershipTier(membershipType: string | null | undefined): MembershipTier {
@@ -100,7 +95,8 @@ export function isMembershipPlanId(value: unknown): value is MembershipPlanId {
 }
 
 export function isCheckoutPlanId(value: unknown): value is CheckoutPlanId {
-  return MEMBERSHIP_PLANS.some((plan) => plan.id === value);
+  return (value === "plus_monthly" || value === "plus_yearly") &&
+    MEMBERSHIP_PLANS.some((plan) => plan.id === value && plan.available);
 }
 
 export function formatUsd(price: number) {

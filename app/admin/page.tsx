@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, AlertCircle, ArrowLeft, Crown, Gift, LogIn, LogOut, MessageCircle, RefreshCw, Search, ShieldCheck, Users, WalletCards, XCircle } from "lucide-react";
-import type { CheckoutPlanId } from "@/lib/membership-plans";
+import type { CatalogPlanId } from "@/lib/membership-plans";
 
-type PlanId = CheckoutPlanId;
+type PlanId = CatalogPlanId;
 
 type UserSignals = {
   chatReplies: number;

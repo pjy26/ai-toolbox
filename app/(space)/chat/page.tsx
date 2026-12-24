@@ -4,13 +4,15 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, Suspense } f
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Send, User, Crown, LogOut, ChevronRight, EyeOff, X } from "lucide-react";
+import { Send, User, LogOut, ChevronRight, EyeOff, X } from "lucide-react";
 import { formatDate } from "@/components/amara-ui";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { readChatReply } from "@/lib/chat-reply";
 import { recoverPersistedReply } from "@/lib/chat-recovery";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
-import { formatUsd, SUPPORT_EMAIL } from "@/lib/membership-plans";
+import { AmaraSymbol } from "@/components/amara-brand";
+import { MembershipBenefits, plusBenefits } from "@/components/membership-benefits";
+import { formatUsd, isCheckoutPlanId, SUPPORT_EMAIL, type MembershipPlan } from "@/lib/membership-plans";
 import { openWaffoCheckout } from "@/lib/waffo-browser";
 import { useCompanionSpace } from "@/components/companion-space";
 import { trackProductEvent } from "@/lib/product-events";
@@ -47,20 +49,6 @@ interface Quota {
   isMember: boolean;
   membershipType: string | null;
   expiresAt: string | null;
-}
-
-interface Plan {
-  id: string;
-  tier: "plus" | "premium";
-  name: string;
-  price: number;
-  regularPrice?: number;
-  period: string;
-  popular: boolean;
-  hint: string;
-  available: boolean;
-  autoRenew: boolean;
-  offer?: "new_user_plus_trial";
 }
 
 function ChatInner() {
@@ -537,13 +525,10 @@ function ChatInner() {
         <div className="mx-auto grid w-full max-w-[720px] grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-1 sm:gap-3">
           <Link href="/app" aria-label={copy.back} className="flex h-11 w-11 items-center justify-center rounded-full text-2xl text-[#6E685F] no-underline transition duration-200 hover:-translate-y-px hover:bg-[#EEE9E1] hover:text-[#A34F3D] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 active:scale-[0.98] motion-reduce:transform-none">&lsaquo;</Link>
           <div className="flex min-w-0 items-center justify-center gap-2.5">
-            <div className="relative h-9 w-9 shrink-0">
-              <div className="h-9 w-9 rounded-full border border-[#D8C7B7]" style={{ background: "radial-gradient(circle at 35% 35%, #FFFDF8, #E7D6C7)", boxShadow: "0 3px 12px rgba(91,65,47,0.08)" }} />
-              <div className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-[#F8F5EF] bg-[#6F8B5E] motion-reduce:!animate-none" style={{ boxShadow: "0 0 5px rgba(111,139,94,0.25)", animation: "statusPulse 3s ease-in-out infinite" }} />
-            </div>
+            <AmaraSymbol size={32} decorative />
             <div className="min-w-0">
               <div className="text-sm font-medium leading-tight" style={{ letterSpacing: 2.5, color: "#282621" }}>Amara</div>
-              <div className="mt-1 truncate text-[11px] font-light leading-tight transition-colors" style={{ letterSpacing: 1, color: loading ? "#A34F3D" : "#756F66" }}>
+              <div className="mt-1 truncate text-[13px] leading-tight transition-colors" style={{ color: loading ? "#A34F3D" : "#695b51" }}>
                 {loading
                   ? (slowReplyHint === "recovering"
                       ? copy.recoveringReply
@@ -583,6 +568,13 @@ function ChatInner() {
         style={{ overflowAnchor: "none" }}
       >
         <div className="mx-auto w-full max-w-[720px]">
+          {sessionId && !messages.length && !hasMore && !sendError && (
+            <div className="flex min-h-[58dvh] flex-col items-center justify-center text-center">
+              <img alt="" src="/brand/coast-morning.webp" width="360" height="200"
+                className="mb-6 aspect-[1.8] w-4/5 max-w-[340px] rounded-t-full object-cover [mask-image:linear-gradient(black_56%,transparent)]" />
+              <h1 className="font-serif text-2xl text-[#382821] sm:text-3xl">{copy.firstChat}</h1>
+            </div>
+          )}
           {hasMore && (
             <div className="mb-4 flex justify-center">
               <button
@@ -603,7 +595,7 @@ function ChatInner() {
               return (
                 <div key={entry.key} className="my-5 flex items-center gap-4 sm:my-6">
                   <span className="h-px flex-1 bg-[#DED7CC]/70" />
-                  <span className="text-[11px] font-light" style={{ color: "#817A70", letterSpacing: 1.5 }}>{entry.label}</span>
+                  <span className="text-[13px]" style={{ color: "#695b51", letterSpacing: 1.5 }}>{entry.label}</span>
                   <span className="h-px flex-1 bg-[#DED7CC]/70" />
                 </div>
               );
@@ -626,7 +618,7 @@ function ChatInner() {
               <div key={entry.key} className={topGapClass}>
                 {entry.showTime && entry.timeLabel && (
                   <div className={`${afterDate ? "-mt-2 mb-3.5" : "mb-3"} flex justify-center`}>
-                    <span className="rounded-full bg-[#EFEAE2]/85 px-2.5 py-0.5 text-[11px] tabular-nums text-[#8A8277]" style={{ letterSpacing: 0.4 }}>
+                    <span className="rounded-full bg-[#EFEAE2]/85 px-2.5 py-0.5 text-[13px] tabular-nums text-[#695b51]" style={{ letterSpacing: 0.4 }}>
                       {entry.timeLabel}
                     </span>
                   </div>
@@ -636,11 +628,7 @@ function ChatInner() {
                     entry.groupedWithPrevious ? (
                       <div aria-hidden="true" className="h-7 w-7 shrink-0" />
                     ) : (
-                      <div
-                        aria-hidden="true"
-                        className="mt-0.5 h-7 w-7 shrink-0 rounded-full border border-[#D8C7B7]"
-                        style={{ background: "radial-gradient(circle at 35% 35%, #FFFDF8, #E7D6C7)", boxShadow: "0 2px 8px rgba(91,65,47,0.06)" }}
-                      />
+                      <AmaraSymbol size={28} className="mt-1" decorative />
                     )
                   )}
                   <div
@@ -764,7 +752,7 @@ function ChatInner() {
         {writeInParts && <p role="status" className="mx-auto mt-2 max-w-[720px] text-center text-xs text-[#824122]">
           {locale === "zh" ? "回车只换行，点发送后 Amara 才会收到。" : "Enter adds a line. Amara only receives the message when you tap send."}
         </p>}
-        <p className="mx-auto mt-2 w-full max-w-[720px] text-center text-[11px] font-light opacity-75" style={{ color: "#817A70", letterSpacing: 0.3, lineHeight: 1.5 }}>
+        <p className="mx-auto mt-2 w-full max-w-[720px] text-center text-[13px] leading-5 text-[#695b51]">
           {copy.aiDisclosure}
         </p>
       </div>
@@ -879,7 +867,7 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
         <div className="m-4 rounded-2xl p-4" style={{ background: "#FFFDF8", border: "1px solid #E0D7CB" }}>
           <div className="mb-3 flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full" style={{ background: `rgba(${accentRgb}, 0.10)`, border: `1px solid rgba(${accentRgb}, 0.22)` }}>
-              <Crown style={{ width: 18, height: 18, color: accent }} />
+              <AmaraSymbol size={23} decorative />
             </div>
             <div className="min-w-0">
               <div className="text-sm font-medium" style={{ color: "#282621" }}>{copy.membership}</div>
@@ -993,34 +981,31 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
 function Paywall({ onClose }: { onClose: () => void }) {
   const { locale } = useLocale();
   const copy = chatCopy[locale];
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [loadingPlans, setLoadingPlans] = useState(true);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [plans, setPlans] = useState<MembershipPlan[] | null>(null);
+  const [selected, setSelected] = useState("plus_monthly");
   const [isPaying, setIsPaying] = useState(false);
   const [paymentError, setPaymentError] = useState("");
-  const accent = "#A34F3D";
-  const accentRgb = "163, 79, 61";
-  const planNames: Record<string, string> = copy.planNames;
-  const planPeriods: Record<string, string> = locale === "en"
-    ? { plus_trial: "/ one week", plus_monthly: "/ month", plus_yearly: "/ year" }
-    : { plus_trial: "/ 一周", plus_monthly: "/ 月", plus_yearly: "/ 年" };
 
   useEffect(() => {
-    fetch("/api/pricing", { cache: "no-store" })
+    const el = dialog.current!;
+    el.showModal();
+    const controller = new AbortController();
+    fetch("/api/pricing", { cache: "no-store", signal: controller.signal })
       .then((r) => r.json())
       .then((data) => {
-        const available = ((data.plans || []) as Plan[]).filter((plan) => plan.tier === "plus" && plan.available);
+        const available = (data.plans as MembershipPlan[]).filter(plan => plan.available && isCheckoutPlanId(plan.id));
         setPlans(available);
-        if (available.length > 0) {
-          const popular = available.find((plan) => plan.id === "plus_monthly");
-          setSelected((popular || available[0]).id);
-        }
+        setSelected(available[0]?.id || "");
       })
-      .catch(() => {})
-      .finally(() => setLoadingPlans(false));
+      .catch(() => { if (!controller.signal.aborted) setPlans([]); });
+    return () => {
+      controller.abort();
+      el.close();
+    };
   }, []);
 
-  const selectedPlan = plans.find((p) => p.id === selected);
+  const selectedPlan = plans?.find(p => p.id === selected);
   const handleCheckout = async () => {
     if (!selectedPlan || isPaying) return;
     setIsPaying(true);
@@ -1028,86 +1013,60 @@ function Paywall({ onClose }: { onClose: () => void }) {
     void trackProductEvent("checkout_started", { locale, details: { planId: selectedPlan.id } });
     try {
       await openWaffoCheckout(selectedPlan.id, locale);
-    } catch (error) {
+    } catch {
       void trackProductEvent("checkout_failed", { locale, details: { planId: selectedPlan.id, reason: "checkout_request_failed" } });
-      setPaymentError(error instanceof Error ? error.message : copy.paymentError);
+      setPaymentError(copy.paymentError);
       setIsPaying(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overflow-x-hidden p-3 sm:p-4" style={{ background: "rgba(40,38,33,0.35)", backdropFilter: "blur(12px)" }} onClick={onClose} role="dialog" aria-modal="true" aria-label={copy.paywallLoverTitle}>
-      <div className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto overflow-x-hidden rounded-3xl p-5 motion-reduce:!animate-none sm:p-7" style={{ background: "#FFFDF8", border: "1px solid #E0D7CB", boxShadow: "0 24px 80px rgba(40,38,33,0.16)", animation: "paywallIn 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }} onClick={(e) => e.stopPropagation()}>
-        <button type="button" onClick={onClose} aria-label={copy.cancel} className="absolute right-3 top-3 flex min-h-11 min-w-11 items-center justify-center rounded-full text-lg text-[#756F66] transition hover:bg-[#F1ECE4] hover:text-[#A34F3D] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 active:scale-[0.98] motion-reduce:transform-none">&times;</button>
+    <dialog ref={dialog} aria-labelledby="plus-title"
+      onClick={e => { if (e.target === e.currentTarget && !isPaying) onClose(); }}
+      onCancel={e => { e.preventDefault(); if (!isPaying) onClose(); }}
+      className="m-auto max-h-[92dvh] w-[92%] max-w-md overscroll-contain rounded-3xl bg-[#fffdf8] text-[#382821] backdrop:bg-black/35 backdrop:backdrop-blur-sm">
+      <div className="relative p-5 sm:p-7">
+        <button type="button" onClick={onClose} disabled={isPaying} aria-label={copy.cancel}
+          className="absolute right-3 top-3 grid h-11 w-11 place-items-center rounded-full text-[#6e685f] hover:bg-[#f1ece4]">
+          <X size={19} />
+        </button>
+        <h3 id="plus-title" className="flex items-center gap-2 font-serif text-3xl">
+          <AmaraSymbol size={28} decorative />Amara Plus
+        </h3>
+        <p className="mt-3 text-sm leading-6 text-[#695b51]">{copy.paywallLoverBody}</p>
+        <MembershipBenefits items={plusBenefits[locale]}
+          className="my-5 space-y-3 border-y border-[#ded7cc] py-5 text-sm [&_span]:text-[13px] [&_span]:text-[#695b51] [&_svg]:text-[#a44427]" />
 
-        <div className="mb-6 text-center">
-          <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center rounded-full" style={{ background: `rgba(${accentRgb}, 0.1)`, border: `1px solid rgba(${accentRgb}, 0.22)`, color: accent }}>
-            <span className="text-lg">{"\u2665"}</span>
-          </div>
-          <h3 className="px-6 text-lg font-medium leading-relaxed" style={{ color: "#282621" }}>
-            {copy.paywallLoverTitle}
-          </h3>
-          <p className="mt-3 whitespace-pre-line break-words text-sm leading-relaxed" style={{ color: "#6E685F" }}>
-            {copy.paywallLoverBody}
-          </p>
-        </div>
-
-        {loadingPlans ? (
-          <div className="flex justify-center gap-2 py-8" role="status" aria-label={copy.memberLoading}>
-            {[0, 1, 2].map((dot) => (
-              <span key={dot} className="h-2 w-2 rounded-full bg-[#B87964] opacity-40 animate-pulse motion-reduce:!animate-none" style={{ animationDelay: `${dot * 0.24}s`, animationDuration: "1.8s" }} />
-            ))}
-          </div>
-        ) : (
+        {!plans ? (
+          <p role="status" className="py-4 text-center text-sm">{copy.memberLoading}</p>
+        ) : selectedPlan ? (
           <>
-            <div className="mb-5 space-y-2">
-              {plans.map((p) => (
-                <button type="button" key={p.id} onClick={() => setSelected(p.id)} className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-left transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 active:scale-[0.98] motion-reduce:transform-none" style={{
-                  border: selected === p.id ? `1px solid rgba(${accentRgb}, 0.4)` : "1px solid #DED7CC",
-                  background: selected === p.id ? `rgba(${accentRgb}, 0.08)` : "#F8F5EF",
-                }}>
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="break-words text-sm font-medium" style={{ color: "#282621" }}>{planNames[p.id] || p.name}</span>
-                    {p.popular && <span className="rounded-full px-1.5 py-0.5 text-xs" style={{ background: accent, color: "#FFFDF8" }}>{copy.recommended}</span>}
-                  </div>
-                  <span className="text-sm font-semibold" style={{ color: "#282621" }}>
-                    {formatUsd(p.price)}<span className="text-xs font-normal" style={{ color: "#756F66" }}>{planPeriods[p.id] || p.period}</span>
-                    {p.regularPrice && <span className="ml-2 text-xs font-normal line-through" style={{ color: "#817A70" }}>{formatUsd(p.regularPrice)}</span>}
-                  </span>
-                  {p.offer === "new_user_plus_trial" && <span className="w-full text-xs leading-relaxed" style={{ color: accent }}>{copy.newUserOffer}</span>}
+            <div className="mb-4 grid grid-cols-2 gap-2" role="group" aria-label={copy.viewPlans}>
+              {plans.map(p => (
+                <button type="button" key={p.id} aria-pressed={selected === p.id} disabled={isPaying}
+                  onClick={() => { setSelected(p.id); setPaymentError(""); }}
+                  className="rounded-xl border border-[#ded7cc] px-2 py-3 text-sm transition-colors aria-pressed:border-[#a44427] aria-pressed:bg-[#fff1e4] aria-pressed:text-[#8d391d]">
+                  {copy.planNames[p.id]}<strong className="mt-1 block">{formatUsd(p.price)}</strong>
                 </button>
               ))}
             </div>
-
-            {selectedPlan ? (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => void handleCheckout()}
-                  disabled={isPaying}
-                  className="flex min-h-12 w-full items-center justify-center rounded-2xl px-4 py-3 text-center text-sm font-semibold text-white transition duration-200 hover:-translate-y-px hover:bg-[#893F31] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/20 active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 disabled:hover:translate-y-0 motion-reduce:transform-none"
-                  style={{ background: accent, letterSpacing: 1 }}
-                >
-                  {isPaying ? "…" : fillCopy(copy.emailPurchase, { price: formatUsd(selectedPlan.price) })}
-                </button>
-                {paymentError && <p className="mt-3 text-center text-xs leading-relaxed" style={{ color: accent }} role="alert">{paymentError}</p>}
-                <p className="mt-3 break-words text-center text-xs leading-relaxed" style={{ color: "#817A70" }}>
-                  {copy.paymentNote}
-                  <br /><a href={`mailto:${SUPPORT_EMAIL}`} className="inline-flex min-h-11 items-center justify-center underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A34F3D]/30">{copy.support}</a>
-                </p>
-                <Link href="/cancellation" className="mt-1 flex min-h-11 items-center justify-center rounded-lg text-xs font-medium underline underline-offset-4 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15" style={{ color: accent }}>
-                  {copy.cancelMembership}
-                </Link>
-              </div>
-            ) : (
-              <button type="button" onClick={() => setSelected(plans[0]?.id || "")} className="min-h-11 w-full rounded-xl px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#893F31] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/20 active:scale-[0.98] motion-reduce:transform-none" style={{ background: accent }}>
-                {copy.choosePlan}
-              </button>
-            )}
+            <button type="button" onClick={handleCheckout} disabled={isPaying}
+              className="min-h-12 w-full rounded-full bg-[#a44427] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#893f31] disabled:opacity-60">
+              {isPaying ? "…" : fillCopy(copy.emailPurchase, { price: formatUsd(selectedPlan.price) })}
+            </button>
+            {paymentError && <p className="mt-3 text-center text-sm text-[#913a24]" role="alert">{paymentError}</p>}
+            <p className="mt-4 text-center text-[13px] leading-6 text-[#695b51]">{copy.paymentNote}</p>
           </>
+        ) : (
+          <p role="alert" className="text-center text-sm text-[#913a24]">{copy.paymentError}</p>
         )}
+        <div className="flex flex-wrap items-center justify-center gap-x-4 text-[13px] text-[#8d391d] underline underline-offset-4 [&_a]:py-3">
+          <Link href="/pricing">{copy.viewPlans}</Link>
+          <Link href="/cancellation">{copy.cancelMembership}</Link>
+          <a href={`mailto:${SUPPORT_EMAIL}`}>{copy.support}</a>
+        </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 

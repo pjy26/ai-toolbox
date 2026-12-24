@@ -4,12 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useEffect, useState } from "react";
-import { ArrowRight, BookOpen, Check, CloudMoon, Home, LockKeyhole, Mail, Menu, MessageCircle, Network, PawPrint, Settings, Sparkles, UsersRound, X } from "lucide-react";
+import { ArrowRight, BookOpen, CloudMoon, Home, LockKeyhole, Mail, Menu, MessageCircle, Network, PawPrint, Settings, Sparkles, UsersRound, X } from "lucide-react";
 import { PageLoader } from "@/components/amara-ui";
 import { MamoEasterEgg } from "@/components/pet/mamo-easter-egg";
 import { useConsoleQuery } from "@/components/console-query";
 import type { PetResponse } from "@/lib/pet";
-import { AmaraLogo } from "@/components/amara-brand";
+import { MembershipBenefits, plusBenefits } from "@/components/membership-benefits";
+import { AmaraLogo, AmaraSymbol } from "@/components/amara-brand";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { useMembership } from "@/components/membership-provider";
 import { consoleCopy } from "@/lib/console-copy";
@@ -270,18 +271,12 @@ function FeatureLock({ feature }: { feature: Exclude<ConsoleFeature, "today" | "
 
   return (
     <section className="mx-auto max-w-2xl py-8 sm:py-14">
-      <LockKeyhole className="h-7 w-7 text-[#a34f3d]" strokeWidth={1.35} aria-hidden="true" />
+      <AmaraSymbol size={35} decorative />
       <h1 className="mt-5 font-serif text-4xl leading-tight tracking-[-0.03em] sm:text-5xl">{featureCopy.title}</h1>
       <p className="mt-4 font-serif text-xl leading-9 text-[#51483f]">{featureCopy.body}</p>
       <p className="mt-4 text-sm leading-7 text-[#6e685f]">{copy.lockBody}</p>
-      <ul className="mt-7 divide-y divide-[#ded7cc] border-y border-[#ded7cc]">
-        {copy.lockPoints.map((point) => (
-          <li key={point} className="flex items-center gap-3 py-3.5 text-sm text-[#49453e]">
-            <Check className="h-4 w-4 shrink-0 text-[#a34f3d]" />
-            {point}
-          </li>
-        ))}
-      </ul>
+      <MembershipBenefits items={plusBenefits[locale]}
+        className="mt-7 grid gap-6 border-y border-[#ded7cc] py-6 text-sm leading-6 sm:grid-cols-2 [&_span]:text-[#695b51] [&_svg]:text-[#a44427]" />
       <Link href={`/pricing?from=${feature}`} className="mt-8 inline-flex min-h-12 w-full items-center justify-center gap-3 micro-lift rounded-[10px] bg-[#a34f3d] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#893f31] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#a34f3d] sm:w-auto">
         {copy.upgrade}
         <ArrowRight className="h-4 w-4" />
