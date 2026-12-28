@@ -10,7 +10,7 @@ import {
 import { AmaraLogo } from "@/components/amara-brand";
 import { SiteHeader } from "@/components/site-header";
 import { useLocale } from "@/components/locale-provider";
-import { Coast, PaperPlane, SceneControls, times } from "@/components/home-scene";
+import { Coast, PaperPlane, SceneControls, SceneImage, times } from "@/components/home-scene";
 import { homeCopy, type HomeCopy } from "@/lib/home-copy";
 import s from "./home.module.css";
 
@@ -42,11 +42,12 @@ type IntroProps = {
 
 function Introduction({ t, signedIn, chat, paused, toggle, index, select }: IntroProps) {
   const letter = useRef<HTMLDialogElement>(null);
+  const [requested, requestScene] = useState(index);
   const { clock, Icon } = times[index];
 
   return (
     <section className={s.hero} id="first" aria-labelledby="introduction">
-      <Coast index={index} paused={paused} />
+      <Coast index={index} paused={paused} requested={requested} onReady={select} onError={() => requestScene(index)} />
       <PaperPlane label={t.reveal} open={() => letter.current?.showModal()} />
       <div className={s.intro}>
         <h1 id="introduction">
@@ -73,10 +74,10 @@ function Introduction({ t, signedIn, chat, paused, toggle, index, select }: Intr
           <div aria-live="polite" aria-atomic="true">
             <span key={index}><Icon size={21} strokeWidth={1.5}/>{t.times[index]} <time>{clock}</time></span>
           </div>
-          <button type="button" aria-label={t.prevTime} onClick={() => select((index + times.length - 1) % times.length)}>
+          <button type="button" aria-label={t.prevTime} onClick={() => requestScene(i => (i + times.length - 1) % times.length)}>
             <ArrowLeft size={19} strokeWidth={1.6}/>
           </button>
-          <button type="button" aria-label={t.nextTime} onClick={() => select((index + 1) % times.length)}>
+          <button type="button" aria-label={t.nextTime} onClick={() => requestScene(i => (i + 1) % times.length)}>
             <ArrowRight size={19} strokeWidth={1.6}/>
           </button>
         </div>
@@ -141,7 +142,7 @@ function Sample({ t, chat, signedIn }: { t: HomeCopy; chat: string; signedIn: bo
             })}
           </div>
           <figure className={s.photo}>
-            <img key={index} loading="lazy" src={moment.image} alt="" width="600" height="360"/>
+            <SceneImage key={index} loading="lazy" src={moment.image} width="600" height="360" />
             <figcaption><time>{moment.clock}</time><span>{scene.title}</span></figcaption>
           </figure>
         </div>
@@ -175,6 +176,22 @@ function Sample({ t, chat, signedIn }: { t: HomeCopy; chat: string; signedIn: bo
 
 function Stories({ t }: { t: HomeCopy }) {
   const [index, setIndex] = useState(0);
+  const scenery = useRef<HTMLDivElement>(null);
+  const [nearby, setNearby] = useState(false);
+  useEffect(() => {
+    // Native lazy loading still fetches this third-screen image on short displays.
+    if (!("IntersectionObserver" in window)) {
+      setNearby(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setNearby(true);
+      observer.disconnect();
+    }, { rootMargin: "480px 0px" });
+    observer.observe(scenery.current!);
+    return () => observer.disconnect();
+  }, []);
   const start = useRef(0);
   const story = t.stories[index];
   function step(direction: number) {
@@ -182,7 +199,9 @@ function Stories({ t }: { t: HomeCopy }) {
   }
   return (
     <section className={s.stories} id="dreams" aria-label={t.storyTitle}>
-      <div className={s.scenery} aria-hidden="true" />
+      <div className={s.scenery} aria-hidden="true" ref={scenery}>
+        {nearby && <img alt="" src={times[1].image} />}
+      </div>
       <div className={s.storyText}>
         <h2>{t.storyTitle}</h2>
         <div role="group" className={s.chapters} aria-label={t.seek}>

@@ -1,11 +1,18 @@
 import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
+import { createServerAdminClient } from "@/lib/supabase";
 import { getAuthUser, getMembershipStatus } from "@/lib/auth";
 import { DREAM_SELECT } from "@/lib/dream";
 import { countUnreadLetters, type LetterKind, type LetterStatus } from "@/lib/letter";
 import { listMemoryRecords } from "@/lib/memory-records";
+import { listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
+import { dedupeMemoryEntries } from "@/lib/memory-reliability";
 import { getActiveCompanionId } from "@/lib/companions";
-import { resolveHomeTimeZone, selectTodayHomePayload } from "@/lib/today-scope";
+import {
+  resolveHomeTimeZone,
+  selectTodayHomePayload,
+  voiceEntriesToTodayRecords,
+} from "@/lib/today-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -22,15 +29,17 @@ export async function GET(req: Request) {
   let activeCompanionId: string | null;
   let membership: Awaited<ReturnType<typeof getMembershipStatus>>;
   let settingsTimezone: string | null = null;
+  let memoryEnabled = true;
   try {
     const [resolvedId, resolvedMembership, settingsResult] = await Promise.all([
       requestedId || getActiveCompanionId(supabase, user.id),
       getMembershipStatus(user.id),
-      supabase.from("user_settings").select("timezone").eq("user_id", user.id).maybeSingle(),
+      supabase.from("user_settings").select("timezone, memory_enabled").eq("user_id", user.id).maybeSingle(),
     ]);
     activeCompanionId = resolvedId;
     membership = resolvedMembership;
     settingsTimezone = settingsResult.data?.timezone || null;
+    memoryEnabled = !settingsResult.error && settingsResult.data?.memory_enabled !== false;
   } catch {
     return NextResponse.json({ error: "读取角色失败" }, { status: 500 });
   }
@@ -51,7 +60,7 @@ export async function GET(req: Request) {
     });
   }
 
-  const [dreamResult, memoriesResult, eventsResult, lettersResult] = await Promise.all([
+  const [dreamResult, memoriesResult, voiceEntries, eventsResult, lettersResult] = await Promise.all([
     membership.tier === "free"
       ? Promise.resolve({ data: [], error: null })
       : supabase
@@ -67,6 +76,12 @@ export async function GET(req: Request) {
       (records) => ({ data: records, error: null }),
       (error) => ({ data: null, error }),
     ),
+    memoryEnabled
+      ? listCompanionVoiceEntries(createServerAdminClient(), {
+          userId: user.id,
+          companionId: companion.id,
+        }).catch((): VoiceMemoryItem[] => [])
+      : Promise.resolve<VoiceMemoryItem[]>([]),
     membership.tier === "free"
       ? Promise.resolve({ data: [], error: null })
       : supabase
@@ -107,12 +122,25 @@ export async function GET(req: Request) {
     });
   }
 
+  const { voiceMemories, voiceMoments } = voiceEntriesToTodayRecords(voiceEntries, companion.id);
+  const combinedMemories = dedupeMemoryEntries(
+    [...(voiceMemories as any[]), ...(memoriesResult.data || [])],
+    (item) => item.summary || "",
+  );
+  const combinedEvents = membership.tier === "free"
+    ? []
+    : dedupeMemoryEntries(
+        [...(eventsResult.data || []), ...(voiceMoments as any[])],
+        (item) => item.description || "",
+      );
+
   const today = selectTodayHomePayload({
     liveState: companion.live_state,
     lastActiveAt: companion.last_active_at,
     dreams: membership.tier === "free" ? [] : (dreamResult.data || []),
-    memories: memoriesResult.data || [],
-    events: membership.tier === "free" ? [] : (eventsResult.data || []),
+    memories: combinedMemories,
+    events: combinedEvents,
+    voiceEntries,
     timezone,
     now: new Date(),
   });

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Send, User, LogOut, ChevronRight, EyeOff, X } from "lucide-react";
 import { formatDate } from "@/components/amara-ui";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
+import { useMembership } from "@/components/membership-provider";
 import { readChatReply } from "@/lib/chat-reply";
 import { recoverPersistedReply } from "@/lib/chat-recovery";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
@@ -34,6 +35,9 @@ type PendingTurn = {
   locale: "en" | "zh";
 };
 
+const FEEDBACK_HREF = process.env.NEXT_PUBLIC_FEEDBACK_URL?.trim() || "/contact";
+const FEEDBACK_EXTERNAL = /^https?:\/\//i.test(FEEDBACK_HREF);
+
 function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
@@ -52,7 +56,8 @@ interface Quota {
 }
 
 function ChatInner() {
-  const { session } = useSessionContext();
+  const { session, isLoading: sessionLoading } = useSessionContext();
+  const membership = useMembership();
   const { locale, isReady: localeReady } = useLocale();
   const copy = chatCopy[locale];
   const localeRef = useRef(locale);
@@ -60,6 +65,8 @@ function ChatInner() {
   const userId = session?.user.id || null;
   const { profiles, reloadProfiles } = useCompanionSpace();
   const activeProfile = profiles?.companions.find((item) => item.id === profiles.activeCompanionId);
+  // Only creation uses the account locale. Resolving it later must not reset an open thread or draft.
+  const canOpenThread = !!activeProfile || localeReady;
   const params = useSearchParams();
   // The profile table requires a relationship type. It is never sent to the model.
   const role = "lover" as const;
@@ -78,7 +85,6 @@ function ChatInner() {
   const [loading, setLoading] = useState(false);
   const [slowReplyHint, setSlowReplyHint] = useState<"none" | "slow" | "recovering">("none");
   const [initLoading, setInitLoading] = useState(true);
-  const [quota, setQuota] = useState<Quota | null>(null);
   const [showPaywall, setShowPaywall] = useState(false);
   const [showMyDrawer, setShowMyDrawer] = useState(false);
   const [ephemeralMode, setEphemeralMode] = useState(false);
@@ -108,11 +114,10 @@ function ChatInner() {
     setTimeZone(zone);
   }, []);
 
-  // 支付成功回跳：刷新配额 + 显示成功提示（5 秒后自动消失）
+  // Checkout returns in a new document, so MembershipProvider already refreshes the plan.
   useEffect(() => {
     if (params.get("payment") === "success") {
       setShowPaySuccess(true);
-      loadQuota();
       const t = setTimeout(() => setShowPaySuccess(false), 5000);
       return () => clearTimeout(t);
     }
@@ -131,7 +136,7 @@ function ChatInner() {
   ), []);
 
   const init = useCallback(async () => {
-    if (!localeReady) return;
+    if (!canOpenThread) return;
     const runId = ++initRunRef.current;
     const isCurrent = () => initRunRef.current === runId;
     activeSendAbortRef.current?.abort();
@@ -164,10 +169,6 @@ function ChatInner() {
     }
 
     try {
-      const qRes = await fetch("/api/companion/quota");
-      const qData = qRes.ok ? await qRes.json() : null;
-      if (!isCurrent()) return;
-      if (qData) setQuota(qData);
       const c = activeProfile;
 
       if (!c) {
@@ -222,7 +223,7 @@ function ChatInner() {
         setInitLoading(false);
       }
     }
-  }, [userId, localeReady, role, activeProfile, reloadProfiles]);
+  }, [userId, canOpenThread, role, activeProfile, reloadProfiles]);
 
   useEffect(() => {
     void init();
@@ -489,20 +490,8 @@ function ChatInner() {
     }
   }
 
-  const loadQuota = useCallback(async (): Promise<Quota | null> => {
-    try {
-      const r = await fetch("/api/companion/quota");
-      if (!r.ok) return null;
-      const data = await r.json() as Quota;
-      setQuota(data);
-      return data;
-    } catch (error) {
-      console.error("会员状态刷新失败:", error);
-      return null;
-    }
-  }, []);
-
   const timelineEntries = buildChatTimeline(messages, { locale, timeZone });
+  if (sessionLoading) return <ChatLoading />;
   if (!session) {
     return (
       <div className="flex h-screen h-[100dvh] items-center justify-center overflow-hidden px-6" style={{ background: "#F8F5EF" }}>
@@ -758,12 +747,12 @@ function ChatInner() {
       </div>
 
       {/* 付费墙 */}
-      {showPaywall && <Paywall onClose={() => { setShowPaywall(false); loadQuota(); }} />}
+      {showPaywall && <Paywall onClose={() => { setShowPaywall(false); void membership.refresh(); }} />}
 
       {/* "我的" 抽屉 */}
       {showMyDrawer && (
         <MyDrawer
-          quota={quota}
+          quota={membership.loading || membership.error ? null : membership}
           companion={companion}
           onNicknameSaved={(nick) => setCompanion((prev) => (prev ? { ...prev, user_nickname: nick } : prev))}
           onClose={() => setShowMyDrawer(false)}
@@ -960,6 +949,29 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
               {copy.viewPlans}
               <ChevronRight style={{ width: 16, height: 16, opacity: 0.55 }} />
             </button>
+          )}
+          {FEEDBACK_EXTERNAL ? (
+            <a
+              href={FEEDBACK_HREF}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
+              className="flex min-h-11 w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm text-[#49453E] transition hover:bg-[#F1ECE4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/10 active:scale-[0.98] motion-reduce:transform-none"
+              style={{ letterSpacing: 1 }}
+            >
+              {locale === "zh" ? "体验反馈与建议" : "Send Feedback"}
+              <ChevronRight style={{ width: 16, height: 16, opacity: 0.55 }} />
+            </a>
+          ) : (
+            <Link
+              href={FEEDBACK_HREF}
+              onClick={onClose}
+              className="flex min-h-11 w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm text-[#49453E] transition hover:bg-[#F1ECE4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/10 active:scale-[0.98] motion-reduce:transform-none"
+              style={{ letterSpacing: 1 }}
+            >
+              {locale === "zh" ? "体验反馈与建议" : "Send Feedback"}
+              <ChevronRight style={{ width: 16, height: 16, opacity: 0.55 }} />
+            </Link>
           )}
           <button
             type="button"

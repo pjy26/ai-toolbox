@@ -75,7 +75,7 @@ export async function GET() {
 
   const authUsers = authResult.data.users;
   const userIds = authUsers.map((user) => user.id);
-  const [profilesResult, ordersResult, eventsResult] = await Promise.all([
+  const [profilesResult, ordersResult, eventsResult, companionsResult] = await Promise.all([
     userIds.length
       ? supabase.from("profiles").select(
           "id, username, membership_type, membership_expires_at, membership_provider_order_id, membership_auto_renew, manual_membership_type, manual_membership_expires_at, manual_membership_granted_at, manual_membership_reason, created_at, free_messages_used",
@@ -89,6 +89,10 @@ export async function GET() {
       ? supabase.from("product_events")
           .select("id, user_id, companion_id, event_name, locale, metadata, created_at")
           .in("user_id", userIds).order("created_at", { ascending: false }).limit(2000)
+      : Promise.resolve({ data: [], error: null }),
+    // Pointer-only metadata check: live_state.amara_v1.refs stores numeric offsets only (never message text).
+    userIds.length
+      ? supabase.from("companions").select("user_id, live_state").in("user_id", userIds)
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -130,6 +134,21 @@ export async function GET() {
       }
       if (Date.parse(event.created_at) >= recentErrorCutoff) recentErrorUsers.add(event.user_id);
     }
+  }
+  if (!companionsResult.error && Array.isArray(companionsResult.data)) {
+    const voicePointerCounts = new Map<string, number>();
+    for (const row of companionsResult.data as Array<{ user_id: string; live_state?: Record<string, any> | null }>) {
+      const refs = row.live_state?.amara_v1?.refs;
+      if (Array.isArray(refs) && refs.length > 0) {
+        voicePointerCounts.set(row.user_id, (voicePointerCounts.get(row.user_id) || 0) + refs.length);
+      }
+    }
+    voicePointerCounts.forEach((pointerCount, userId) => {
+      const metric = signals.get(userId);
+      if (metric && pointerCount > metric.memoryExtracts) {
+        metric.memoryExtracts = pointerCount;
+      }
+    });
   }
   chatDays.forEach((days, userId) => {
     const metric = signals.get(userId);

@@ -3,6 +3,7 @@ import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { createServerAdminClient } from "@/lib/supabase";
 import { getAuthUser, getMembershipStatus } from "@/lib/auth";
 import { canAccessConsoleFeature, MEMBERSHIP_REQUIRED_CODE } from "@/lib/access";
+import { deleteCompanionVoiceEntry } from "@/lib/companion-voice";
 
 export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<{ id: string }> };
@@ -21,6 +22,30 @@ export async function DELETE(_req: Request, { params }: RouteContext) {
 
   const { id } = await params;
   const supabase = await createRouteHandlerClient();
+  const admin = createServerAdminClient();
+
+  if (id.startsWith("voice:")) {
+    const entryId = id.slice("voice:".length).trim();
+    if (!entryId) return NextResponse.json({ error: "瞬间不存在" }, { status: 404 });
+    const { data: companions, error: compErr } = await supabase
+      .from("companions")
+      .select("id")
+      .eq("user_id", user.id);
+    if (compErr) return NextResponse.json({ error: "读取瞬间失败" }, { status: 500 });
+    for (const row of (companions || []) as Array<{ id: string }>) {
+      const outcome = await deleteCompanionVoiceEntry(admin, {
+        userId: user.id,
+        companionId: row.id,
+        entryId,
+      });
+      if (outcome.ok) return NextResponse.json({ ok: true });
+      if (outcome.status !== 404) {
+        return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+      }
+    }
+    return NextResponse.json({ error: "瞬间不存在" }, { status: 404 });
+  }
+
   const { data: eventRow, error: readError } = await supabase
     .from("relationship_events")
     .select("id, companion_id")
@@ -38,7 +63,6 @@ export async function DELETE(_req: Request, { params }: RouteContext) {
   if (ownerError) return NextResponse.json({ error: "验证归属失败" }, { status: 500 });
   if (!owned) return NextResponse.json({ error: "瞬间不存在" }, { status: 404 });
 
-  const admin = createServerAdminClient();
   const { error: deleteError } = await admin
     .from("relationship_events")
     .delete()

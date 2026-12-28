@@ -27,9 +27,7 @@ export async function GET(req: Request) {
 
   const admin = createServerAdminClient();
   try {
-    const sessionId = raw
-      ? webChatSessionId(user.id, companion.id)
-      : await ensureWebChatSession(admin, user.id, companion.id);
+    const sessionId = webChatSessionId(user.id, companion.id);
 
     // Other sessions can be opened for reference. They never change the active session.
     const page = (archived: boolean) => {
@@ -49,18 +47,21 @@ export async function GET(req: Request) {
       .order("id", { ascending: false }).limit(limit + 1);
     if (result.error || !result.data) throw Error("Thread unavailable");
     const rows = result.data.slice(0, limit).reverse();
-    const cues = await readReplyCues(admin, user.id, companion.id,
-      rows.filter(row => row.role === "assistant").map(row => row.id));
+    // A current message joined to the owned session proves the session already exists.
+    // Only an empty first page needs the idempotent insert before the first send.
+    const [cues, previous] = await Promise.all([
+      readReplyCues(admin, user.id, companion.id,
+        rows.filter(row => row.role === "assistant").map(row => row.id)),
+      !archive && result.data.length <= limit ? page(true).limit(1) : null,
+      !raw && rows.length === 0 ? ensureWebChatSession(admin, user.id, companion.id) : null,
+    ]);
     const messages = rows.map(({ id, role, content, created_at }) => ({
       id, role, content, created_at, cue: role === "assistant" ? cues.get(id) : undefined,
     }));
     let next: string | null = null;
     if (result.data.length > limit) {
       next = (archive ? "archive:" : "") + encodeThreadCursor(messages[0]);
-    } else if (!archive) {
-      const previous = await page(true).limit(1);
-      if (previous.data?.length) next = "archive:";
-    }
+    } else if (previous?.data?.length) next = "archive:";
     return NextResponse.json({
       session_id: sessionId, messages, has_more: Boolean(next), next_before: next,
     });

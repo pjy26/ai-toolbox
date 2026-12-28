@@ -96,6 +96,13 @@ const adminErrorMessages: Record<string, string> = {
   "Membership changed, but the audit record could not be saved": "会员信息已修改，但操作记录保存失败。",
 };
 const planDays: Record<PlanId, number> = { plus_trial: 7, plus_monthly: 30, plus_yearly: 365, premium_monthly: 30, premium_yearly: 365 };
+const grantLabels: Record<PlanId, string> = {
+  plus_trial: "Plus · 7 天",
+  plus_monthly: "Plus · 30 天",
+  plus_yearly: "Plus · 365 天",
+  premium_monthly: "Premium · 30 天",
+  premium_yearly: "Premium · 365 天",
+};
 const grantPlans = Object.keys(planDays) as PlanId[];
 
 function activeUntil(value: string | null | undefined) {
@@ -372,13 +379,13 @@ export default function AdminPage() {
                 </div>
                 {selected.signals.lastError && <div className="mt-4 border border-[#e1b7ae] bg-[#fff4f1] p-3 text-xs text-[#8c392c]"><p className="font-semibold">最近错误：{selected.signals.lastError.code}</p><p className="mt-1">{formatDate(selected.signals.lastError.at, true)}</p></div>}
                 <p className="mt-3 text-xs leading-5 text-[#817a70]">仅展示运行指标，此后台不提供任何对话或记忆正文。</p>
-                <label className="mt-5 block text-xs font-semibold uppercase tracking-wide text-[#716a60]">赠送时长</label>
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  {grantPlans.map((id) => <button key={id} onClick={() => setPlanId(id)} className={`min-h-11 border text-sm font-semibold ${planId === id ? "border-[#9e4837] bg-[#f9ece4] text-[#8d3f30]" : "border-[#d8cfc2]"}`}>{planDays[id]} 天</button>)}
+                <label className="mt-5 block text-xs font-semibold uppercase tracking-wide text-[#716a60]">赠送套餐与时长</label>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {grantPlans.map((id) => <button key={id} onClick={() => setPlanId(id)} className={`min-h-11 border px-2 text-xs font-semibold ${planId === id ? "border-[#9e4837] bg-[#f9ece4] text-[#8d3f30]" : "border-[#d8cfc2]"}`}>{grantLabels[id]}</button>)}
                 </div>
                 <label htmlFor="reason" className="mt-5 block text-xs font-semibold uppercase tracking-wide text-[#716a60]">内部原因</label>
                 <textarea id="reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={3} placeholder="客服补偿、测试、活动推广…" className="mt-2 w-full border border-[#d8cfc2] bg-[#fbf9f5] p-3 text-sm outline-none focus:border-[#9e4837]" />
-                <button disabled={saving} onClick={() => void changeMembership("grant")} className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 bg-[#9e4837] px-4 text-sm font-semibold text-white disabled:opacity-50"><Gift className="h-4 w-4" />{saving ? "正在保存…" : `立即赠送 ${planDays[planId]} 天`}</button>
+                <button disabled={saving} onClick={() => void changeMembership("grant")} className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 bg-[#9e4837] px-4 text-sm font-semibold text-white disabled:opacity-50"><Gift className="h-4 w-4" />{saving ? "正在保存…" : `立即赠送 ${grantLabels[planId]}`}</button>
                 <button disabled={saving || !activeUntil(selected.profile?.manual_membership_expires_at)} onClick={() => void changeMembership("revoke")} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 border border-[#d8cfc2] px-4 text-sm font-semibold disabled:opacity-40"><XCircle className="h-4 w-4" />撤销赠送会员</button>
                 <p className="mt-4 text-xs leading-5 text-[#817a70]">再次赠送将延长当前赠送会员的有效期。这些操作不会创建、取消或修改 Waffo 订阅。</p>
               </>

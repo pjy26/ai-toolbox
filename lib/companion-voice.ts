@@ -323,30 +323,30 @@ function merge(index: Index, row: Source, scope: VoiceScope, turn: LabTurn): Ind
 // Failure here cannot charge the user a second turn or overwrite a newer index.
 export async function saveCompanionVoice(db: any, scope: VoiceScope,
   prepared: Awaited<ReturnType<typeof prepareCompanionVoice>>, reply: string,
-  extract = extractVoiceChanges, makeClient = createCompanionClient) {
+  extract = extractVoiceChanges, makeClient = createCompanionClient): Promise<number> {
   const { memory, turn, used } = prepared;
-  if (!memory || !reply || turn.mode === "safety" || turn.mode === "paused") return;
+  if (!memory || !reply || turn.mode === "safety" || turn.mode === "paused") return 0;
   const { data: row, error } = await sources(db, scope).eq("id", scope.turnId).maybeSingle();
   if (error || !row || !eligible(row, scope.sessionId) || row.user_message_id !== scope.messageId ||
-      row.question.content !== turn.user || row.answer.content !== reply) return;
-  if (!await isMemoryEnabled(db, scope.userId)) return;
+      row.question.content !== turn.user || row.answer.content !== reply) return 0;
+  if (!await isMemoryEnabled(db, scope.userId)) return 0;
   turn.reply = reply;
   if (turn.mode !== "stop") {
     turn.changes = await extract(makeClient(), getCompanionModel(), turn, used, memory.entries, AbortSignal.timeout(9000));
   }
   const action = turn.decision?.action;
   if (!turn.changes.length && !turn.used.length &&
-      (!action || (action.move === "respond" && !action.strand))) return;
+      (!action || (action.move === "respond" && !action.strand))) return 0;
   for (let attempt = 0; attempt < 3; attempt++) {
     const [result, enabled] = await Promise.all([
       db.from("companions").select("live_state,updated_at").eq("user_id", scope.userId).eq("id", scope.companionId).single(),
       isMemoryEnabled(db, scope.userId),
     ]);
-    if (!enabled) return;
+    if (!enabled) return 0;
     if (result.error || !result.data?.updated_at) throw Error("Cannot read companion state");
     const { live_state, updated_at } = result.data;
     const index = indexOfState(live_state);
-    if (index.focus.some(f => f.messageId === scope.messageId) || index.refs.some(p => p.source === row.id)) return;
+    if (index.focus.some(f => f.messageId === scope.messageId) || index.refs.some(p => p.source === row.id)) return 0;
     const next = merge(index, row, scope, turn);
     const saved = await db.from("companions").update({ live_state: { ...live_state, amara_v1: next } })
       .eq("user_id", scope.userId).eq("id", scope.companionId).eq("updated_at", updated_at).select("id");
@@ -362,7 +362,7 @@ export async function saveCompanionVoice(db: any, scope: VoiceScope,
           });
         }).catch(() => undefined);
       }
-      return;
+      return freshEntries.length;
     }
   }
   throw Error("Concurrent update");

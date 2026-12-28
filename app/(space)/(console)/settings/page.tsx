@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
-import { BookOpen, Check, ChevronRight, Loader2, WalletCards } from "lucide-react";
+import { BookOpen, Check, ChevronRight, Loader2, MessageCircle, WalletCards } from "lucide-react";
 import { useMembership } from "@/components/membership-provider";
 import { apiRequest, ErrorState, formatDate, PageLoader } from "@/components/amara-ui";
 import { useLocale } from "@/components/locale-provider";
@@ -13,6 +13,8 @@ import { consoleCopy } from "@/lib/console-copy";
 type Settings = { locale: string; timezone: string; dream_enabled: boolean; proactive_enabled: boolean; memory_enabled: boolean };
 type SettingsResponse = { settings: Settings };
 const fallbackTimezones = ["UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Paris", "Asia/Shanghai", "Asia/Tokyo", "Australia/Sydney"];
+const FEEDBACK_HREF = process.env.NEXT_PUBLIC_FEEDBACK_URL?.trim() || "/contact";
+const FEEDBACK_EXTERNAL = /^https?:\/\//i.test(FEEDBACK_HREF);
 
 export default function SettingsPage() {
   const { session } = useSessionContext();
@@ -167,6 +169,11 @@ export default function SettingsPage() {
               <Link href="/memories" className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><BookOpen className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{copy.viewMemories}</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>
               <button type="button" onClick={() => void exportData()} disabled={exporting} className="flex min-h-16 w-full items-center justify-between gap-4 py-4 text-left text-sm font-medium hover:text-[#923f30] disabled:cursor-wait disabled:opacity-60"><span>{exporting ? copy.exporting : copy.exportData}</span>{exporting ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0" />}</button>
               <Link href="/cancellation" className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><WalletCards className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{copy.cancel}</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>
+              {FEEDBACK_EXTERNAL ? (
+                <a href={FEEDBACK_HREF} target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><MessageCircle className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{locale === "zh" ? "体验反馈与问题回报" : "Send feedback or report an issue"}</span><ChevronRight className="h-4 w-4 shrink-0" /></a>
+              ) : (
+                <Link href={FEEDBACK_HREF} className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><MessageCircle className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{locale === "zh" ? "体验反馈与问题回报" : "Send feedback or report an issue"}</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>
+              )}
             </div>
             <p className="mt-3 text-xs leading-6 text-[#817a70]">{copy.exportBody}</p>
             {exportError && <p role="alert" className="mt-3 text-sm text-[#923f30]">{exportError}</p>}

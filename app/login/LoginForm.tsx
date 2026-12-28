@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { createClientComponentClient } from "@supabase/auth-helpers-nextjs";
 import { AmaraSymbol } from "@/components/amara-brand";
 import { AmaraMotionLogo, type AmaraMotionLogoHandle } from "@/components/amara-motion-logo";
@@ -107,6 +107,15 @@ function LockIcon() {
   );
 }
 
+function InviteKeyIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="8.5" cy="12" r="4.2" />
+      <path d="M12.7 12H20.5M17.5 12v2.8M20.2 12v2.2" />
+    </svg>
+  );
+}
+
 function ArrowIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -123,8 +132,12 @@ function ArrowIcon() {
 }
 
 export default function LoginForm() {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [inviteRequired, setInviteRequired] = useState(false);
+  const [signupClosed, setSignupClosed] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
@@ -132,8 +145,6 @@ export default function LoginForm() {
   const [authDone, setAuthDone] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const router = useRouter();
-  const searchParams = useSearchParams();
   const [supabase] = useState(() => createClientComponentClient());
   const { t, locale } = useLocale();
   const isZh = locale === "zh";
@@ -246,15 +257,39 @@ export default function LoginForm() {
   }, [clearIdleTimer, handleLogoReady]);
 
   useEffect(() => {
+    // The CDN can serve the complete sign-in form. Invitation data stays in the browser.
+    const params = new URLSearchParams(window.location.search);
+    const initialInvite = (params.get("invite") || params.get("code") || "").trim();
+    if (initialInvite) {
+      setInviteCode(initialInvite);
+      setInviteRequired(true);
+      setIsSignUp(true);
+    }
+    const controller = new AbortController();
+    fetch("/api/auth/signup", { cache: "no-store", signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const status = (await res.json()) as { inviteRequired?: boolean; closed?: boolean };
+        if (typeof status.inviteRequired === "boolean") {
+          setInviteRequired(status.inviteRequired || Boolean(initialInvite));
+        }
+        if (typeof status.closed === "boolean") setSignupClosed(status.closed);
+      })
+      .catch(() => { /* Non-blocking beta status probe. */ });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
     if (!forgotMode && !accountCreated && arrivedRef.current && flourishRef.current) {
       flourishRef.current.style.strokeDashoffset = "0";
     }
   }, [forgotMode, accountCreated]);
 
   const goToDestination = useCallback(() => {
+    const searchParams = new URLSearchParams(window.location.search);
     router.replace(getSafeRedirect(searchParams.get("redirectTo") || searchParams.get("redirect")));
     router.refresh();
-  }, [router, searchParams]);
+  }, [router]);
 
   useEffect(() => {
     if (!authDone) return;
@@ -335,7 +370,13 @@ export default function LoginForm() {
     }
   }, [arrive, pulseState]);
 
-  const translateError = (message: string) => {
+  const translateError = (message: string, code?: string) => {
+    if (code === "INVALID_INVITE_CODE") return t.login.invalidInviteCode;
+    if (code === "BETA_CAPACITY_REACHED") return t.login.betaCapacityReached;
+    if (code === "BETA_GATE_UNAVAILABLE") return t.login.betaGateUnavailable;
+    if (code === "ALREADY_REGISTERED") return t.login.alreadyRegistered;
+    if (code === "INVALID_EMAIL") return t.login.invalidEmail;
+    if (code === "INVALID_PASSWORD") return t.login.passwordRequirements;
     const normalized = message.toLowerCase();
     if (normalized.includes("already registered") || normalized.includes("already been registered")) {
       return t.login.alreadyRegistered;
@@ -378,26 +419,48 @@ export default function LoginForm() {
 
     if (isSignUp) {
       const authEmail = email.trim();
-      const { data, error: authError } = await supabase.auth.signUp({
-        email: authEmail,
-        password,
-        options: {
-          data: { username: authEmail.split("@")[0] },
-        },
-      });
+      try {
+        const res = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: authEmail,
+            password,
+            inviteCode: inviteCode.trim(),
+          }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          confirmed?: boolean;
+          error?: string;
+          code?: string;
+        };
 
-      if (authError) {
-        setError(translateError(authError.message));
-        setLoading(false);
-        return;
-      }
+        if (!res.ok || !payload.ok) {
+          if (payload.code === "BETA_CAPACITY_REACHED") setSignupClosed(true);
+          if (payload.code === "INVALID_INVITE_CODE") setInviteRequired(true);
+          setError(translateError(payload.error || t.login.loginError, payload.code));
+          setLoading(false);
+          return;
+        }
 
-      if (data.session) {
-        setAuthDone(true);
-      } else {
+        if (payload.confirmed) {
+          const { data: signedIn, error: signInError } = await supabase.auth.signInWithPassword({
+            email: authEmail,
+            password,
+          });
+          if (!signInError && signedIn.session) {
+            setAuthDone(true);
+            return;
+          }
+        }
+
         setAccountCreated(true);
         setLoading(false);
         pulseState("welcome", 550);
+      } catch {
+        setError(t.login.loginError);
+        setLoading(false);
       }
       return;
     }
@@ -605,9 +668,38 @@ export default function LoginForm() {
                     />
                   </label>
 
+                  {isSignUp && (inviteRequired || Boolean(inviteCode)) && (
+                    <label className="amara-login-field">
+                      <InviteKeyIcon />
+                      <input
+                        type="text"
+                        aria-label={t.login.inviteCode}
+                        placeholder={t.login.inviteCode}
+                        value={inviteCode}
+                        onFocus={(event) => lookAtInput(event.currentTarget, true)}
+                        onClick={(event) => lookAtInput(event.currentTarget)}
+                        onKeyUp={(event) => lookAtInput(event.currentTarget)}
+                        onChange={(event) => {
+                          setInviteCode(event.target.value);
+                          lookAtInput(event.currentTarget);
+                        }}
+                        onBlur={handleFieldBlur}
+                        required={inviteRequired}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </label>
+                  )}
+
+                  {isSignUp && signupClosed && !error && (
+                    <p role="status" className="mt-2 text-left text-sm text-[#9e4323]">
+                      {t.login.betaCapacityReached}
+                    </p>
+                  )}
+
                   {error && <p role="alert" className="mt-2 text-left text-sm text-[#9e4323]">{error}</p>}
 
-                  <button type="submit" disabled={loading} className="amara-login-action">
+                  <button type="submit" disabled={loading || (isSignUp && signupClosed)} className="amara-login-action">
                     <span>{loading ? (isSignUp ? t.login.creatingAccount : t.login.signingIn) : copy.submit}</span>
                     <ArrowIcon />
                   </button>

@@ -93,6 +93,47 @@ export function summarizeLetterMaterial(
   };
 }
 
+/**
+ * In v3 chat (`allow_memory = false`), `companions.relationship_stage` remains at its
+ * initial default (5) and `relationship_state` is null because legacy per-turn stage
+ * scoring is retired. Derive an effective stage from verified user chat engagement
+ * (message count, substantive messages >= 8 chars, and distinct chat days) without
+ * overriding an explicit higher legacy score or an active Knapp state.
+ */
+export function deriveEffectiveLetterStage({
+  storedStage,
+  relationshipState,
+  userMessages,
+}: {
+  storedStage: number | null | undefined;
+  relationshipState?: KnappRelationshipState | null;
+  userMessages: Array<{ content: string; created_at?: string | null }>;
+}): number {
+  const base = typeof storedStage === "number" && Number.isFinite(storedStage) ? storedStage : 5;
+  if (relationshipState) return base;
+
+  let total = 0;
+  let substantive = 0;
+  const days = new Set<string>();
+  for (const msg of userMessages) {
+    if (typeof msg.content !== "string" || !msg.content.trim()) continue;
+    total += 1;
+    if (isSubstantiveUserMessage(msg.content)) substantive += 1;
+    if (typeof msg.created_at === "string" && msg.created_at.length >= 10) {
+      days.add(msg.created_at.slice(0, 10));
+    }
+  }
+  const activeDays = Math.max(days.size, total > 0 ? 1 : 0);
+
+  let derived = 5;
+  if (total >= 30 && substantive >= 12 && activeDays >= 7) derived = 85;
+  else if (total >= 18 && substantive >= 8 && activeDays >= 4) derived = 60;
+  else if (total >= 10 && substantive >= 4 && activeDays >= 2) derived = 35;
+  else if (total >= 4 && substantive >= 2) derived = 15;
+
+  return Math.min(100, Math.max(base, derived));
+}
+
 export function evaluateLetterMaterial(
   milestone: LetterMilestoneConfig,
   relationshipStage: number,

@@ -1,19 +1,40 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import { Moon, Pause, Play, Sun, Sunset } from "lucide-react";
 import { createBreeze } from "@/lib/coast-breeze";
 import type { HomeCopy } from "@/lib/home-copy";
+import sunset from "@/public/brand/tide-sunset.avif";
 import s from "@/app/home.module.css";
 
 export const times = [
-  { name: "sunset", clock: "18:36", image: "/brand/coast-sunset.webp", Icon: Sunset },
-  { name: "midnight", clock: "23:47", image: "/brand/coast-midnight.webp", Icon: Moon },
-  { name: "morning", clock: "07:18", image: "/brand/coast-morning.webp", Icon: Sun },
+  { name: "sunset", clock: "18:36", image: "/brand/tide-sunset.webp", Icon: Sunset },
+  { name: "midnight", clock: "23:47", image: "/brand/tide-midnight.webp", Icon: Moon },
+  { name: "morning", clock: "07:18", image: "/brand/tide-morning.webp", Icon: Sun },
 ] as const;
 
-export function Coast({ index, paused }: { index: number; paused: boolean }) {
+// Both the hero and the sample use the same browser-selected resource.
+export function SceneImage({ src, ...props }: ComponentPropsWithoutRef<"img">) {
+  return (
+    <picture>
+      {src === times[0].image && <source type="image/avif" srcSet={sunset.src} />}
+      <img {...props} alt="" src={src} />
+    </picture>
+  );
+}
+
+export function Coast({ index, paused, requested, onReady, onError }: {
+  index: number;
+  paused: boolean;
+  requested: number;
+  onReady: (i: number) => void;
+  onError: () => void;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [loaded, setLoaded] = useState([0]);
+  useEffect(() => {
+    if (loaded.includes(requested)) onReady(requested);
+  }, [loaded, requested, onReady]);
   const active = useRef(index);
   useEffect(() => { active.current = index; }, [index]);
 
@@ -60,9 +81,13 @@ export function Coast({ index, paused }: { index: number; paused: boolean }) {
 
   return (
     <div className={s.landscape} aria-hidden="true">
-      {times.map(({ name, image }, i) =>
-        <img key={name} alt="" src={image} fetchPriority={i ? "low" : "high"} data-active={index === i} />
-      )}
+      <link rel="preload" as="image" type="image/avif" href={sunset.src} fetchPriority="high" />
+      {times.map(({ name, image }, i) => (
+        <SceneImage key={name} data-active={index === i} fetchPriority="high"
+          src={i === requested || loaded.includes(i) ? image : undefined}
+          onError={() => { if (i === requested) onError(); }}
+          onLoad={() => { if (!loaded.includes(i)) setLoaded(previous => [...previous, i]); }} />
+      ))}
       <canvas ref={canvas} width="1672" height="941"/>
       <i className={s.shootingStar}/>
     </div>

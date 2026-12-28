@@ -8,12 +8,14 @@ import { PwaRegister } from "@/components/pwa-register";
 
 const inter = Inter({
   subsets: ["latin"],
+  preload: false,
   variable: "--font-inter",
   display: "swap",
 });
 
 const newsreader = Newsreader({
   subsets: ["latin"],
+  preload: false,
   style: ["normal", "italic"],
   variable: "--font-newsreader",
   display: "swap",

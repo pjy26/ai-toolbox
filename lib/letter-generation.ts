@@ -14,9 +14,11 @@ import { conversationTimeBlock } from "@/lib/conversation-context";
 import { isEphemeralMoodOrMetaFact } from "@/lib/memory-metabolism";
 import { isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
 import { normalizeTimeZone } from "@/lib/timezone";
+import { listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
 import type { LetterKind } from "@/lib/letter";
 import {
   ANNIVERSARY_MILESTONES,
+  deriveEffectiveLetterStage,
   evaluateLetterMaterial,
   evaluateUrgentCareEligibility,
   getLetterMilestone,
@@ -35,6 +37,7 @@ export const LETTER_PROMPT_VERSION = "letter-v3";
 const MESSAGE_LIMIT = 120;
 const AUTO_SCAN_LIMIT = 200;
 const LETTER_TIME_BUDGET_MS = 45_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type AdminClient = ReturnType<typeof createServerAdminClient>;
 
@@ -295,8 +298,16 @@ async function loadCompanionLetterContext(
       })()
     : Promise.resolve({ data: [], error: null });
 
-  const [memoriesResult, eventsResult, countResult, previous, shelf] = await Promise.all([
+  const voiceMemoriesPromise = memoryEnabled
+    ? listCompanionVoiceEntries(admin, {
+        userId: companion.user_id,
+        companionId: companion.id,
+      }).catch((): VoiceMemoryItem[] => [])
+    : Promise.resolve<VoiceMemoryItem[]>([]);
+
+  const [memoriesResult, voiceEntries, eventsResult, countResult, previous, shelf] = await Promise.all([
     memoriesPromise,
+    voiceMemoriesPromise,
     admin
       .from("relationship_events")
       .select("id, description")
@@ -316,25 +327,39 @@ async function loadCompanionLetterContext(
   if (memoriesResult.error) throw new Error(`Could not read letter memories: ${memoriesResult.error.message}`);
   if (eventsResult.error) throw new Error(`Could not read letter events: ${eventsResult.error.message}`);
 
+  const summaryCandidates = (memoriesResult.data || [])
+    .filter(
+      (m: any) =>
+        (!m.lifecycle_state || m.lifecycle_state === "active") &&
+        isUserScopedMemoryText(m.summary) &&
+        !isEphemeralMoodOrMetaFact(m.summary) &&
+        !isExpiredTransientMemory(m.summary, m.effective_at || m.updated_at || m.created_at, now, undefined, {
+          eventDate: m.event_date,
+          validUntil: m.valid_until,
+        }),
+    )
+    .map((m: any) => ({
+      id: m.id,
+      text: m.summary,
+      importance: m.importance,
+      updated_at: m.updated_at,
+      created_at: m.created_at,
+    }));
+
+  // Include v3 shared voice memories with UUID identifiers so letters.source_memory_ids (uuid[]) stays valid.
+  const seenMemoryIds = new Set<string>(summaryCandidates.map((m: { id: string }) => m.id));
+  const voiceCandidates = voiceEntries
+    .filter((entry) => entry.kind === "shared" && UUID_RE.test(entry.id) && !seenMemoryIds.has(entry.id))
+    .map((entry) => ({
+      id: entry.id,
+      text: entry.quote,
+      importance: 4,
+      updated_at: entry.at,
+      created_at: entry.at,
+    }));
+
   const memorySplit = selectLongTermCallbackMemories(
-    (memoriesResult.data || [])
-      .filter(
-        (m: any) =>
-          (!m.lifecycle_state || m.lifecycle_state === "active") &&
-          isUserScopedMemoryText(m.summary) &&
-          !isEphemeralMoodOrMetaFact(m.summary) &&
-          !isExpiredTransientMemory(m.summary, m.effective_at || m.updated_at || m.created_at, now, undefined, {
-            eventDate: m.event_date,
-            validUntil: m.valid_until,
-          }),
-      )
-      .map((m: any) => ({
-        id: m.id,
-        text: m.summary,
-        importance: m.importance,
-        updated_at: m.updated_at,
-        created_at: m.created_at,
-      })),
+    [...summaryCandidates, ...voiceCandidates],
     now,
   );
   const events = (eventsResult.data || []).map((event: any) => ({ id: event.id, text: event.description }));
@@ -421,7 +446,6 @@ export async function generateLetterForCompanion(
   const timezone = normalizeTimeZone(settingsResult.data?.timezone);
   const currentTime = conversationTimeBlock(now, timezone, locale);
   const memoryEnabled = settingsResult.data?.memory_enabled ?? true;
-  const relationshipStage = companion.relationship_stage ?? 5;
   const relationshipState = companion.relationship_state
     ? resolveKnappRelationshipState(companion)
     : null;
@@ -434,13 +458,24 @@ export async function generateLetterForCompanion(
     return { status: "skipped", reason: "insufficient_user_messages" };
   }
 
+  const relationshipStage = deriveEffectiveLetterStage({
+    storedStage: companion.relationship_stage,
+    relationshipState,
+    userMessages: ctx.messages.filter((m) => m.role === "user"),
+  });
+
   const totalMemoryCount = ctx.memories.length + ctx.longTermCallbacks.length;
   const material = summarizeLetterMaterial(ctx.messages, totalMemoryCount, ctx.events.length);
   if (milestone) {
     const materialGate = evaluateLetterMaterial(milestone, relationshipStage, material, daysTogether, relationshipState);
     if (!materialGate.eligible) return { status: "skipped", reason: materialGate.reason };
-  } else if (isUrgentCare && material.substantiveUserMessageCount < 4) {
-    return { status: "skipped", reason: "insufficient_substantive_material" };
+  } else if (isUrgentCare) {
+    if (material.substantiveUserMessageCount < 4) {
+      return { status: "skipped", reason: "insufficient_substantive_material" };
+    }
+    if (options.urgentReason === "quiet_absence" && !relationshipState && relationshipStage < 15) {
+      return { status: "skipped", reason: "insufficient_stage" };
+    }
   }
 
   const request: LetterGenerationInput = {
@@ -827,32 +862,52 @@ export async function runLetterAutoCandidates(
         ? resolveKnappRelationshipState(companion)
         : null;
 
-      // Priority 1: Stage milestones & 30/100-day anniversaries (with global anti-spam cooldown)
+      // Priority 1: Stage milestones & 30/100-day anniversaries (with global anti-spam cooldown).
+      // In v3 chat, stored relationship_stage remains at 5 while actual engagement is verified inside generateLetterForCompanion.
       const lastAnyLetterAt = existingRows[0]?.created_at || null;
       const lastAnyLetterMs = lastAnyLetterAt ? Date.parse(lastAnyLetterAt) : NaN;
       const withinMilestoneCooldown =
         Number.isFinite(lastAnyLetterMs) && now.getTime() - lastAnyLetterMs < LETTER_MILESTONE_COOLDOWN_MS;
+      const isUntouchedV3Stage = !relationshipState && (companion.relationship_stage ?? 5) <= 5;
+      const stageFits = (
+        minimumStage: number,
+        minimumKnappStage: (typeof LETTER_MILESTONES)[number]["minimumKnappStage"],
+      ) => {
+        if (relationshipState) {
+          if (shouldSuppressProactiveOutreach(relationshipState)) return false;
+          return comingTogetherRank(relationshipState.peak_stage) >= comingTogetherRank(minimumKnappStage);
+        }
+        if (isUntouchedV3Stage) return true;
+        return (companion.relationship_stage ?? 5) >= minimumStage;
+      };
 
-      const nextMilestone = withinMilestoneCooldown
-        ? undefined
-        : [...LETTER_MILESTONES, ...ANNIVERSARY_MILESTONES].find((candidate) => {
-            if (used.has(candidate.key)) return false;
-            if (candidate.minimumDaysTogether !== undefined && daysTogether < candidate.minimumDaysTogether) return false;
-            if (relationshipState) {
-              if (shouldSuppressProactiveOutreach(relationshipState)) return false;
-              return comingTogetherRank(relationshipState.peak_stage) >= comingTogetherRank(candidate.minimumKnappStage);
-            }
-            return (companion.relationship_stage ?? 5) >= candidate.minimumStage;
-          });
-      if (nextMilestone) {
-        const result = await generateLetterForCompanion(companion.id, nextMilestone.key, now, admin, {
+      const candidateMilestones: Array<(typeof LETTER_MILESTONES)[number]> = [];
+      if (!withinMilestoneCooldown) {
+        const nextStageMilestone = LETTER_MILESTONES.find((m) => !used.has(m.key));
+        if (nextStageMilestone && stageFits(nextStageMilestone.minimumStage, nextStageMilestone.minimumKnappStage)) {
+          candidateMilestones.push(nextStageMilestone);
+        }
+        const nextAnniversary = ANNIVERSARY_MILESTONES.find(
+          (m) =>
+            !used.has(m.key) &&
+            daysTogether >= (m.minimumDaysTogether ?? 0) &&
+            stageFits(m.minimumStage, m.minimumKnappStage),
+        );
+        if (nextAnniversary) candidateMilestones.push(nextAnniversary);
+      }
+
+      let generatedMilestone = false;
+      for (const candidate of candidateMilestones) {
+        const result = await generateLetterForCompanion(companion.id, candidate.key, now, admin, {
           letterKind: "milestone",
         });
         if (result.status === "generated") {
           summary.generated += 1;
-          continue;
+          generatedMilestone = true;
+          break;
         }
       }
+      if (generatedMilestone) continue;
 
       // Priority 2: Emotional Urgent-Care letter (anti-mechanical, >= 14d cooldown)
       const lastUrgentCareAt =
@@ -860,7 +915,7 @@ export async function runLetterAutoCandidates(
         null;
 
       const urgentGate = evaluateUrgentCareEligibility({
-        relationshipStage: companion.relationship_stage ?? 5,
+        relationshipStage: isUntouchedV3Stage && used.size > 0 ? 15 : (companion.relationship_stage ?? 5),
         relationshipState,
         emotionState: companion.emotion_state,
         lastActiveAt: companion.last_active_at,

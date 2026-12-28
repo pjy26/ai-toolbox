@@ -36,4 +36,8 @@ tsconfig.tsbuildinfo
 # local model evaluation reports
 eval-results/
 
+# local agent / GPU driver scratch folders
+.workbuddy/
+NVIDIA Corporation/
+
 .vercel

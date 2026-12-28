@@ -2,14 +2,14 @@
 const tau = Math.PI * 2;
 const colors = {
   sunset: ["#fffae2", "#ffc5a3", "#fff9ea", "#f99573"],
-  morning: ["#ffffff", "#fff7c8", "#ffffee", "#a8c960"],
+  morning: ["#ffffff", "#fff7c8", "#ffffee", "#ecdfaa"],
   midnight: ["#ffdd98", "#fffac9", "#c6dbff"],
 };
 
 export type CoastTime = keyof typeof colors;
 
 export function createBreeze() {
-  const motes = Array.from({ length: 54 }, () => ({
+  const motes = Array.from({ length: 36 }, () => ({
     start: Math.random(),
     level: Math.random(),
     speed: .018 + Math.random() * .039,
@@ -27,7 +27,8 @@ export function createBreeze() {
     const { width, height } = ctx.canvas;
     const palette = colors[scene];
     const night = scene === "midnight";
-    const center = scene === "sunset" ? .58 : scene === "morning" ? .51 : .60;
+    const center = scene === "morning" ? .755 : .702;
+    const horizon = night ? 574 : scene === "morning" ? 542 : 552;
     ctx.clearRect(0, 0, width, height);
     ctx.save();
     ctx.scale(width / 1672, height / 941);
@@ -37,11 +38,11 @@ export function createBreeze() {
     for (const l of lights) {
       const wave = Math.sin(l.phase + t * l.speed);
       if (wave < .35) continue;
-      const y = l.v * (night ? 85 : 165);
+      const y = l.v * (night ? 89 : 136);
       const x = center * 1672 + l.u * (50 + y * .66);
-      ctx.globalAlpha = (wave - .35) * (night ? .75 : 1.4);
+      ctx.globalAlpha = (wave - .35) * (night ? .65 : 1.1);
       ctx.beginPath();
-      ctx.ellipse(x + wave * 4, (night ? 548 : 566) + y, 1 + wave * 6, .5 + l.v, 0, 0, tau);
+      ctx.ellipse(x + wave * 4, horizon + y, 1 + wave * 6, .5 + l.v, 0, 0, tau);
       ctx.fill();
     }
 
@@ -67,7 +68,7 @@ export function createBreeze() {
         // A petal rolls edge-on, catches a gust and turns over again.
         ctx.rotate(.9 * Math.sin(spin * .64) + spin * .33 + gust * .3);
         ctx.scale(p.size, p.size * Math.cos(spin));
-        ctx.globalAlpha = .82 * fade;
+        ctx.globalAlpha = .48 * fade;
         ctx.beginPath();
         ctx.moveTo(-10, 0);
         ctx.bezierCurveTo(-3, -6, 9, -7, 10, -3);

@@ -110,6 +110,48 @@ export function extractTodayConversationState(
   };
 }
 
+export interface VoiceEntryForToday {
+  id: string;
+  kind: "plan" | "view" | "interest" | "shared";
+  topic: string;
+  quote: string;
+  speaker: "user" | "amara";
+  at: string;
+}
+
+export function voiceEntriesToTodayRecords(
+  voiceEntries: readonly VoiceEntryForToday[],
+  companionId: string,
+) {
+  const voiceMemories = voiceEntries.map((entry) => ({
+    id: `voice:${entry.id}`,
+    companion_id: companionId,
+    summary:
+      entry.topic && !entry.quote.includes(entry.topic)
+        ? `${entry.topic}：${entry.quote}`
+        : entry.quote,
+    voice_kind: entry.kind,
+    created_at: entry.at,
+    updated_at: entry.at,
+    effective_at: entry.at,
+  }));
+
+  const voiceMoments = voiceEntries
+    .filter((entry) => entry.kind === "shared")
+    .map((entry) => ({
+      id: `voice:${entry.id}`,
+      companion_id: companionId,
+      description: entry.quote,
+      event_type: "shared_moment",
+      occurred_at: entry.at,
+      created_at: entry.at,
+      source_quote: entry.speaker === "user" ? entry.quote : null,
+      source_at: entry.at,
+    }));
+
+  return { voiceMemories, voiceMoments };
+}
+
 export function selectTodayHomePayload<
   TDream extends DreamDateLike,
   TMemory extends { effective_at?: string | null; updated_at?: string | null; created_at?: string | null },
@@ -120,6 +162,7 @@ export function selectTodayHomePayload<
   dreams,
   memories,
   events,
+  voiceEntries = [],
   timezone,
   now = new Date(),
 }: {
@@ -128,6 +171,7 @@ export function selectTodayHomePayload<
   dreams: TDream[];
   memories: TMemory[];
   events: TEvent[];
+  voiceEntries?: readonly Pick<VoiceEntryForToday, "topic" | "at">[];
   timezone: string;
   now?: Date;
 }) {
@@ -136,6 +180,19 @@ export function selectTodayHomePayload<
   const yesterdayDate = getPreviousLocalDate(todayDate);
 
   const conversation = extractTodayConversationState(liveState, lastActiveAt, todayDate, tz);
+  const latestTodayVoice = !conversation.todayThread
+    ? voiceEntries.find(
+        (entry) =>
+          Boolean(entry.topic?.trim()) &&
+          isTimestampOnLocalDate(entry.at, todayDate, tz),
+      )
+    : undefined;
+  const todayThread = conversation.todayThread || latestTodayVoice?.topic.trim() || null;
+  const todayThreadAt = conversation.todayThread
+    ? conversation.todayThreadAt
+    : latestTodayVoice?.at || null;
+  const chattedToday = conversation.chattedToday || Boolean(latestTodayVoice);
+
   const todayDream = dreams.find((dream) => isDreamForToday(dream, todayDate, tz)) || null;
   const hasEarlierDreams = dreams.some((dream) => !isDreamForToday(dream, todayDate, tz));
 
@@ -151,6 +208,9 @@ export function selectTodayHomePayload<
     todayDate,
     yesterdayDate,
     ...conversation,
+    chattedToday,
+    todayThread,
+    todayThreadAt,
     todayDream,
     hasEarlierDreams,
     todayMemories,

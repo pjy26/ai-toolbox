@@ -25,6 +25,7 @@ import {
   formatIssueLabel,
 } from "@/lib/chronicles";
 import { amaraMomentText } from "@/lib/amara-moments";
+import { listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
 import { dedupeMemoryEntries } from "@/lib/memory-reliability";
 
 export const dynamic = "force-dynamic";
@@ -129,7 +130,7 @@ export async function GET(req: Request) {
         .order("created_at", { ascending: false })
         .limit(60);
     })(),
-    supabase.from("user_settings").select("timezone, locale").eq("user_id", user.id).maybeSingle(),
+    supabase.from("user_settings").select("timezone, locale, memory_enabled").eq("user_id", user.id).maybeSingle(),
     supabase
       .from("chat_sessions")
       .select("id")
@@ -182,7 +183,8 @@ export async function GET(req: Request) {
 
   // R11: Prefer SQL-aggregated Chronicles stats (no 600 / 160 row cap); fall back gracefully pre-v5.
   const admin = createServerAdminClient();
-  const [sqlStatsRes, sourceMsgsRes] = await Promise.all([
+  const memoryEnabled = !settingsRes.error && settingsRes.data?.memory_enabled !== false;
+  const [sqlStatsRes, sourceMsgsRes, voiceEntries] = await Promise.all([
     admin
       .rpc("companion_chronicles_stats", {
         p_user: user.id,
@@ -199,6 +201,9 @@ export async function GET(req: Request) {
           .in("session_id", sessionIds)
           .in("id", sourceIds)
       : Promise.resolve({ data: [], error: null }),
+    memoryEnabled
+      ? listCompanionVoiceEntries(admin, { userId: user.id, companionId }).catch((): VoiceMemoryItem[] => [])
+      : Promise.resolve<VoiceMemoryItem[]>([]),
   ]);
 
   const sourceMap = new Map<string, { content: string; created_at: string }>();
@@ -208,19 +213,36 @@ export async function GET(req: Request) {
     }
   }
 
+  const voiceMoments = voiceEntries
+    .filter((entry) => entry.kind === "shared")
+    .map((entry) => ({
+      id: `voice:${entry.id}`,
+      companion_id: companionId,
+      description: entry.quote,
+      event_type: "shared_moment",
+      occurred_at: entry.at,
+      importance: 4,
+      source_message_id: null,
+      created_at: entry.at,
+      source_quote: entry.speaker === "user" ? entry.quote.slice(0, 360) : null,
+      source_at: entry.at,
+    }));
+
   const enrichedMoments = dedupeMemoryEntries(
-    rawEvents.map((ev) => {
-      const src = typeof ev.source_message_id === "string" ? sourceMap.get(ev.source_message_id) : undefined;
-      return {
-        ...ev,
-        source_quote: src?.content ?? null,
-        source_at: src?.created_at ?? null,
-      };
-    }),
+    [
+      ...rawEvents.map((ev) => {
+        const src = typeof ev.source_message_id === "string" ? sourceMap.get(ev.source_message_id) : undefined;
+        return {
+          ...ev,
+          source_quote: src?.content ?? null,
+          source_at: src?.created_at ?? null,
+        };
+      }),
+      ...voiceMoments,
+    ],
     (ev) => ev.description || "",
   );
 
-  const knappState = resolveKnappRelationshipState(companion as any, now.toISOString());
   let tideClock;
   let rhythmBand;
   if (!sqlStatsRes.error && sqlStatsRes.data && Array.isArray(sqlStatsRes.data.daily_counts)) {
@@ -295,6 +317,26 @@ export async function GET(req: Request) {
         .filter((e: any) => e && typeof e.term === "string" && typeof e.meaning === "string")
         .slice(0, 8)
     : [];
+
+  const activeDays = rhythmBand.activeDaysCount;
+  const momentsCount = enrichedMoments.length;
+  const effectiveCompanionForHalo =
+    !(companion as any).relationship_state && ((companion as any).relationship_stage ?? 5) <= 5
+      ? {
+          ...companion,
+          relationship_stage:
+            activeDays >= 7 && momentsCount >= 4
+              ? 85
+              : activeDays >= 4 && momentsCount >= 2
+                ? 60
+                : activeDays >= 2 && momentsCount >= 1
+                  ? 35
+                  : activeDays >= 1 && momentsCount >= 1
+                    ? 15
+                    : 5,
+        }
+      : companion;
+  const knappState = resolveKnappRelationshipState(effectiveCompanionForHalo as any, now.toISOString());
 
   const halo = buildHaloReflection({
     knappState,

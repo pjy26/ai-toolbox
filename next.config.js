@@ -8,11 +8,18 @@ const securityHeaders = [
 ];
 
 const nextConfig = {
+  // Paint the static entry pages without waiting for another stylesheet round trip.
+  experimental: { inlineCss: true },
   images: {
     domains: [],
   },
   async headers() {
-    return [{ source: "/(.*)", headers: securityHeaders }];
+    const assetHeaders = [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }];
+    return [
+      { source: "/(.*)", headers: securityHeaders },
+      { source: "/brand/:path*", headers: assetHeaders },
+      { source: "/fonts/:path*", headers: assetHeaders },
+    ];
   },
   async rewrites() {
     return [

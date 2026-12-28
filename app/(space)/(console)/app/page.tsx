@@ -186,11 +186,17 @@ function DashboardContent({ data }: { data: HomeResponse }) {
           {recentMemories.length > 0 ? (
             <ul className="mt-2 divide-y divide-[#e4ddd3]">
               {recentMemories.slice(0, 10).map((memory) => {
+                const voiceKind = (memory as Memory & { voice_kind?: "view" | "interest" | "plan" | "shared" }).voice_kind;
                 const catId = memory.category || classifyMemoryCategory(memory);
-                const catLabel = getMemoryCategoryMeta(catId)[locale].shortTitle;
+                const catLabel = voiceKind
+                  ? consoleCopy[locale].memories.voiceKindLabels[voiceKind]
+                  : getMemoryCategoryMeta(catId)[locale].shortTitle;
+                const text = voiceKind && voiceKind !== "shared"
+                  ? memory.summary
+                  : displayMemoryText(memory.summary, locale);
                 return (
                   <li key={memory.id} className="py-4">
-                    <p className="text-sm leading-6 text-[#49453e]">{displayMemoryText(memory.summary, locale)}</p>
+                    <p className="text-sm leading-6 text-[#49453e]">{text}</p>
                     <p className="mt-1.5 text-xs text-[#817a70]">
                       {catLabel} · {formatDate(memory.updated_at || memory.created_at, true, locale)}
                     </p>

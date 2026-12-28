@@ -30,27 +30,42 @@
   letter-spacing: .02em;
 }
 .period {
-  display: flex;
-  gap: 3px;
+  display: grid;
+  grid-template-columns: 2fr 3fr;
   border-radius: 60px;
-  background: #ede7dc;
+  background: #eee6da;
+  box-shadow: inset 0 1px 3px #47281019, 0 1px #fff;
   padding: 4px;
   font-size: var(--body);
 }
+.period::before {
+  content: "";
+  grid-area: 1 / 1 / 2 / -1;
+  width: 40%;
+  border-radius: inherit;
+  background: linear-gradient(#fffefa, #fffbf4);
+  box-shadow: 0 1px 2px #4926101a, 0 3px 8px #4926100d, inset 0 1px #fff;
+  transition: transform .36s var(--ease), width .36s var(--ease);
+}
+.period:has(button:last-child[aria-pressed=true])::before {
+  width: 60%;
+  transform: translateX(66.6667%);
+}
 .period button {
+  position: relative;
+  grid-row: 1;
   border-radius: inherit;
   min-height: 44px;
-  padding-inline: 23px;
-  color: #5e5047;
+  padding-inline: 17px;
+  color: #62514a;
   font-weight: 500;
 }
-.period button[aria-pressed=true] {
-  background: #fffefa;
-  color: var(--ink);
-  box-shadow: 0 2px 6px #4c2c1714;
-}
-.period span { color: var(--clay); margin-left: 9px; font-size: var(--small); font-weight: 600; }
+.period button:first-child { grid-column: 1; }
+.period button:last-child { grid-column: 2; }
+.period button[aria-pressed=true] { color: var(--ink); }
+.period span { color: var(--clay); margin-left: 8px; font-size: var(--small); font-weight: 600; }
 .period button:hover { color: var(--clay); }
+.period button:active { transform: scale(.96); }
 .tiers {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -148,7 +163,14 @@
   font-size: var(--body);
   line-height: 1.45;
 }
-.list svg { color: var(--accent); }
+.list svg {
+  color: var(--accent);
+  width: 19px;
+  height: 19px;
+  padding: 2px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
 .list span { color: var(--muted); font-size: var(--small); line-height: 1.6; text-wrap: pretty; }
 .action {
   width: 100%;
@@ -159,20 +181,28 @@
   align-items: center;
   justify-content: center;
   border-radius: 50px;
-  border: 1px solid #97897c;
+  border: 1px solid #a188736b;
+  background: linear-gradient(#fffefa, #fcf8f0);
+  box-shadow: inset 0 1px #fff, 0 2px 5px #4a281208;
   font-size: var(--body);
   font-weight: 600;
   line-height: 1.3;
 }
-.action:hover { border-color: var(--accent); color: var(--accent); }
+.tier[data-plan=Free] .action:hover { border-color: var(--accent); color: var(--accent); }
+.action svg { transition: transform .4s var(--ease); }
+.action:where(a,:enabled):hover svg { transform: translateX(3px); }
 .tier[data-plan=Plus] .action, .checkout .action {
   color: white;
-  background: var(--clay);
-  border-color: transparent;
+  background: var(--satin), var(--button);
+  box-shadow: var(--rim), var(--lift);
+  border: 0;
 }
-.tier[data-plan=Plus] .action:enabled:hover, .checkout .action:enabled:hover,
-.tier[data-plan=Plus] a.action:hover { background: #88351c; transform: translateY(-2px); }
-.tier[data-plan=Premium] .action { color: #625e5b; border-color: transparent; background: #f1efec; }
+.tier[data-plan=Plus] .action:where(a,:enabled):hover,
+.checkout .action:enabled:hover { background-color: #92391e; transform: translateY(-2px); }
+.tier[data-plan=Free] .action:active { transform: scale(.982); }
+.tier[data-plan=Plus] .action:where(a,:enabled):active,
+.checkout .action:enabled:active { transform: scale(.982); box-shadow: var(--rim); }
+.tier[data-plan=Premium] .action { color: #625e5b; border-color: transparent; background: #f1efec; box-shadow: none; }
 .page .action:focus-visible { outline-color: var(--clay); }
 .note, .footer, .preview, .support, .support button {
   display: flex;
@@ -218,7 +248,19 @@
 .checkout[open] { animation: reveal .2s ease-out; }
 .checkout::backdrop { background: #22181466; backdrop-filter: blur(8px); }
 .checkout > div { padding: 40px 30px 26px; }
-.checkout .close { position: absolute; right: 10px; top: 10px; display: grid; place-items: center; width: 44px; height: 44px; }
+.checkout .close {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: #fff9;
+}
+.checkout .close:enabled:hover { background: #f4ead8; }
 .checkout h2, .checkout .price { justify-content: center; }
 .checkout .price { margin-top: 22px; }
 .checkout p { margin-block: 16px; line-height: 1.7; color: var(--muted); }

@@ -249,9 +249,21 @@ export async function runCompanionTurn({
       if (voice.memory) after(async () => {
         if (!persistedReply) return;
         try {
-          await saveCompanionVoice(admin, scope, voice, persistedReply);
+          const savedCount = await saveCompanionVoice(admin, scope, voice, persistedReply);
+          if (savedCount > 0) {
+            await recordProductEvent(supabase, userId, "memory_extract_completed", {
+              companionId: companion_id,
+              locale,
+              details: { source: "voice_v3" },
+            });
+          }
         } catch {
           console.warn("[companion voice] skipped index update");
+          await recordProductEvent(supabase, userId, "memory_extract_failed", {
+            companionId: companion_id,
+            locale,
+            details: { source: "voice_v3", reason: "voice_index_save_failed" },
+          });
         }
       });
       after(async () => {

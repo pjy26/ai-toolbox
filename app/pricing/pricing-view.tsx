@@ -151,7 +151,7 @@ function Tier({ name, price, period, note, features, children }: {
   return (
     <article className={s.tier} data-plan={name} aria-labelledby={name}>
       <div className={s.scene}>
-        <img alt="" src={`/brand/coast-${artwork[name]}.webp`} />
+        <img alt="" src={`/brand/tide-${artwork[name]}.webp`} />
         <h2 id={name}>
           {name === "Plus" ? <AmaraSymbol size={30} decorative /> : name === "Free"
             ? <Sun size={25} strokeWidth={1.5} aria-hidden="true" />
