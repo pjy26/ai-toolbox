@@ -24,7 +24,7 @@ export default function AppError({
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <div className="mx-auto flex min-h-screen max-w-3xl flex-col px-5 py-8 sm:px-8 sm:py-12">
         <header className="flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amara home">
+          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amavey home">
             <AmaraLogo height={25} decorative />
           </Link>
           <LocaleToggle className="!min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />

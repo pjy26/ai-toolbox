@@ -1,12 +1,12 @@
-# Amara
+# Amavey
 
-Web, QQ, and the local `/lab` studio share Amara's `amara-voice-v4` dialogue pipeline: five parallel DeepSeek Flash reflection modules (memory, psychology, emotion, perspective, free association) integrated into optional, constraint-free reference thoughts for a sixth DeepSeek Pro expression pass, paired with parallel micro-reaction cues, an autonomous public creative portfolio, monologues, and coherent self-narrative chapters. Each conversation uses up to 15 recent exchanges and, when enabled, up to four relevant memories. After the long-term memory migration, Web and QQ use a session-scoped archive of source pointers, version history and optional embeddings with a durable extraction queue. The local studio keeps its separate file. See [chat architecture and rollback](docs/chat-memory-architecture.md).
+Web, QQ, and the local `/lab` studio share Amavey's `amara-voice-v4` dialogue pipeline: five parallel DeepSeek Flash reflection modules (memory, psychology, emotion, perspective, free association) integrated into optional, constraint-free reference thoughts for a sixth DeepSeek Pro expression pass, paired with parallel micro-reaction cues, an autonomous public creative portfolio, monologues, and coherent self-narrative chapters. Each conversation uses up to 15 recent exchanges and, when enabled, up to four relevant memories. After the long-term memory migration, Web and QQ use a session-scoped archive of source pointers, version history and optional embeddings with a durable extraction queue. The local studio keeps its separate file. See [chat architecture and rollback](docs/chat-memory-architecture.md).
 
-**Live product:** [www.amarapjy.xyz](https://www.amarapjy.xyz)
+**Live product:** [amavey.com](https://amavey.com)
 
 ## Product Highlights
 
-- **Chat** — Amara is self-assured, occasionally mischievous and willing to defend or reconsider her own views. Mutual interest in the current exchange guides flirtation. Replies retain the original wording and line breaks.
+- **Chat** — Amavey is self-assured, occasionally mischievous and willing to defend or reconsider her own views. Mutual interest in the current exchange guides flirtation. Replies retain the original wording and line breaks.
 - **Archive** — Other sessions remain available for reading. Opening them does not change model context.
 - **Saved content** — Existing profiles, memories, Dreams, Letters and Moments remain accessible. The new conversation index is separate from personal facts and relationship scores.
 - **User control** — Dedicated surfaces for memories, Dreams, account settings, JSON data export, subscription management, and cancellation.

@@ -19,7 +19,7 @@ const copy = {
       },
       {
         title: "Consent and exploitation",
-        body: "Do not use Amara to facilitate sexual exploitation, non-consensual intimate content, trafficking, stalking, coercion, blackmail, or harassment. Do not submit another person's private or intimate information without a lawful basis and appropriate permission.",
+        body: "Do not use Amavey to facilitate sexual exploitation, non-consensual intimate content, trafficking, stalking, coercion, blackmail, or harassment. Do not submit another person's private or intimate information without a lawful basis and appropriate permission.",
       },
       {
         title: "Illegal or harmful activity",
@@ -27,7 +27,7 @@ const copy = {
       },
       {
         title: "Self-harm and emergencies",
-        body: "Amara cannot provide crisis intervention or professional care. Do not rely on it in an emergency or use it for instructions intended to enable serious harm. Contact local emergency services or a qualified human professional when immediate help is needed.",
+        body: "Amavey cannot provide crisis intervention or professional care. Do not rely on it in an emergency or use it for instructions intended to enable serious harm. Contact local emergency services or a qualified human professional when immediate help is needed.",
       },
       {
         title: "Respect and identity",
@@ -35,7 +35,7 @@ const copy = {
       },
       {
         title: "Service integrity",
-        body: "Do not attempt unauthorized access, scrape or disrupt the service, distribute malware, bypass security controls, or use Amara in a way that materially burdens other users or infrastructure.",
+        body: "Do not attempt unauthorized access, scrape or disrupt the service, distribute malware, bypass security controls, or use Amavey in a way that materially burdens other users or infrastructure.",
       },
     ],
     enforcementTitle: "Reporting and enforcement",
@@ -59,7 +59,7 @@ const copy = {
       },
       {
         title: "知情同意与反剥削",
-        body: "禁止利用 Amara 协助性剥削、未经同意的私密内容、人口贩运、跟踪骚扰、胁迫、敲诈或霸凌。未经合法依据与适当授权，不得提交他人的私密或敏感个人信息。",
+        body: "禁止利用 Amavey 协助性剥削、未经同意的私密内容、人口贩运、跟踪骚扰、胁迫、敲诈或霸凌。未经合法依据与适当授权，不得提交他人的私密或敏感个人信息。",
       },
       {
         title: "违法或有害活动",
@@ -67,7 +67,7 @@ const copy = {
       },
       {
         title: "自伤与紧急情况",
-        body: "Amara 无法提供危机干预或专业医疗与心理救助。请勿在紧急情况下依赖本服务，也不得利用本服务获取可能导致严重伤害的指引。如需紧急帮助，请联系当地应急服务或合格的真人专业人士。",
+        body: "Amavey 无法提供危机干预或专业医疗与心理救助。请勿在紧急情况下依赖本服务，也不得利用本服务获取可能导致严重伤害的指引。如需紧急帮助，请联系当地应急服务或合格的真人专业人士。",
       },
       {
         title: "尊重与真实身份",
@@ -75,7 +75,7 @@ const copy = {
       },
       {
         title: "服务安全与完整性",
-        body: "禁止尝试未经授权的访问、抓取或干扰服务运行、传播恶意软件、绕过安全机制，或以显著影响其他用户与基础设施的方式滥用 Amara。",
+        body: "禁止尝试未经授权的访问、抓取或干扰服务运行、传播恶意软件、绕过安全机制，或以显著影响其他用户与基础设施的方式滥用 Amavey。",
       },
     ],
     enforcementTitle: "举报与处置",
@@ -95,7 +95,7 @@ export default function ContentPolicyContent() {
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <main className="mx-auto max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
         <div className="mb-12 flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amara home">
+          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amavey home">
             <AmaraLogo height={25} decorative />
           </Link>
           <LocaleToggle className="!min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />

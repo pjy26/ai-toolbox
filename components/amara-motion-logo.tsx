@@ -32,7 +32,7 @@ export const AmaraMotionLogo = forwardRef<AmaraMotionLogoHandle, AmaraMotionLogo
       autoplay = true,
       symbolOnly = false,
       clickableReplay = true,
-      replayLabel = "Amara",
+      replayLabel = "Amavey",
       className = "",
       onReady,
       onReplay,
@@ -82,7 +82,7 @@ export const AmaraMotionLogo = forwardRef<AmaraMotionLogoHandle, AmaraMotionLogo
       [],
     );
 
-    const aspectClass = symbolOnly ? "aspect-square" : "aspect-[512/104]";
+    const aspectClass = symbolOnly ? "aspect-square" : "aspect-[544/112]";
 
     if (clickableReplay) {
       return (

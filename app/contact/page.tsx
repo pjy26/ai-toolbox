@@ -1,6 +1,6 @@
 import ContactContent from "./ContactContent";
 
-export const metadata = { title: "Contact · Amara" };
+export const metadata = { title: "Contact · Amavey" };
 
 export default function ContactPage() {
   return <ContactContent />;

@@ -7,15 +7,15 @@ import { normalizeCompanionGender } from "@/lib/companions";
 const labels = {
   en: {
     group: "Switch companion. Each profile has separate conversations and memories.",
-    female: "Amara · Woman",
-    male: "Amara · Man",
+    female: "Amavey · Woman",
+    male: "Amavey · Man",
     busy: "Opening profile…",
     error: "Couldn’t switch profiles. Please try again.",
   },
   zh: {
     group: "切换陪伴档案。两个档案的对话与记忆完全独立。",
-    female: "Amara · 女性",
-    male: "Amara · 男性",
+    female: "Amavey · 女性",
+    male: "Amavey · 男性",
     busy: "正在打开档案…",
     error: "暂时无法切换档案，请重试。",
   },

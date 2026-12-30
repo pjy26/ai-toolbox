@@ -47,7 +47,7 @@ const mobileLabels = {
 
 function Wordmark({ surprise = false }: { surprise?: boolean }) {
   return (
-    <Link href="/app" className="relative inline-flex min-h-10 items-center" aria-label="Amara home">
+    <Link href="/app" className="relative inline-flex min-h-10 items-center" aria-label="Amavey home">
       <AmaraLogo height={26} decorative />
       {surprise && <MamoEasterEgg variant="ear" />}
     </Link>
@@ -122,7 +122,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="flex min-h-screen items-center justify-center bg-[#f8f5ef] px-6 py-16">
         <div className="w-full max-w-md border-t border-[#cfc5b7] pt-8 text-center">
           <div className="mb-8 flex justify-center"><Wordmark /></div>
-          <h1 className="font-serif text-4xl leading-tight text-[#282621]">{locale === "zh" ? "登录后，回到 Amara。" : "Sign in to return to Amara."}</h1>
+          <h1 className="font-serif text-4xl leading-tight text-[#282621]">{locale === "zh" ? "登录后，回到 Amavey。" : "Sign in to return to Amavey."}</h1>
           <p className="mx-auto mt-4 max-w-sm text-sm leading-6 text-[#6e685f]">{relationship.tagline}</p>
           <Link href={`/login?redirect=${encodeURIComponent(pathname || "/chat")}`} className="mt-8 inline-flex min-h-12 w-full items-center justify-center micro-lift rounded-[10px] bg-[#a34f3d] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#893f31] sm:w-auto">
             {locale === "zh" ? "登录" : "Sign in"}

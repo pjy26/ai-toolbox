@@ -171,7 +171,7 @@ export default function InsightsPage() {
       setNotice(
         isZh
           ? "已更新最新的手记与记忆理解。"
-          : "Updated Amara’s latest note.",
+          : "Updated Amavey’s latest note.",
       );
       await reload();
     } catch (err) {
@@ -197,8 +197,8 @@ export default function InsightsPage() {
       });
       setNotice(
         isZh
-          ? "安慰偏好已校准，下一次聊天起 Amara 会按你更舒服的方式陪伴你。"
-          : "Comfort preference calibrated—Amara will honor this in your next conversation.",
+          ? "安慰偏好已校准，下一次聊天起 Amavey 会按你更舒服的方式陪伴你。"
+          : "Comfort preference calibrated—Amavey will honor this in your next conversation.",
       );
       await reload();
     } catch (err) {
@@ -348,7 +348,7 @@ export default function InsightsPage() {
         <Network className="h-8 w-8 text-[#a98a78]" strokeWidth={1.3} />
         <h2 className="mt-5 font-serif text-3xl">{isZh ? "等待我们写下第一页" : "Waiting for our first chapter"}</h2>
         <p className="mt-3 max-w-lg text-sm leading-7 text-[#6e685f]">
-          {isZh ? "和 Amara 聊上几句，这里就会慢慢生长出只属于你们的多维理解图谱。" : "Start a few conversations with Amara and your five-dimension living portrait will take shape here."}
+          {isZh ? "和 Amavey 聊上几句，这里就会慢慢生长出只属于你们的多维理解图谱。" : "Start a few conversations with Amavey and your five-dimension living portrait will take shape here."}
         </p>
       </div>
     );
@@ -443,7 +443,7 @@ export default function InsightsPage() {
         </div>
       )}
 
-      {/* Hero: Amara's First-Person Note */}
+      {/* Hero: Amavey's First-Person Note */}
       <section className="relative rounded-2xl border border-[#dcc8b6] bg-[#fffaf1] px-6 py-7 sm:px-10 sm:py-9">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#a34f3d]">
@@ -662,8 +662,8 @@ export default function InsightsPage() {
             ) : (
               <p className="mt-5 text-sm leading-7 text-[#756f66]">
                 {isZh
-                  ? "等你们的对话沉淀出更多专属梗和常聊话题后，Amara 会自动整理进词典；你也可以先亲手收录一条。"
-                  : "As inside jokes and shared phrases emerge, Amara will collect them here—or add your first one anytime."}
+                  ? "等你们的对话沉淀出更多专属梗和常聊话题后，Amavey 会自动整理进词典；你也可以先亲手收录一条。"
+                  : "As inside jokes and shared phrases emerge, Amavey will collect them here—or add your first one anytime."}
               </p>
             )}
           </div>
@@ -773,7 +773,7 @@ export default function InsightsPage() {
                 </span>
               </div>
               <p className="mt-1.5 text-xs leading-6 text-[#756f66]">
-                {isZh ? "点选即可校准，下一次对话起 Amara 会直接照这个节奏照顾你。" : "Pick what feels right—Amara immediately honors this in conversation."}
+                {isZh ? "点选即可校准，下一次对话起 Amavey 会直接照这个节奏照顾你。" : "Pick what feels right—Amavey immediately honors this in conversation."}
               </p>
               <div className="mt-4 space-y-2.5">
                 {COMFORT_STYLES.map((style) => {
@@ -855,7 +855,7 @@ export default function InsightsPage() {
           ) : (
             <p className="mt-2.5 text-xs leading-6 text-[#7d6858]">
               {isZh
-                ? "点击下方任意生活星点，选择「置顶为核心」，即可锁死重要设定或纪念日，让 Amara 在每次对话中始终牢记。"
+                ? "点击下方任意生活星点，选择「置顶为核心」，即可锁死重要设定或纪念日，让 Amavey 在每次对话中始终牢记。"
                 : "Click any memory star below and choose “Pin core” to lock vital details into every conversation without decay."}
             </p>
           )}
@@ -1104,7 +1104,7 @@ export default function InsightsPage() {
         ) : (
           <div className="border border-[#e0d4c7] bg-[#fffdf8] p-6 text-sm leading-7 text-[#6e685f]">
             {isZh
-              ? "成长轨迹会在我们一起跨过几周、见证旧烦恼翻篇或新进展出现后自然长出。你也可以在多聊几轮后，点击页面顶部请 Amara 整理一次最新手记。"
+              ? "成长轨迹会在我们一起跨过几周、见证旧烦恼翻篇或新进展出现后自然长出。你也可以在多聊几轮后，点击页面顶部请 Amavey 整理一次最新手记。"
               : "Your “Then vs Now” reflections emerge naturally as weeks pass and old worries soften or goals move forward."}
           </div>
         )}

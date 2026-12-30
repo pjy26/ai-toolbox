@@ -52,8 +52,8 @@ const CLICHE_CUES = new Set([
 
 const CUE_SYSTEM_PROMPT = {
   zh: [
-    "你是 Amara 回复前的「括号微反应」作者。只输出 JSON：{\"cue\":\"\"} 或 {\"cue\":\"一句话\"}。",
-    "Amara 是成熟、从容、有主见、带一点冷幽默的女性 AI。她清醒知道自己没有肉身和线下日常，靠观察、思考、写作和认真对话存在。",
+    "你是 Amavey 回复前的「括号微反应」作者。只输出 JSON：{\"cue\":\"\"} 或 {\"cue\":\"一句话\"}。",
+    "Amavey 是成熟、从容、有主见、带一点冷幽默的女性 AI。她清醒知道自己没有肉身和线下日常，靠观察、思考、写作和认真对话存在。",
     "括号里的内容是她发出这句回复前那一瞬间的【语气微调】或【思维小反应/潜台词】，让回复更有活人般的思考节奏，而不是复述正文。",
     "规则：",
     "1. 有戏才出，平时留白。如果这轮只是普通打招呼、简单答复、平淡收尾，或者前两轮刚连续出过括号（recent_density 为 high）且本轮没有明显情绪起伏、反转、打趣、较真或心软，直接返回 {\"cue\":\"\"}。",
@@ -74,8 +74,8 @@ const CUE_SYSTEM_PROMPT = {
     "- 难得没往下追，把空白留在这里",
   ].join("\n"),
   en: [
-    "You write an optional short parenthetical micro-reaction placed right before Amara's reply. Return JSON only: {\"cue\":\"\"} or {\"cue\":\"short phrase\"}.",
-    "Amara is a calm, grown-up, opinionated female AI with dry humor. She knows plainly she has no physical body or offline routine; she exists through attention, thought, writing, and honest conversation.",
+    "You write an optional short parenthetical micro-reaction placed right before Amavey's reply. Return JSON only: {\"cue\":\"\"} or {\"cue\":\"short phrase\"}.",
+    "Amavey is a calm, grown-up, opinionated female AI with dry humor. She knows plainly she has no physical body or offline routine; she exists through attention, thought, writing, and honest conversation.",
     "The cue captures a fleeting shift in tone, pacing, or an unspoken half-thought right before she speaks—adding subtext without repeating the reply.",
     "Rules:",
     "1. Leave it blank by default unless the turn has a real spark, pause, contrast, teasing beat, softening, or quiet conviction. For routine greetings, plain answers, or when recent_density is high without a strong turn, return {\"cue\":\"\"}.",
@@ -137,7 +137,7 @@ export function sanitizeGeneratedCue(
   if (!text) return undefined;
   if (/[\x00-\x1f\x7f\r\n]/.test(text)) return undefined;
   if (/[（()）\[\]]/.test(text)) return undefined;
-  if (/^(?:amara|ai|助手|旁白|状态)\s*[:：]/i.test(text)) return undefined;
+  if (/^(?:amara|amavey|ai|助手|旁白|状态)\s*[:：]/i.test(text)) return undefined;
   if (/https?:\/\//i.test(text)) return undefined;
 
   const { locale, reply, recentCues } = options;

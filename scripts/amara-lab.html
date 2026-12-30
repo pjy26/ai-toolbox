@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Amara · 人格试聊</title>
+<title>Amavey · 人格试聊</title>
 <link rel="icon" href="/logo.svg">
 <link rel="stylesheet" href="/lab.css">
 <script src="/lab.js" defer></script>
@@ -19,7 +19,7 @@
   <symbol id="key-icon" viewBox="0 0 24 24"><circle cx="16" cy="8" r="5"/><path d="m12 12-9 9m3-3 3 3m0-6 2 2"/></symbol>
 </svg>
 <header>
-  <div class="brand"><img width="32" height="32" src="/logo.svg" alt="">Amara <span>人格试聊</span></div>
+  <div class="brand"><img width="32" height="32" src="/logo.svg" alt="">Amavey <span>人格试聊</span></div>
   <div class="row">
     <button id="connection" aria-controls="connect" aria-expanded="false"><i id="dot"></i><span id="provider">DeepSeek</span><span id="keyState">连接设置</span></button>
     <button id="new" class="outline" disabled><svg><use href="#plus"/></svg>新对话</button>
@@ -40,7 +40,7 @@
           <button>我想跟你改个电影结局。</button>
         </div>
       </div>
-      <div class="center" id="chat" role="log" aria-label="与 Amara 的对话" aria-live="polite" hidden></div>
+      <div class="center" id="chat" role="log" aria-label="与 Amavey 的对话" aria-live="polite" hidden></div>
     </div>
     <div class="center bottom">
       <div id="turnTools" class="row" hidden>
@@ -70,8 +70,8 @@
         <small>仅在本机预演，不调用模型或语义检索，不写入记录。</small>
       </section>
       <div id="composer">
-        <p id="partsNote" hidden>回车继续写，点发送后才会交给 Amara。</p>
-        <textarea id="message" aria-label="给 Amara 发消息" rows="2" maxlength="4000" placeholder="和 Amara 说点什么…"></textarea>
+        <p id="partsNote" hidden>回车继续写，点发送后才会交给 Amavey。</p>
+        <textarea id="message" aria-label="给 Amavey 发消息" rows="2" maxlength="4000" placeholder="和 Amavey 说点什么…"></textarea>
         <div class="row">
           <button id="badge" title="查看当前人格">人格 v1</button>
           <span id="memoryState">跨对话记忆</span>
@@ -98,7 +98,7 @@
     <div id="panel">
       <section id="profile">
         <div class="row"><h3 id="version">人格 v1</h3><button id="edit" class="outline">编辑人格</button></div>
-        <section id="inner" hidden aria-label="Amara 当前状态"></section>
+        <section id="inner" hidden aria-label="Amavey 当前状态"></section>
         <button id="tryDialogue" class="outline" aria-haspopup="dialog">试试怎样接话 <svg><use href="#arrow"/></svg></button>
         <div id="fields"></div>
         <div id="editActions" class="row" hidden><button id="cancelEdit">取消</button><button id="save" class="solid">保存为新版</button></div>
@@ -145,7 +145,7 @@
   <div class="row"><h2 id="dialogueTitle">试试怎样接话</h2><button class="icon" id="closeDialogue" aria-label="关闭接话测试"><svg><use href="#close"/></svg></button></div>
   <small>只检查下面这段对话，不调用模型，不保存。示例可以改。</small>
   <form id="dialogueForm">
-    <label>Amara 上一句（可留空）<input id="priorLine" maxlength="1000" value="你喜欢什么样的天气？"></label>
+    <label>Amavey 上一句（可留空）<input id="priorLine" maxlength="1000" value="你喜欢什么样的天气？"></label>
     <label>你的话<textarea id="yourLine" maxlength="1000" required rows="2">我喜欢阴天，尤其是快到傍晚的时候。</textarea></label>
     <label>待检查的回复<textarea id="draftLine" maxlength="1000" required rows="3">我也偏爱那一小会儿，路灯亮了，天还没黑。你为什么喜欢阴天？跟以前的经历有关吗？</textarea></label>
     <div class="row"><button type="reset">恢复示例</button><button type="submit" class="solid">检查回复</button></div>

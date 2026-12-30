@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 
 export type AmaraBrandTheme = "day" | "night" | "black" | "clay";
 
-const LOGO_ASPECT = 512 / 104;
+const LOGO_ASPECT = 544 / 112;
 
 export function AmaraLogo({
   theme = "day",
@@ -21,7 +21,7 @@ export function AmaraLogo({
   return (
     <img
       src={`/brand/amara-${theme}.svg`}
-      alt={decorative ? "" : "Amara"}
+      alt={decorative ? "" : "Amavey"}
       aria-hidden={decorative ? true : undefined}
       width={width}
       height={height}
@@ -47,7 +47,7 @@ export function AmaraSymbol({
   return (
     <img
       src={`/brand/amara-symbol-${theme}.svg`}
-      alt={decorative ? "" : "Amara"}
+      alt={decorative ? "" : "Amavey"}
       aria-hidden={decorative ? true : undefined}
       width={size}
       height={size}

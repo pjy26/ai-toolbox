@@ -21,18 +21,18 @@ const newsreader = Newsreader({
   display: "swap",
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://www.amarapjy.xyz";
-const title = "Amara · An AI companion you can talk to anytime";
-const description = "One day, this moment will be a memory you’ll hold dear. Share your day with Amara as she learns what you like and grows with you.";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://amavey.com";
+const title = "Amavey · An AI companion you can talk to anytime";
+const description = "One day, this moment will be a memory you’ll hold dear. Share your day with Amavey as she learns what you like and grows with you.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title,
-  applicationName: "Amara",
+  applicationName: "Amavey",
   description,
   openGraph: {
     type: "website",
-    siteName: "Amara",
+    siteName: "Amavey",
     title,
     description,
     locale: "en_US",
@@ -64,7 +64,7 @@ export const metadata: Metadata = {
   other: {
     "mobile-web-app-capable": "yes",
     "google": "notranslate",
-    "waffo-verify": "e380c83311d7ed59ed0b12f763e69006",
+    "waffo-verify": "5284267cbae0670766a90b93565b7dbb",
   },
 };
 

@@ -32,13 +32,13 @@ export const MEMORY_CATEGORIES: readonly MemoryCategoryMeta[] = [
     zh: {
       title: "相处与照顾方式",
       shortTitle: "相处与照顾",
-      subtitle: "怎么安慰你、聊天雷区、身体与情绪上需要避开的事。这里的每一条都会直接提醒 Amara 在对话中照顾你。",
+      subtitle: "怎么安慰你、聊天雷区、身体与情绪上需要避开的事。这里的每一条都会直接提醒 Amavey 在对话中照顾你。",
       placeholder: "例如：我难过的时候先听我说，不要急着给建议；最近睡不好别提咖啡",
     },
     en: {
       title: "How to care for you",
       shortTitle: "Care & boundaries",
-      subtitle: "What helps when you feel low, topics to handle gently, and sensitivities to watch out for. These actively guide Amara’s replies.",
+      subtitle: "What helps when you feel low, topics to handle gently, and sensitivities to watch out for. These actively guide Amavey’s replies.",
       placeholder: "e.g., When I’m venting, just listen before offering advice; avoid suggesting coffee late at night",
     },
   },

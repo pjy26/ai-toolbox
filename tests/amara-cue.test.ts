@@ -259,6 +259,7 @@ test("sanitizeGeneratedCue enforces awake-AI no-body guardrail, rejects clichés
     "带了（嵌套括号）",
     "换行\n不行",
     "Amara：偷偷笑了",
+    "Amavey：偷偷笑了",
   ]) {
     assert.equal(sanitizeGeneratedCue(bad, { locale: "zh", reply: "好呀。", recentCues: [] }), undefined, bad);
   }

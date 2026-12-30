@@ -269,9 +269,9 @@ export default function AdminPage() {
       <main lang="zh-CN" className="flex min-h-screen items-center justify-center bg-[#f7f4ee] px-6 py-12 text-[#37332d]">
         <div className="w-full max-w-md border border-[#ded7cc] bg-white p-8">
           <ShieldCheck className="h-8 w-8 text-[#9e4837]" />
-          <p className="mt-5 text-xs font-semibold uppercase tracking-[0.18em] text-[#94513f]">Amara 管理后台</p>
+          <p className="mt-5 text-xs font-semibold uppercase tracking-[0.18em] text-[#94513f]">Amavey 管理后台</p>
           <h1 className="mt-2 font-serif text-3xl">管理员登录</h1>
-          <p className="mt-3 text-sm leading-6 text-[#716a60]">此登录与 Amara 对话账号相互独立。在此处登录或退出，不会改变对话账号的登录状态。</p>
+          <p className="mt-3 text-sm leading-6 text-[#716a60]">此登录与 Amavey 对话账号相互独立。在此处登录或退出，不会改变对话账号的登录状态。</p>
           {error && <div role="alert" className="mt-5 border border-[#e1b7ae] bg-[#fff4f1] px-4 py-3 text-sm text-[#8c392c]">{error}</div>}
           <form onSubmit={(event) => void signIn(event)} className="mt-6 space-y-4">
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#716a60]">
@@ -295,7 +295,7 @@ export default function AdminPage() {
       <header className="border-b border-[#ded7cc] bg-[#fbf9f5]">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#94513f]">Amara 管理后台</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#94513f]">Amavey 管理后台</p>
             <h1 className="mt-1 font-serif text-3xl">会员与产品运行状况</h1>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">

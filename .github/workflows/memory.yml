@@ -17,4 +17,4 @@ jobs:
         run: |
           curl --fail-with-body --silent --show-error --max-time 65 \
             -X POST -H "Authorization: Bearer ${CRON_SECRET}" \
-            https://www.amarapjy.xyz/api/jobs/memory
+            https://amavey.com/api/jobs/memory

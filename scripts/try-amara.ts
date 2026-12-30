@@ -163,6 +163,6 @@ if (require.main === module) {
       catch { console.warn("无法更新作品存档，试聊仍可使用。"); }
     });
     server.once("close", stop);
-    console.log("Amara   http://" + HOST + ":" + port + "/lab");
+    console.log("Amavey  http://" + HOST + ":" + port + "/lab");
   });
 }

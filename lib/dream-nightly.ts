@@ -437,7 +437,7 @@ async function generateForCandidate(
 
     const request: DreamGenerationInput = {
       craft: craftForWriting(await readProjects(admin),now.getTime()),
-      companionName: companion.companion_name || "Amara",
+      companionName: companion.companion_name || "Amavey",
       companionGender: companion.gender || null,
       userNickname: companion.user_nickname,
       persona: companion.persona || "gentle",

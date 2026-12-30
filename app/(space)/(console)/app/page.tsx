@@ -69,7 +69,7 @@ function DashboardContent({ data }: { data: HomeResponse }) {
   const { companion, membership, latestDream, recentMemories, recentEvents, today } = data;
   if (!companion) return null;
 
-  const name = companion.companion_name || "Amara";
+  const name = companion.companion_name || "Amavey";
   const chattedToday = Boolean(today?.chattedToday);
   const todayLiveState = getLiveState(today?.liveState);
   const freshTodayState = chattedToday && isFreshState(todayLiveState.updatedAt, companion.last_active_at);

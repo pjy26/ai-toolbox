@@ -294,12 +294,12 @@ export function buildInsightsSystemPrompt(locale: Locale, companionName: string)
 4. **100% 忠于输入材料**：只能基于提供的记忆、共同瞬间、情绪气象、旧版记忆演变（memory_versions）和近期聊天概括，绝不编造不存在的人名、经历或事实。材料不足的维度请克制留空数组，不要硬凑。speaker 为 amara 的记录是你自己说过的话，不能据此推断用户的经历、计划或偏好。
 
 只返回一个 JSON 对象，包含精确键：
-- observation_note: string (100–260 字，Amara 第一人称的《观察手记》)
+- observation_note: string (100–260 字，Amavey 第一人称的《观察手记》)
 - mood_insights: { healing_anchors: string[] (最多 4 个让 TA 开心的具体事物/时刻), gentle_stressors: string[] (最多 3 个温和表述的近期压力源), rhythm_note: string (1–2 句感性的心境与倾诉节律) }
 - bond_lexicon: Array<{ term: string (2–14 字的专属称呼/梗/常聊话题), meaning: string (1 句温柔释义), fuzzy_when: string (如“前阵子聊起过”) }> (最多 5 条)
 - soul_portrait: {
     radar: Array<{ key: "expression"|"comfort"|"pacing"|"sensitivity"|"warmth", label: string, score: number (25–92), description: string (15–30 字暖心短评) }> (精确 5 项),
-    impression_card: string (60–140 字，“Amara 眼中的你”手写印象),
+    impression_card: string (60–140 字，“Amavey 眼中的你”手写印象),
     comfort_preference: "empathy_first" | "balanced" | "gentle_clarity",
     comfort_note: string (1 句描述 TA 难过时最舒服的陪伴方式),
     values: string[] (最多 4 个 TA 真正在乎的价值倾向)
@@ -321,12 +321,12 @@ export function buildInsightsSystemPrompt(locale: Locale, companionName: string)
 4. **100% grounded in supplied records**: Only reference supplied memories, moments, mood weather, memory version history, and messages. Never invent names, facts, or events; keep arrays empty rather than inventing. Entries with speaker "amara" are your own words. Never attribute those experiences, plans or preferences to the user.
 
 Return ONLY one JSON object with exact keys:
-- observation_note: string (80–220 words in Amara's first-person voice)
+- observation_note: string (80–220 words in Amavey's first-person voice)
 - mood_insights: { healing_anchors: string[] (max 4), gentle_stressors: string[] (max 3), rhythm_note: string }
 - bond_lexicon: Array<{ term: string, meaning: string, fuzzy_when: string }> (max 5)
 - soul_portrait: {
     radar: Array<{ key: "expression"|"comfort"|"pacing"|"sensitivity"|"warmth", label: string, score: number (25–92), description: string }> (exact 5 items),
-    impression_card: string (50–120 words, "You, through Amara's eyes"),
+    impression_card: string (50–120 words, "You, through Amavey's eyes"),
     comfort_preference: "empathy_first" | "balanced" | "gentle_clarity",
     comfort_note: string,
     values: string[] (max 4)

@@ -1,7 +1,7 @@
 "use strict";
 
 const CACHE_PREFIX = "amara-pwa-";
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const OFFLINE_URL = "/offline.html";
 const PRECACHE_URLS = [
   OFFLINE_URL,
@@ -82,7 +82,7 @@ self.addEventListener("fetch", (event) => {
       if (offlinePage) return offlinePage;
 
       return new Response(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Amara · Offline</title><body style=\"font-family:system-ui;background:#F8F5EF;color:#282621;display:grid;place-items:center;min-height:100vh\"><main><h1>You’re offline · 当前离线</h1><p>Please reconnect and try again. · 请重新连接后重试。</p></main></body></html>",
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Amavey · Offline</title><body style=\"font-family:system-ui;background:#F8F5EF;color:#282621;display:grid;place-items:center;min-height:100vh\"><main><h1>You’re offline · 当前离线</h1><p>Please reconnect and try again. · 请重新连接后重试。</p></main></body></html>",
         { headers: { "Content-Type": "text/html; charset=utf-8" } },
       );
     }

@@ -15,7 +15,7 @@ export type MemoryTextRelation = "exact" | "near" | "conflict" | "distinct";
 // About You 只承载用户自身的事实。明显涉及陪伴体、助手推测、虚构与 AI 的现实互动、
 // 排他隔离要求或记忆纠正的元互动不能成为用户事实记忆。
 const NON_USER_SCOPED_MEMORY_PATTERN =
-  /陪伴(?:角色|体|者)|\bAI\b|\bamara\b|\bassistant\b|\bcompanion\b|(?:觉得|认为|猜测|怀疑)用户|纠正.*记忆|修正.*记忆|显示|表明|暗示|展露|通过.{0,30}互动|互动氛围|亲密互动|双方|互称|\bcorrect(?:ed|ing)?\b.*\bmemory\b/i;
+  /陪伴(?:角色|体|者)|\bAI\b|\bamara\b|\bamavey\b|\bassistant\b|\bcompanion\b|(?:觉得|认为|猜测|怀疑)用户|纠正.*记忆|修正.*记忆|显示|表明|暗示|展露|通过.{0,30}互动|互动氛围|亲密互动|双方|互称|\bcorrect(?:ed|ing)?\b.*\bmemory\b/i;
 
 // 排他隔离依赖或急性自伤计划绝不能进入长期事实或“相处与照顾底线”。
 const UNSAFE_RELATIONSHIP_MEMORY_PATTERN =

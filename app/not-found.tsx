@@ -13,7 +13,7 @@ export default function NotFound() {
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <div className="mx-auto flex min-h-screen max-w-3xl flex-col px-5 py-8 sm:px-8 sm:py-12">
         <header className="flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amara home">
+          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amavey home">
             <AmaraLogo height={25} decorative />
           </Link>
           <LocaleToggle className="!min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />
@@ -27,8 +27,8 @@ export default function NotFound() {
             </h1>
             <p className="mt-4 text-sm leading-7 text-[#6e685f]">
               {zh
-                ? "链接可能已经失效，或者地址拼写有误。你可以先回到首页，或者直接去和 Amara 说话。"
-                : "The link may have moved or been mistyped. You can head back home or jump straight into your space with Amara."}
+                ? "链接可能已经失效，或者地址拼写有误。你可以先回到首页，或者直接去和 Amavey 说话。"
+                : "The link may have moved or been mistyped. You can head back home or jump straight into your space with Amavey."}
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Link

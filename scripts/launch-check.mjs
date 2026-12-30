@@ -1,6 +1,6 @@
 const args = process.argv.slice(2);
 const baseArg = args.find((arg) => arg.startsWith("--base-url="));
-const baseUrl = new URL(baseArg?.slice("--base-url=".length) || process.env.LAUNCH_CHECK_URL || "https://www.amarapjy.xyz");
+const baseUrl = new URL(baseArg?.slice("--base-url=".length) || process.env.LAUNCH_CHECK_URL || "https://amavey.com");
 if (baseUrl.protocol !== "https:" && baseUrl.hostname !== "localhost" && baseUrl.hostname !== "127.0.0.1") {
   throw new Error("Launch checks require HTTPS (except for localhost).");
 }
@@ -22,9 +22,9 @@ async function request(path, options = {}) {
 try {
   const status = await request("/api/companion/status");
   const body = await status.json();
-  check("Amara voice v4 is deployed and configured", status.ok && body.version === "amara-voice-v4" && body.ready === true, "HTTP " + status.status);
+  check("Amavey voice v4 is deployed and configured", status.ok && body.version === "amara-voice-v4" && body.ready === true, "HTTP " + status.status);
 } catch {
-  check("Amara voice v4 is deployed and configured", false, "No deployment status available");
+  check("Amavey voice v4 is deployed and configured", false, "No deployment status available");
 }
 
 const publicPages = ["/", "/login", "/pricing", "/privacy", "/terms", "/content-policy", "/cancellation", "/contact", "/reset-password"];

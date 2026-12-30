@@ -119,7 +119,7 @@ export async function POST(req: Request) {
       relationship_type,
       gender,
       profile_key: gender,
-      companion_name: "Amara",
+      companion_name: "Amavey",
       user_nickname: userNickname,
       persona: "gentle",
       relationship_stage: 5,

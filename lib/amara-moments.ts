@@ -48,7 +48,7 @@ export function amaraMomentText(value: string | null | undefined, nickname: stri
 
   if (locale === "zh") {
     text = text
-      .replace(/陪伴角色|AI伴侣|AI 伴侣|assistant|Amara/gi, "我")
+      .replace(/陪伴角色|AI伴侣|AI 伴侣|assistant|Amara|Amavey/gi, "我")
       .replace(/这位用户|该用户|用户|TA/g, name)
       .replaceAll(`${name}提到`, `${name}告诉我`)
       .replaceAll(`${name}主动说`, `${name}主动对我说`)
@@ -58,17 +58,17 @@ export function amaraMomentText(value: string | null | undefined, nickname: stri
     // alongside third-person "she/her/he/his" ("Amara completed her morning loop...").
     // Repair those as second-person ("You completed your morning loop...") before converting self-references.
     const roleReversedUserAction =
-      /\bAmara\b.*\b(?:her|hers|she|his|him|he)\b/i.test(text) ||
-      /^\s*Amara\s+(?:did|completed|went|walked|tried|finished|skipped|cooked|ran|slept|worked|rehearsed|practiced|texted|left)\b/i.test(text);
+      /\b(?:Amara|Amavey)\b.*\b(?:her|hers|she|his|him|he)\b/i.test(text) ||
+      /^\s*(?:Amara|Amavey)\s+(?:did|completed|went|walked|tried|finished|skipped|cooked|ran|slept|worked|rehearsed|practiced|texted|left)\b/i.test(text);
     if (roleReversedUserAction) {
       text = text
-        .replace(/\bAmara\b/g, "You")
+        .replace(/\b(?:Amara|Amavey)\b/g, "You")
         .replace(/\b(?:her|his)\b/g, "your")
         .replace(/\b(?:hers)\b/g, "yours")
         .replace(/\b(?:she|he)\b/g, "you")
         .replace(/\b(?:him)\b/g, "you");
     } else {
-      text = text.replace(/\b(the companion|companion character|the assistant|assistant|Amara)\b/gi, "I");
+      text = text.replace(/\b(the companion|companion character|the assistant|assistant|Amara|Amavey)\b/gi, "I");
     }
     text = text
       .replace(/\b(the user|this user|user|TA)\b/gi, name)

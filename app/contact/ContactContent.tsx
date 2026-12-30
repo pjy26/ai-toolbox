@@ -25,13 +25,13 @@ export default function ContactContent() {
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <div className="mx-auto max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
         <div className="mb-12 flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amara home">
+          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amavey home">
             <AmaraLogo height={25} decorative />
           </Link>
           <LocaleToggle className="!min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />
         </div>
         <div className="mb-10 text-center">
-          <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-[#a34f3d]">Amara support</p>
+          <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-[#a34f3d]">Amavey support</p>
           <h1 className="font-serif text-4xl tracking-[-0.03em] sm:text-5xl">{t.contact.title}</h1>
           <p className="mx-auto mt-4 max-w-xl text-sm leading-7 text-[#6e685f]">{t.contact.subtitle}</p>
         </div>
@@ -43,7 +43,7 @@ export default function ContactContent() {
               <h2 className="font-serif text-2xl font-semibold">{t.contact.email}</h2>
               <p className="mt-2 text-sm text-[#6e685f]">{t.contact.fastest}</p>
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                <a href={supportMailto("Amara support", locale === "zh" ? "请在这里说明你的请求。\n\n账号邮箱：" : "Please describe your request here.\n\nAccount email: ")} className="break-all py-2 font-mono text-sm text-[#923f30] underline underline-offset-4 sm:text-base">
+                <a href={supportMailto("Amavey support", locale === "zh" ? "请在这里说明你的请求。\n\n账号邮箱：" : "Please describe your request here.\n\nAccount email: ")} className="break-all py-2 font-mono text-sm text-[#923f30] underline underline-offset-4 sm:text-base">
                   {SUPPORT_EMAIL}
                 </a>
                 <button

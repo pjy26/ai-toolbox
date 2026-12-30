@@ -30,7 +30,7 @@ function countPromptDirectives(prompt: string) {
 test("Ordinary chat keeps persona clean with safety guardrails externalized and no legacy context or sampling overrides", async () => {
   for (const locale of ["zh", "en"] as const) {
     const safety = buildIndependentSafetyGuardPrompt(locale);
-    assert.doesNotMatch(safety, /Amara|Mamo|恋人|人格|梦境|亲密|段落|气泡|\bpersona\b|tone|greeting|dream vault|nickname|background_context/i);
+    assert.doesNotMatch(safety, /Amara|Amavey|Mamo|恋人|人格|梦境|亲密|段落|气泡|\bpersona\b|tone|greeting|dream vault|nickname|background_context/i);
     for (const message of ["  嗯  ", "Mamo 在哪？", "我想聊聊那场梦", "What are you up to?", "a\n\nb"]) {
       const options = {
         message, locale, history: [],
@@ -87,7 +87,7 @@ test("External safety router handles acute risk, reality grounding, medical advi
     ]) {
       assert.ok(messages[0].content.startsWith(buildIndependentSafetyGuardPrompt(locale)));
       assert.equal(messages[0].content.includes(CHAT_PERSONA[locale]), false);
-      assert.doesNotMatch(messages[0].content, /Amara|主动调侃|lean in first/i);
+      assert.doesNotMatch(messages[0].content, /Amara|Amavey|主动调侃|lean in first/i);
     }
     const safe = locale === "zh" ? "我现在安全了" : "I'm safe now";
     const resumed = buildCompanionMessages({ locale, message: safe, history: previous });

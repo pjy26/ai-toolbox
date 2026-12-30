@@ -18,4 +18,4 @@ jobs:
           curl --fail-with-body --silent --show-error --max-time 90 \
             --request POST \
             --header "Authorization: Bearer ${CRON_SECRET}" \
-            https://www.amarapjy.xyz/api/jobs/nightly
+            https://amavey.com/api/jobs/nightly

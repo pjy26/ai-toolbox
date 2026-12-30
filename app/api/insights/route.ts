@@ -141,7 +141,7 @@ export async function GET(req: Request) {
   // Prefer the latest snapshot matching the current locale; fall back to latest snapshot or warm heuristic baseline.
   const latestMatching = snapshots.find((s: any) => s.locale === locale) || snapshots[0] || null;
   const baseline = buildHeuristicBaselineInsights({
-    companionName: companion.companion_name || "Amara",
+    companionName: companion.companion_name || "Amavey",
     nickname: companion.user_nickname || null,
     locale,
     memories: combinedMemories,
@@ -230,7 +230,7 @@ export async function GET(req: Request) {
     {
       companion: {
         id: companion.id,
-        name: companion.companion_name || "Amara",
+        name: companion.companion_name || "Amavey",
         nickname: companion.user_nickname || null,
         persona: companion.persona || "gentle",
         relationshipStage: companion.relationship_stage ?? 5,
@@ -329,8 +329,8 @@ export async function POST(req: Request) {
         {
           error:
             locale === "zh"
-              ? "Amara 刚整理过一次观察手记，过半天再让她沉淀新的感悟吧。"
-              : "Amara just wrote a fresh journal entry—give it a little time before refreshing again.",
+              ? "Amavey 刚整理过一次观察手记，过半天再让她沉淀新的感悟吧。"
+              : "Amavey just wrote a fresh journal entry—give it a little time before refreshing again.",
           code: "INSIGHTS_COOLDOWN",
         },
         { status: 429 },
@@ -416,7 +416,7 @@ export async function POST(req: Request) {
     const comfortOverride = (existingSnapshots[0]?.comfort_style as ComfortStyle | null) || null;
 
     const { payload, model } = await synthesizeMultidimensionalInsights({
-      companionName: companion.companion_name || "Amara",
+      companionName: companion.companion_name || "Amavey",
       nickname: companion.user_nickname || null,
       persona: companion.persona || "gentle",
       relationshipStage: companion.relationship_stage ?? 5,
@@ -540,7 +540,7 @@ export async function PATCH(req: Request) {
 
   let snapshotId: string | null = latestRes.data?.id || null;
   const baseline = buildHeuristicBaselineInsights({
-    companionName: companion.companion_name || "Amara",
+    companionName: companion.companion_name || "Amavey",
     nickname: companion.user_nickname || null,
     locale,
     memories: [],

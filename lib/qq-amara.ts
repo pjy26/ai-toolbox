@@ -84,19 +84,19 @@ export async function handleQQAmaraMessage(message: QQIncomingMessage): Promise<
 
   const allowed = parseAllowedQQOpenIds(process.env.QQ_ALLOWED_OPENIDS);
   if (!allowed.has(message.authorOpenId)) {
-    await sendQQText(message, "这个 Amara 体验实例还没有授权你的 QQ。请先发送 /whoami，再把 OpenID 交给实例管理员。");
+    await sendQQText(message, "这个 Amavey 体验实例还没有授权你的 QQ。请先发送 /whoami，再把 OpenID 交给实例管理员。");
     return;
   }
 
   const userId = process.env.QQ_AMARA_USER_ID?.trim();
   if (!userId) {
-    await sendQQText(message, "Amara 的 QQ 账号绑定还没有配置好，请稍后再试。");
+    await sendQQText(message, "Amavey 的 QQ 账号绑定还没有配置好，请稍后再试。");
     return;
   }
   const admin = createServerAdminClient();
   const companionId = await resolveCompanionId(admin, userId);
   if (!companionId) {
-    await sendQQText(message, "还没有找到可聊天的陪伴角色，请先在 Amara 网页端创建并选择 TA。");
+    await sendQQText(message, "还没有找到可聊天的陪伴角色，请先在 Amavey 网页端创建并选择 TA。");
     return;
   }
   const baseTitle = sessionBaseTitle(message);

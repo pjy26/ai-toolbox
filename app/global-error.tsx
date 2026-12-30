@@ -38,7 +38,7 @@ export default function GlobalError({
           }}
         >
           <p style={{ margin: 0, fontSize: 12, fontWeight: 600, letterSpacing: "0.18em", textTransform: "uppercase", color: "#A34F3D" }}>
-            Amara
+            Amavey
           </p>
           <h1 style={{ margin: "14px 0 0", fontSize: 28, fontWeight: 500, lineHeight: 1.25 }}>
             Something went wrong · 页面遇到了一点意外

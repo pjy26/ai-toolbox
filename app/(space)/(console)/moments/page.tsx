@@ -84,7 +84,7 @@ export default function ChroniclesPage() {
   const moments = data?.moments || [];
   const chronicles = data?.chronicles || null;
   const nickname = data?.companion?.user_nickname || (isZh ? "你" : "You");
-  const companionName = data?.companion?.companion_name || "Amara";
+  const companionName = data?.companion?.companion_name || "Amavey";
 
   // Source-Linked Moments filter & verbatim source reveal
   const [filter, setFilter] = useState<MomentEventType | "all">("all");
@@ -217,7 +217,7 @@ export default function ChroniclesPage() {
             className="mt-7 inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-[#9e4837] px-5 text-sm font-medium text-white transition-colors hover:bg-[#833a2c]"
           >
             <MessageCircle className="h-4 w-4" aria-hidden="true" />
-            {isZh ? "去和 Amara 聊聊" : "Start talking"}
+            {isZh ? "去和 Amavey 聊聊" : "Start talking"}
           </Link>
         </div>
       ) : (

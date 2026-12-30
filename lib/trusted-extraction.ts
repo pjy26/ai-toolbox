@@ -51,9 +51,9 @@ CRITICAL GROUNDING & SAFETY RULES:
 
 4) event: null or one genuine shared milestone/support/achievement/conflict_together/deep_feeling {type, description, quote}, grounded in this exchange (quote verbatim from current user message), description in requested locale.
    STRICT PERSPECTIVE RULE for event.description:
-   - Write strictly in Amara's voice: "I / me / my" refers ONLY to Amara; "you / your" (or "你") refers ONLY to the user.
+   - Write strictly in Amavey's voice: "I / me / my" refers ONLY to Amavey; "you / your" (or "你") refers ONLY to the user.
    - NEVER use third-person pronouns (she/her/he/him/the user/TA) to refer to the user.
-   - NEVER attribute the user's real-world action to Amara (wrong: "I completed her morning walk"; right: "You told me you finished your morning walk with your phone left at home, and it felt good to hear how calm it made you").
+   - NEVER attribute the user's real-world action to Amavey (wrong: "I completed her morning walk"; right: "You told me you finished your morning walk with your phone left at home, and it felt good to hear how calm it made you").
 5) emotion: {valence:-1 to 1, arousal:0 to 1, tags:[]}.
 6) scene: {current_activity, last_topic}, brief, no invented activity.${INTERACTION_EXTRACTION_PROMPT_SECTION}`;
 
@@ -280,7 +280,7 @@ function hasUngroundedQualifiers(summary: string, evidence: string, recentContex
 const THIRD_PERSON_USER_PRONOUN =
   /\b(?:she|her|hers|he|him|his|the\s+user|this\s+user)\b|(?:这位|该)?用户|(?<![A-Za-z])TA(?![A-Za-z])/i;
 const COMPANION_SUBJECT_ACTION =
-  /\bAmara\s+(?:did|completed|went|walked|tried|felt|had|said|finished|skipped|left)\b/i;
+  /\b(?:Amara|Amavey)\s+(?:did|completed|went|walked|tried|felt|had|said|finished|skipped|left)\b/i;
 const USER_FIRST_PERSON_ACTION =
   /^\s*I\s+(did|went|walked|completed|finished|tried|skipped|cooked|ran|ate|slept|worked|rehearsed|practiced|texted|replied|stretched|made|bought|took)\b/i;
 

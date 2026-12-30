@@ -175,7 +175,7 @@ function showReply(parent, text, cue, pending = false) {
   const icon = add(row, "img");
   icon.src = "/logo.svg";
   icon.width = icon.height = 25;
-  icon.alt = "Amara";
+  icon.alt = "Amavey";
   fillReply(add(row, "p", undefined, pending ? "pending" : ""), text, cue);
 }
 function renderChat(pending, retry = false) {
@@ -257,7 +257,7 @@ function savePage(collection, page, number, label, ink) {
   ctx.fillRect(0,0,1080,1200);
   ctx.fillStyle = ink;
   ctx.font = "italic 40px Georgia, serif";
-  ctx.fillText("Amara    /    0" + number,84,124);
+  ctx.fillText("Amavey    /    0" + number,84,124);
   ctx.font = "32px 'Microsoft YaHei', sans-serif";
   ctx.textAlign = "right";
   ctx.fillText(collection.title + "   ·   " + label,996,124);
@@ -284,7 +284,7 @@ function savePage(collection, page, number, label, ink) {
   ctx.fillRect(84,1080,912,2);
   const link = document.createElement("a");
   link.href = canvas.toDataURL();
-  link.download = "Amara-" + collection.title + "-" + page.title + "-" + label + ".png";
+  link.download = "Amavey-" + collection.title + "-" + page.title + "-" + label + ".png";
   link.click();
 }
 
@@ -300,7 +300,7 @@ function showPage(parent, collection, page, i, preview) {
   add(header,"span","0" + (i+1) + " / 03");
   add(card,"blockquote",page.edit?.text ?? page.draft);
   const footer = add(card,"div",undefined,"row");
-  add(footer,"span","Amara");
+  add(footer,"span","Amavey");
   add(footer,"small",collection.title + " · " + (preview ? "预演" : "") + label);
   const tools = add(parent,"div",undefined,"row projectTools");
   add(tools,"small",preview ? "模拟进度，未写入存档" : when(page.final?.at ?? page.edit?.at ?? page.started));
@@ -510,7 +510,7 @@ function record(parent, e, controls = false) {
     const details = add(card, "details");
     add(details, "summary", "第 " + t.session + " 段 · v" + t.version + " · " + when(t.at));
     add(details, "p", "你　" + t.user);
-    add(details, "p", "Amara　" + t.reply);
+    add(details, "p", "Amavey　" + t.reply);
   }
   if (controls) {
     const row = add(card, "div", undefined, "row");
@@ -708,7 +708,7 @@ $("history").onclick = () => {
     add(details,"summary","第 "+n+" 段 · "+turns.length+" 轮 · "+turns[0].user.slice(0,32));
     for (const t of turns) {
       add(details,"p","你　"+t.user);
-      add(details,"p","Amara v"+t.version+"　"+t.reply);
+      add(details,"p","Amavey v"+t.version+"　"+t.reply);
     }
   }
   $("past").showModal();

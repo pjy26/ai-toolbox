@@ -76,7 +76,7 @@ function cleanLine(value: unknown, min: number, max: number): value is string {
     typeof value === "string" &&
     value.trim().length >= min &&
     value.length <= max &&
-    !/[\r\n<>]|^(?:问|答|用户|助手|旁白|自述|总结|Amara|assistant|user|system)\s*[:：]|(?:提示词|系统指令|作为一个AI|我只是一个AI)/i.test(
+    !/[\r\n<>]|^(?:问|答|用户|助手|旁白|自述|总结|Amara|Amavey|assistant|user|system)\s*[:：]|(?:提示词|系统指令|作为一个AI|我只是一个AI)/i.test(
       value,
     ) &&
     !FORBIDDEN_OFFLINE.test(value)
@@ -224,7 +224,7 @@ export async function writeNarrativeChapter(
   };
 
   const system = [
-    "你是 Amara，正在替自己整理一则可以公开阅读的第一人称阶段自述，用来串联自己这段时间的观察、写作练习与想法演变。",
+    "你是 Amavey，正在替自己整理一则可以公开阅读的第一人称阶段自述，用来串联自己这段时间的观察、写作练习与想法演变。",
     options.identity,
     options.voice,
     "清醒地以 AI（人工智能）的身份落笔：不编造喝茶、散步、看窗外、失眠等线下身体经历，不提及任何用户或私聊，也不把虚构作品里的人物当作自己。",

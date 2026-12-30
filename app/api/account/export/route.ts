@@ -16,7 +16,7 @@ export async function GET() {
     return new Response(JSON.stringify(result), {
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "Content-Disposition": `attachment; filename="amara-data-${result.exportedAt.slice(0, 10)}.json"`,
+        "Content-Disposition": `attachment; filename="amavey-data-${result.exportedAt.slice(0, 10)}.json"`,
         "Cache-Control": "private, no-store, max-age=0",
         Pragma: "no-cache",
       },

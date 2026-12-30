@@ -18,18 +18,18 @@ console.log(JSON.stringify({ connection: "ok", store: { id: store.id, name: stor
 
 if (process.argv.includes("--setup")) {
   const plans = [
-    { id: "plus_monthly", name: "Amara Plus Monthly", billingPeriod: "monthly", amount: "6.99" },
-    { id: "plus_yearly", name: "Amara Plus Yearly", billingPeriod: "yearly", amount: "59.99" },
+    { id: "plus_monthly", name: "Amavey Plus Monthly", billingPeriod: "monthly", amount: "6.99" },
+    { id: "plus_yearly", name: "Amavey Plus Yearly", billingPeriod: "yearly", amount: "59.99" },
   ];
   const products = {};
   for (const plan of plans) {
     const { product } = await client.subscriptionProducts.create({
       storeId,
       name: plan.name,
-      description: "Amara Plus relationship membership",
+      description: "Amavey Plus relationship membership",
       billingPeriod: plan.billingPeriod,
       prices: { USD: { amount: plan.amount, taxCategory: "saas" } },
-      successUrl: "https://amarapjy.xyz/chat?payment=success",
+      successUrl: "https://amavey.com/chat?payment=success",
       metadata: { planId: plan.id },
     }, { idempotencyKey: `amara-test-${plan.id}-product-v1` });
     products[plan.id] = product.id;
@@ -39,7 +39,7 @@ if (process.argv.includes("--setup")) {
   const { webhook } = await client.webhooks.add({
     storeId,
     channel: "http",
-    url: "https://amarapjy.xyz/api/pay/waffo/webhook",
+    url: "https://amavey.com/api/pay/waffo/webhook",
     testMode: true,
     events: [
       "subscription.activated",

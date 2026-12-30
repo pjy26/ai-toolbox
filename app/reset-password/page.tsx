@@ -90,7 +90,7 @@ export default function ResetPasswordPage() {
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-[#f8f5ef] px-5 py-24 text-[#282621]">
-      <button type="button" onClick={() => router.push("/")} className="absolute left-5 top-6 inline-flex min-h-11 items-center sm:left-8" aria-label="Amara home">
+      <button type="button" onClick={() => router.push("/")} className="absolute left-5 top-6 inline-flex min-h-11 items-center sm:left-8" aria-label="Amavey home">
         <AmaraLogo height={24} decorative />
       </button>
       <LocaleToggle className="absolute right-5 top-4 !min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d] sm:right-8" />
@@ -101,7 +101,7 @@ export default function ResetPasswordPage() {
               ref={motionRef}
               theme="day"
               autoplay
-              replayLabel={locale === "zh" ? "重播 Amara 动效" : "Replay Amara animation"}
+              replayLabel={locale === "zh" ? "重播 Amavey 动效" : "Replay Amavey animation"}
               className="w-[216px] sm:w-[244px]"
             />
           </div>

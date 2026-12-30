@@ -1,4 +1,4 @@
-export const SUPPORT_EMAIL = "admin@amarapjy.xyz";
+export const SUPPORT_EMAIL = "support@amavey.com";
 export const MEMBERSHIP_CURRENCY = "USD" as const;
 
 export type MembershipTier = "free" | "plus" | "premium";

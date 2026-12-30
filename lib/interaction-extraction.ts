@@ -66,7 +66,7 @@ function isTrustedPreferenceValue(value: unknown): value is InteractionPreferenc
 export const INTERACTION_EXTRACTION_PROMPT_SECTION = `
 7) interaction_signals: optional array (return [] when unsure, ambiguous, polite filler, silence, third-party reporting, or requires guessing motive).
 Task: Find ONLY verifiable cases where the user (a) evaluates or corrects a specific prior assistant reply, (b) states an explicit future interaction preference or temporary boundary for a concrete topic/scene, (c) retires/renames/ends an earlier shared phrase or wait, or (d) actively adopts/reuses a shared phrase in a fitting context.
-CRITICAL SEPARATION: Never put user reactions to Amara's prior reply into facts[]; put them ONLY in interaction_signals[].
+CRITICAL SEPARATION: Never put user reactions to Amavey's prior reply into facts[]; put them ONLY in interaction_signals[].
 Each item {topicKey, sceneKey, topicLabel, scopeOwner, scopeKeywords, op, priorReplyId?, originMessageId?, evidenceSpan, evidenceKind, literal?, meaning?, preferenceValue?, explicitFuture?, duration?}:
 - topicKey & sceneKey: short lowercase ASCII slugs (^[a-z0-9][a-z0-9._-]{0,79}$) binding the concrete matter & scene. Reuse an exact existing topicKey/sceneKey from existingInteractionScopes when continuing the SAME owner + SAME matter; use a distinct key for a different owner or matter.
 - topicLabel: concise scope description (<= 60 chars, e.g. "妈妈发菜谱" or "自己上线的网站收到注册"), no raw transcript.
@@ -79,7 +79,7 @@ Each item {topicKey, sceneKey, topicLabel, scopeOwner, scopeKeywords, op, priorR
 - evidenceKind:
   * for "adopt": "named" (user explicitly names/renames the phrase) or "usedInContext" (user actively uses the phrase in context or explicitly affirms a specific shared reference with context—NEVER plain "哈哈"/"嗯" or a phrase belonging to someone else).
   * for "repair": "specificReaction" (user explicitly states a specific prior joke, question style, or reply felt uncomfortable, interrogative, dismissive, or off).
-  * for "preference": "explicitPreference" (user explicitly states how to respond in future similar situations, or states a clear ongoing topic boundary such as not wanting to discuss a topic, or welcomes Amara sharing her own views; explicitFuture MUST be true).
+  * for "preference": "explicitPreference" (user explicitly states how to respond in future similar situations, or states a clear ongoing topic boundary such as not wanting to discuss a topic, or welcomes Amavey sharing her own views; explicitFuture MUST be true).
   * for "retire": "completion" or "correction" (the wait ended, phrase retired, or phrase belongs to someone else).
   * for "resetStyle": "correction" (cancels a prior style preference).
   * for "pause": "temporaryPause" (temporary scope like "today/tonight/this time don't ask...").
@@ -87,7 +87,7 @@ Each item {topicKey, sceneKey, topicLabel, scopeOwner, scopeKeywords, op, priorR
 - literal (ONLY for "adopt", <= 32 chars) & meaning (ONLY for "adopt", <= 120 chars, neutral data meaning without private wounds).
 - preferenceValue (ONLY for "preference"): strictly one of "listen" | "start" | "celebrate" | "noProbe" | "shareView".
   * Use "noProbe" for explicit topic boundaries ("不愿聊感情/别问家庭/别追问") as well as non-probing preferences.
-  * Use "shareView" when the user explicitly welcomes Amara sharing her own opinions, tastes, or perspective.
+  * Use "shareView" when the user explicitly welcomes Amavey sharing her own opinions, tastes, or perspective.
 - duration: "local" (short-term, e.g. repair), "today" (expires end of local day, e.g. today-only pause), "session", or "ongoing" (explicit future preference / adopted phrase).`;
 
 export interface PriorMessageRef {

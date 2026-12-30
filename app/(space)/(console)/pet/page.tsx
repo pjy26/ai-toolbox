@@ -32,7 +32,7 @@ export default function PetPage() {
     if (profiles && !companion) router.replace("/chat");
   }, [profiles, companion, router]);
   if (!companion) return <PageLoader />;
-  return <PetHome key={companion.id} id={companion.id} companion={companion.companion_name || "Amara"} />;
+  return <PetHome key={companion.id} id={companion.id} companion={companion.companion_name || "Amavey"} />;
 }
 
 function PetHome({ id, companion }: { id: string; companion: string }) {

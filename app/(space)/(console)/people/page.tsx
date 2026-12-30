@@ -221,12 +221,12 @@ export default function PeoplePage() {
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="font-serif text-2xl text-[#282621]">
-                {locale === "zh" ? "把重要的人介绍给 Amara" : "Introduce someone important"}
+                {locale === "zh" ? "把重要的人介绍给 Amavey" : "Introduce someone important"}
               </h2>
               <p className="mt-1 text-xs leading-6 text-[#6e685f]">
                 {locale === "zh"
-                  ? "以后聊天再提起 TA 时，Amara 会自然接着这些线索，也会把新的近况持续收在这里。"
-                  : "When you bring them up in future talks, Amara will remember who they are and keep new updates here."}
+                  ? "以后聊天再提起 TA 时，Amavey 会自然接着这些线索，也会把新的近况持续收在这里。"
+                  : "When you bring them up in future talks, Amavey will remember who they are and keep new updates here."}
               </p>
             </div>
             <button
@@ -485,8 +485,8 @@ export default function PeoplePage() {
         <ConfirmDialog
           title={locale === "zh" ? `移除 ${deleting.name} 的记录吗？` : `Remove ${deleting.name}?`}
           description={locale === "zh"
-            ? "移除后，Amara 不会再把这些记录带进之后的对话，且无法恢复。"
-            : "Their saved notes will be removed from Amara’s memory and future conversations."}
+            ? "移除后，Amavey 不会再把这些记录带进之后的对话，且无法恢复。"
+            : "Their saved notes will be removed from Amavey’s memory and future conversations."}
           confirmLabel={locale === "zh" ? "确认移除" : "Remove"}
           busy={busy}
           onCancel={() => setDeleting(null)}

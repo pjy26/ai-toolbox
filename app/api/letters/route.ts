@@ -144,7 +144,7 @@ export async function POST(req: Request) {
     : null;
   const companionId = requestedCompanionId || (await getActiveCompanionId(supabase, user.id));
   if (!companionId) {
-    return NextResponse.json({ error: locale === "zh" ? "请先与 Amara 开始对话。" : "Start a conversation with Amara first." }, { status: 404 });
+    return NextResponse.json({ error: locale === "zh" ? "请先与 Amavey 开始对话。" : "Start a conversation with Amavey first." }, { status: 404 });
   }
 
   // Cap active unopened custom sealed letters per companion (works both pre- and post-migration).

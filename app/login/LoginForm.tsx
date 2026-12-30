@@ -36,7 +36,7 @@ const MOTION_COPY = {
       opening: "Welcome ",
       ending: "back.",
       submit: "Sign in",
-      prompt: "New to Amara?",
+      prompt: "New to Amavey?",
       toggle: "Create an account",
       passwordPlaceholder: "Password",
       done: "Right where we left off.",
@@ -504,7 +504,7 @@ export default function LoginForm() {
         ref={chromeLeftRef}
         href="/"
         className="amara-login-chrome absolute left-5 top-5 z-20 inline-flex min-h-11 items-center sm:left-8"
-        aria-label="Amara home"
+        aria-label="Amavey home"
       >
         <AmaraSymbol size={24} decorative />
       </Link>
@@ -521,7 +521,7 @@ export default function LoginForm() {
             ref={logoBtnRef}
             type="button"
             onClick={handleLogoClick}
-            aria-label={isZh ? "重播 Amara 动效" : "Replay Amara"}
+            aria-label={isZh ? "重播 Amavey 动效" : "Replay Amavey"}
             className="amara-login-logo"
           >
             <AmaraMotionLogo

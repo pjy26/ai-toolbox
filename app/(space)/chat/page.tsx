@@ -181,7 +181,7 @@ function ChatInner() {
             locale: localeRef.current,
           }),
         });
-        if (!createRes.ok) throw new Error("Could not create Amara");
+        if (!createRes.ok) throw new Error("Could not create Amavey");
         await reloadProfiles();
         return;
       }
@@ -516,7 +516,7 @@ function ChatInner() {
           <div className="flex min-w-0 items-center justify-center gap-2.5">
             <AmaraSymbol size={32} decorative />
             <div className="min-w-0">
-              <div className="text-sm font-medium leading-tight" style={{ letterSpacing: 2.5, color: "#282621" }}>Amara</div>
+              <div className="text-sm font-medium leading-tight" style={{ letterSpacing: 2.5, color: "#282621" }}>Amavey</div>
               <div className="mt-1 truncate text-[13px] leading-tight transition-colors" style={{ color: loading ? "#A34F3D" : "#695b51" }}>
                 {loading
                   ? (slowReplyHint === "recovering"
@@ -648,7 +648,7 @@ function ChatInner() {
                         className="flex h-10 w-fit items-center gap-1.5 rounded-[18px] rounded-bl-[5px] border border-[#E5DDD1] bg-[#FFFDF8] px-4 shadow-[0_1px_2px_rgba(91,65,47,0.04)] motion-reduce:!animate-none"
                         role="status"
                         data-typing-indicator="true"
-                        aria-label={locale === "zh" ? "Amara 正在输入" : "Amara is typing"}
+                        aria-label={locale === "zh" ? "Amavey 正在输入" : "Amavey is typing"}
                         style={{ animation: "bubblePop 0.2s cubic-bezier(0.22, 1, 0.36, 1)" }}
                       >
                         {[0, 1, 2].map((dot) => (
@@ -739,7 +739,7 @@ function ChatInner() {
           </button>
         </div>
         {writeInParts && <p role="status" className="mx-auto mt-2 max-w-[720px] text-center text-xs text-[#824122]">
-          {locale === "zh" ? "回车只换行，点发送后 Amara 才会收到。" : "Enter adds a line. Amara only receives the message when you tap send."}
+          {locale === "zh" ? "回车只换行，点发送后 Amavey 才会收到。" : "Enter adds a line. Amavey only receives the message when you tap send."}
         </p>}
         <p className="mx-auto mt-2 w-full max-w-[720px] text-center text-[13px] leading-5 text-[#695b51]">
           {copy.aiDisclosure}
@@ -1043,7 +1043,7 @@ function Paywall({ onClose }: { onClose: () => void }) {
           <X size={19} />
         </button>
         <h3 id="plus-title" className="flex items-center gap-2 font-serif text-3xl">
-          <AmaraSymbol size={28} decorative />Amara Plus
+          <AmaraSymbol size={28} decorative />Amavey Plus
         </h3>
         <p className="mt-3 text-sm leading-6 text-[#695b51]">{copy.paywallLoverBody}</p>
         <MembershipBenefits items={plusBenefits[locale]}

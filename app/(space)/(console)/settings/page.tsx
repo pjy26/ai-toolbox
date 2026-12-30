@@ -92,7 +92,7 @@ export default function SettingsPage() {
       const url = URL.createObjectURL(await response.blob());
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `amara-data-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.download = `amavey-data-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -175,9 +175,9 @@ export default function SettingsPage() {
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="font-semibold text-[#282621]">
                     {tier === "premium"
-                      ? "Amara Premium"
+                      ? "Amavey Premium"
                       : tier === "plus"
-                        ? "Amara Plus"
+                        ? "Amavey Plus"
                         : locale === "zh"
                           ? "免费版"
                           : "Free"}

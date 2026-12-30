@@ -89,7 +89,7 @@ function Introduction({ t, signedIn, chat, paused, toggle, index, select }: Intr
           <time><Icon size={19} strokeWidth={1.5}/>{clock}</time>
           <h2 id="letter-heading">{t.letterTitle}</h2>
           <p>{t.letters[index]}</p>
-          <i>Amara</i>
+          <i>Amavey</i>
           <Link href={chat}>{signedIn ? t.back : t.begin} <ArrowRight size={17}/></Link>
         </div>
       </dialog>
@@ -150,7 +150,7 @@ function Sample({ t, chat, signedIn }: { t: HomeCopy; chat: string; signedIn: bo
           <div key={index} className={s.messages}>
             {index === 2 && <p className={s.timestamp}>{t.sceneTime}</p>}
             <p className={s.user}><span className="sr-only">{t.you} </span>{scene.opening}</p>
-            <div className={s.says}><i aria-label="Amara" role="img" /><p>{scene.answer}</p></div>
+            <div className={s.says}><i aria-label="Amavey" role="img" /><p>{scene.answer}</p></div>
           </div>
           <p className={s.pick}>{index === 2 && t.later + " · "}{t.pick}</p>
           <div className={s.choices} role="group" aria-label={t.pick}>
@@ -164,7 +164,7 @@ function Sample({ t, chat, signedIn }: { t: HomeCopy; chat: string; signedIn: bo
           </div>
           <div aria-live="polite" id="response" aria-atomic="true">
             <div className={s.says} key={index + "-" + choice}>
-              <i aria-label="Amara" role="img"/><p>{scene.replies[choice][1]}</p>
+              <i aria-label="Amavey" role="img"/><p>{scene.replies[choice][1]}</p>
             </div>
           </div>
           <Link href={chat} className={s.textLink}>{signedIn ? t.back : t.begin}<ArrowUpRight size={16}/></Link>

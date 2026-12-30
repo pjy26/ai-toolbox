@@ -269,8 +269,8 @@ export default function LettersPage() {
       setBannerNotice(
         result.delayHours > 0
           ? locale === "zh"
-            ? `回信已寄出，Amara 的慢递回信正在路上，将在 ${result.delayHours} 小时后送达。`
-            : `Reply sent! Amara’s slow-mail reply is in transit and arrives in ${result.delayHours} hours.`
+            ? `回信已寄出，Amavey 的慢递回信正在路上，将在 ${result.delayHours} 小时后送达。`
+            : `Reply sent! Amavey’s slow-mail reply is in transit and arrives in ${result.delayHours} hours.`
           : copy.replySentBanner,
       );
       await reloadLetters();

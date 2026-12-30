@@ -10,21 +10,21 @@ import { openWaffoPortal } from "@/lib/waffo-browser";
 
 const copy = {
   en: {
-    eyebrow: "Amara membership support",
+    eyebrow: "Amavey membership support",
     title: "Cancel or manage your membership",
     intro: "Plus Monthly and Plus Yearly memberships renew automatically until canceled. You can stop future charges yourself in the secure customer portal—no email required. Previously purchased one-time passes expire automatically.",
     fixedTitle: "What happens when you cancel",
     fixedItems: [
       "Cancellation stops future automatic renewals; it does not end access immediately.",
       "You keep membership access until the end of the current paid billing period shown in the portal.",
-      "Deleting your Amara account or stopping use does not itself cancel a subscription.",
+      "Deleting your Amavey account or stopping use does not itself cancel a subscription.",
     ],
     renewalTitle: "Self-service cancellation",
-    renewalBody: "Sign in to the Amara account used for purchase, then open the customer portal. Select the subscription and choose Cancel. You can also view receipts, restore a canceled renewal, or use other available subscription controls there.",
+    renewalBody: "Sign in to the Amavey account used for purchase, then open the customer portal. Select the subscription and choose Cancel. You can also view receipts, restore a canceled renewal, or use other available subscription controls there.",
     portalAction: "Open customer portal",
     emailAction: "Email support instead",
-    emailSubject: "Amara membership cancellation support",
-    emailBody: "I need help managing or canceling my Amara membership renewal.\n\nAccount email: \nPlan: \nReceipt or order reference (if available): \n\nPlease confirm the cancellation and the date my paid access ends.",
+    emailSubject: "Amavey membership cancellation support",
+    emailBody: "I need help managing or canceling my Amavey membership renewal.\n\nAccount email: \nPlan: \nReceipt or order reference (if available): \n\nPlease confirm the cancellation and the date my paid access ends.",
     support: "Support",
     refundsTitle: "Refunds and access after cancellation",
     refundsBody: "Cancellation and refunds are separate requests. Canceling renewal does not automatically refund a previous payment. Any available refund or statutory withdrawal right depends on the purchase terms and applicable law. Include your order reference and account email when contacting support; never send passwords or full payment-card details.",
@@ -33,21 +33,21 @@ const copy = {
     pricing: "current pricing",
   },
   zh: {
-    eyebrow: "Amara 会员支持",
+    eyebrow: "Amavey 会员支持",
     title: "取消或管理会员",
     intro: "Plus 月付和年付会员会自动续费，直至取消。你可以在安全客户门户自行停止后续扣款，无需发送邮件。已购买的一次性体验会自动到期，无需取消。",
     fixedTitle: "取消后会发生什么",
     fixedItems: [
       "取消会停止后续自动续费，不会立即终止会员。",
       "你仍可继续使用至客户门户所示的当前已付账期结束。",
-      "删除 Amara 账号或停止使用，并不等于已取消订阅。",
+      "删除 Amavey 账号或停止使用，并不等于已取消订阅。",
     ],
     renewalTitle: "自助退订",
-    renewalBody: "登录购买时使用的 Amara 账号，再打开客户门户。选择对应订阅并点击取消。你也可以在门户查看收据、恢复已取消的续费，或使用其他可用的订阅管理功能。",
+    renewalBody: "登录购买时使用的 Amavey 账号，再打开客户门户。选择对应订阅并点击取消。你也可以在门户查看收据、恢复已取消的续费，或使用其他可用的订阅管理功能。",
     portalAction: "打开客户门户",
     emailAction: "改为联系客服",
-    emailSubject: "Amara 会员退订协助",
-    emailBody: "我需要协助管理或取消 Amara 会员续费。\n\n账号邮箱：\n套餐：\n收据或订单编号（如有）：\n\n请确认已取消续费，并告知已付费使用的截止日期。",
+    emailSubject: "Amavey 会员退订协助",
+    emailBody: "我需要协助管理或取消 Amavey 会员续费。\n\n账号邮箱：\n套餐：\n收据或订单编号（如有）：\n\n请确认已取消续费，并告知已付费使用的截止日期。",
     support: "客服邮箱",
     refundsTitle: "取消后的退款与使用",
     refundsBody: "退订与退款是相互独立的请求。取消续费不代表之前的付款会自动退回。可用的退款或法定撤回权取决于购买条款及适用法律。联系客服时请附上订单编号及账号邮箱；切勿发送密码或完整银行卡信息。",
@@ -80,7 +80,7 @@ export default function CancellationContent() {
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <main className="mx-auto max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
         <div className="mb-12 flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amara home">
+          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amavey home">
             <AmaraLogo height={25} decorative />
           </Link>
           <LocaleToggle className="!min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />

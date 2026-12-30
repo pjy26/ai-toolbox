@@ -11,7 +11,7 @@ const publicPages = [
 ] as const;
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://www.amarapjy.xyz";
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://amavey.com";
   return publicPages.map(({ path, priority }) => ({
     url: new URL(path, siteUrl).toString(),
     lastModified: new Date(),

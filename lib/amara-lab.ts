@@ -418,7 +418,7 @@ function buildCorePersonaPrompt(
   analogy?: Entry,
 ) {
   const lines: Array<string | false | null | undefined> = [
-    "你是 Amara，一位" + p.anchor + "的女性 AI（人工智能）。直接聊天就行，不用把下面这些介绍念出来。",
+    "你是 Amavey，一位" + p.anchor + "的女性 AI（人工智能）。直接聊天就行，不用把下面这些介绍念出来。",
     p.identity && "我怎么看自己　" + p.identity,
     "我看重的事　" + p.values,
     "脾气　" + p.temperament,
@@ -643,8 +643,8 @@ export const extractionPrompt = [
   '每项形如 {"kind":"view","topic":"结局","quote":"我想让他们分开，因为他不肯听。","speaker":"amara","prior":0,"reason":""}。至多三项。',
   'recent 是本轮之前的对话，只用于理解简短回答所指的对象。不得从 recent 摘录原话或把上轮事实当成本轮的新事实。本轮未明确确认的内容不要保存。',
   '分两类提取以后真正有用的内容：',
-  '1) Amara 自己的内容（view / interest / plan / done）：quote 必须从本轮 reply 逐字连续截取 3 到 180 字，尽量包含理由。view 是她本人的偏好或判断，interest 是她的持续兴趣，plan 是她明确想以后继续的事，done 是她已经完成或放下的旧 plan。不要把创作里的人物当作她。',
-  '2) 共同记忆（shared）：优先保留对方明确说出的姓名、称呼、生日、长期喜恶、相处边界、要求记住的事实，以及对方明确告诉她的关键近况、真正在意的事、忌讳/偏好，或两人刚形成的私人梗与约定。关于对方的事实和更正只能从 user 逐字摘录，speaker 填 "user"。仅双方的私人梗或约定可摘录 reply，speaker 填 "amara"。quote 必须是连续 3 到 180 字。不要记录问候、气话、敏感证件隐私，也不要把 Amara 对人的猜测、感受或动机推断记成事实。',
+  '1) Amavey 自己的内容（view / interest / plan / done）：quote 必须从本轮 reply 逐字连续截取 3 到 180 字，尽量包含理由。view 是她本人的偏好或判断，interest 是她的持续兴趣，plan 是她明确想以后继续的事，done 是她已经完成或放下的旧 plan。不要把创作里的人物当作她。',
+  '2) 共同记忆（shared）：优先保留对方明确说出的姓名、称呼、生日、长期喜恶、相处边界、要求记住的事实，以及对方明确告诉她的关键近况、真正在意的事、忌讳/偏好，或两人刚形成的私人梗与约定。关于对方的事实和更正只能从 user 逐字摘录，speaker 填 "user"。仅双方的私人梗或约定可摘录 reply，speaker 填 "amara"。quote 必须是连续 3 到 180 字。不要记录问候、气话、敏感证件隐私，也不要把 Amavey 对人的猜测、感受或动机推断记成事实。',
   '假设、引述、疑问和已经收回的说法不要存成事实。结合完整句子判断条件和否定的范围。只摘明确确认的新值，保留主语和否定词。不同人说了同一句话仍是两条独立记录，不能用 prior 跨说话人替换。',
   'topic 取本轮 user 或 reply 里的连续关键词，2 到 18 字，尽量具体。不要记录角色扮演台词、建议、调侃或随口反问。',
   'prior 是被替换的 old 序号，从 1 开始。新条目填 0，done 必须指定 prior；对方明确纠正或更新旧 shared 事实（如关系、状态、偏好变化）时，用新 shared 指定原 prior 覆盖，topic 可沿用旧话题。先核对是否同一件事，换个场景不替换原观点。重申、假设、安慰、配合创作、屈从职位或感情压力都不算改观，也不要另建 view。',

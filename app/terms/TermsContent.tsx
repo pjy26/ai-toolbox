@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { AmaraLogo } from "@/components/amara-brand";
 import { LocaleToggle, useLocale } from "@/components/locale-provider";
+import { SUPPORT_EMAIL } from "@/lib/membership-plans";
 
 const copy = {
   en: {
-    eyebrow: "Amara legal",
+    eyebrow: "Amavey legal",
     title: "Terms of Service",
     effective: "Effective November 1, 2026",
-    introBefore: "By creating an account or using Amara, you agree to these terms and the ",
+    introBefore: "By creating an account or using Amavey, you agree to these terms and the ",
     contentPolicy: "Content Policy",
     introAfter: ". If you do not agree, do not use the service.",
     footer: "Questions about these terms or a purchase? Email",
@@ -18,11 +19,11 @@ const copy = {
     sections: [
       {
         title: "Eligibility and accounts",
-        body: "You must be at least 18 years old to use Amara. You are responsible for providing accurate account information, protecting your credentials, and activity performed through your account. Contact support if you believe your account has been accessed without authorization.",
+        body: "You must be at least 18 years old to use Amavey. You are responsible for providing accurate account information, protecting your credentials, and activity performed through your account. Contact support if you believe your account has been accessed without authorization.",
       },
       {
         title: "An AI companion, not a human or professional",
-        body: "Amara is an AI. It does not have human consciousness, lived experiences, or independent real-world relationships. Responses, memories, relationship events, and Dreams may be incomplete or wrong. Dreams are imaginative content and are not facts about you or predictions. Amara is not a medical, mental-health, legal, or financial professional and is not an emergency or crisis service. Seek qualified human help when appropriate.",
+        body: "Amavey is an AI. It does not have human consciousness, lived experiences, or independent real-world relationships. Responses, memories, relationship events, and Dreams may be incomplete or wrong. Dreams are imaginative content and are not facts about you or predictions. Amavey is not a medical, mental-health, legal, or financial professional and is not an emergency or crisis service. Seek qualified human help when appropriate.",
       },
       {
         title: "Acceptable use",
@@ -38,7 +39,7 @@ const copy = {
       },
       {
         title: "Your content and generated content",
-        body: "You retain whatever rights you hold in content you submit. You give Amara permission to process that content as needed to operate, secure, and improve the service. You are responsible for having the right to submit it. AI output may not be unique and its legal ownership can depend on applicable law. Do not rely on generated content as an authoritative record without checking it.",
+        body: "You retain whatever rights you hold in content you submit. You give Amavey permission to process that content as needed to operate, secure, and improve the service. You are responsible for having the right to submit it. AI output may not be unique and its legal ownership can depend on applicable law. Do not rely on generated content as an authoritative record without checking it.",
       },
       {
         title: "Availability and changes",
@@ -46,15 +47,15 @@ const copy = {
       },
       {
         title: "Disclaimers and liability",
-        body: "To the extent permitted by applicable law, Amara is provided on an “as available” basis, without warranties that are not expressly stated. Nothing in these terms excludes rights, guarantees, or liabilities that cannot legally be excluded. You remain responsible for decisions you make based on generated content.",
+        body: "To the extent permitted by applicable law, Amavey is provided on an “as available” basis, without warranties that are not expressly stated. Nothing in these terms excludes rights, guarantees, or liabilities that cannot legally be excluded. You remain responsible for decisions you make based on generated content.",
       },
     ],
   },
   zh: {
-    eyebrow: "Amara 法律条款",
+    eyebrow: "Amavey 法律条款",
     title: "服务条款",
     effective: "生效日期：2026 年 11 月 1 日",
-    introBefore: "创建账号或使用 Amara，即表示你同意本条款及",
+    introBefore: "创建账号或使用 Amavey，即表示你同意本条款及",
     contentPolicy: "内容政策",
     introAfter: "。如你不同意，请勿使用本服务。",
     footer: "对本条款或购买有疑问？请发送邮件至",
@@ -63,11 +64,11 @@ const copy = {
     sections: [
       {
         title: "使用资格与账号",
-        body: "你必须年满 18 周岁方可使用 Amara。你应提供准确的账号信息、保护登录凭据，并对通过你的账号进行的活动负责。如你认为账号被未经授权访问，请联系客服。",
+        body: "你必须年满 18 周岁方可使用 Amavey。你应提供准确的账号信息、保护登录凭据，并对通过你的账号进行的活动负责。如你认为账号被未经授权访问，请联系客服。",
       },
       {
         title: "AI 伴侣，并非真人或专业人士",
-        body: "Amara 是 AI，不具备人类意识、真实生活经历或独立的现实人际关系。回复、记忆、关系事件及梦境可能不完整或存在错误。梦境属于想象性内容，不是关于你的事实或预测。Amara 不是医疗、心理健康、法律或金融专业人士，也不是紧急或危机援助服务。如有需要，请寻求合适的真人专业帮助。",
+        body: "Amavey 是 AI，不具备人类意识、真实生活经历或独立的现实人际关系。回复、记忆、关系事件及梦境可能不完整或存在错误。梦境属于想象性内容，不是关于你的事实或预测。Amavey 不是医疗、心理健康、法律或金融专业人士，也不是紧急或危机援助服务。如有需要，请寻求合适的真人专业帮助。",
       },
       {
         title: "可接受的使用方式",
@@ -83,7 +84,7 @@ const copy = {
       },
       {
         title: "你的内容与生成内容",
-        body: "你保留对提交内容所拥有的权利。你授权 Amara 为运营、保障安全和改进服务所需处理这些内容，并应确保自己有权提交。AI 输出可能并非独一无二，其法律权属可能取决于适用法律。未经核实，请勿将生成内容视为权威记录。",
+        body: "你保留对提交内容所拥有的权利。你授权 Amavey 为运营、保障安全和改进服务所需处理这些内容，并应确保自己有权提交。AI 输出可能并非独一无二，其法律权属可能取决于适用法律。未经核实，请勿将生成内容视为权威记录。",
       },
       {
         title: "服务可用性与变更",
@@ -91,7 +92,7 @@ const copy = {
       },
       {
         title: "免责声明与责任",
-        body: "在适用法律允许的范围内，Amara 按“实际可用”状态提供，不作未明确声明的保证。本条款不排除依法不得排除的权利、保证或责任。你仍需对基于生成内容作出的决定负责。",
+        body: "在适用法律允许的范围内，Amavey 按“实际可用”状态提供，不作未明确声明的保证。本条款不排除依法不得排除的权利、保证或责任。你仍需对基于生成内容作出的决定负责。",
       },
     ],
   },
@@ -105,7 +106,7 @@ export default function TermsContent() {
     <div className="min-h-screen bg-[#f8f5ef] text-[#282621]">
       <main className="mx-auto max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
         <div className="mb-12 flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amara home">
+          <Link href="/" className="inline-flex min-h-11 items-center" aria-label="Amavey home">
             <AmaraLogo height={25} decorative />
           </Link>
           <LocaleToggle className="!min-h-11 !px-2 !text-xs !font-medium !text-[#6e685f] hover:!text-[#a34f3d]" />
@@ -127,7 +128,7 @@ export default function TermsContent() {
           ))}
         </div>
         <footer className="mt-6 border border-[#d8cfc2] bg-[#fffdf8] p-5 text-sm leading-7 text-[#6e685f] shadow-[6px_6px_0_#e9e1d6]">
-          {c.footer} <a href="mailto:admin@amarapjy.xyz" className="break-all text-[#923f30] underline underline-offset-4">admin@amarapjy.xyz</a>.{" "}
+          {c.footer} <a href={`mailto:${SUPPORT_EMAIL}`} className="break-all text-[#923f30] underline underline-offset-4">{SUPPORT_EMAIL}</a>.{" "}
           <Link href="/cancellation" className="text-[#923f30] underline underline-offset-4">{c.cancellation}</Link> · <Link href="/privacy" className="text-[#923f30] underline underline-offset-4">{c.privacy}</Link>
         </footer>
       </main>
