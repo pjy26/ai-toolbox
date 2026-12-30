@@ -6,7 +6,7 @@ export type AccountExportUser = {
 };
 
 type ExportDatabase = { from: (table: string) => any };
-type QuerySpec = { table: string; column: string; order: string[] };
+type QuerySpec = { table: string; column: string; order: string[]; optional?: boolean };
 
 const directQueries = {
   settings: { table: "user_settings", column: "user_id", order: ["user_id"] },
@@ -25,9 +25,15 @@ const companionQueries = {
   memories: { table: "memory_summaries", column: "companion_id", order: ["id"] },
   memoryVersions: { table: "memory_versions", column: "companion_id", order: ["id"] },
   memoryEvidence: { table: "memory_evidence", column: "companion_id", order: ["memory_id", "revision", "message_id"] },
+  voiceMemoryEntries: { table: "voice_memory_entries", column: "companion_id", order: ["id"], optional: true },
   relationshipEvents: { table: "relationship_events", column: "companion_id", order: ["id"] },
   dreams: { table: "dream_entries", column: "companion_id", order: ["id"] },
 } satisfies Record<string, QuerySpec>;
+
+function isMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return error.code === "42P01" || error.code === "PGRST205";
+}
 
 async function selectOwnedRows(
   db: ExportDatabase,
@@ -41,7 +47,10 @@ async function selectOwnedRows(
     let query = db.from(spec.table).select("*").in(spec.column, values);
     for (const column of spec.order) query = query.order(column, { ascending: true });
     const { data, error } = await query.range(from, from + pageSize - 1);
-    if (error) throw new Error(`Could not export ${spec.table}`);
+    if (error) {
+      if (spec.optional && isMissingTableError(error)) return [];
+      throw new Error(`Could not export ${spec.table}`);
+    }
     const page = data || [];
     rows.push(...page);
     if (page.length < pageSize) return rows;
@@ -76,12 +85,20 @@ export async function buildAccountExport(
   const companionEntries = await Promise.all(
     Object.entries(companionQueries).map(async ([key, spec]) => [key, await selectOwnedRows(db, spec, companionIds, pageSize)] as const),
   );
-  const messages = await selectOwnedRows(
-    db,
-    { table: "chat_messages", column: "session_id", order: ["id"] },
-    sessionIds,
-    pageSize,
-  );
+  const [messages, voiceMemoryFocus] = await Promise.all([
+    selectOwnedRows(
+      db,
+      { table: "chat_messages", column: "session_id", order: ["id"] },
+      sessionIds,
+      pageSize,
+    ),
+    selectOwnedRows(
+      db,
+      { table: "voice_memory_focus", column: "session_id", order: ["source"], optional: true },
+      sessionIds,
+      pageSize,
+    ),
+  ]);
   const direct = Object.fromEntries(directEntries) as { [K in keyof typeof directQueries]: unknown[] };
   const companionData = Object.fromEntries(companionEntries) as { [K in keyof typeof companionQueries]: unknown[] };
 
@@ -101,6 +118,7 @@ export async function buildAccountExport(
       companions,
       chatSessions: sessions,
       chatMessages: messages,
+      voiceMemoryFocus,
       ...companionData,
     },
     notes: {

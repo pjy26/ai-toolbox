@@ -1,3 +1,5 @@
+import { validMonologue, type Monologue } from "./amara-monologue";
+import { publicArc, validNarrativeChapter, type NarrativeChapter } from "./amara-narrative";
 import { innerState, TICK_MS, type InnerState } from "./amara-inner";
 import { briefs, draftPage, editPage, finishPage, nextStudy, type Page, type Study } from "./amara-workshop";
 
@@ -7,6 +9,8 @@ export type Collection = {
   finished?: number; study?: Study;
 };
 export type Shelf = {
+  monologues?: Monologue[]; monologueAttempt?: number;
+  narratives?: NarrativeChapter[]; narrativeAttempt?: number;
   version: 1; tick: number; effort: number; current: Collection; archive: Collection[];
 };
 const archiveLimit = 12;
@@ -80,8 +84,12 @@ export function advanceShelf(prior: Shelf | undefined, now: number): Shelf {
 }
 
 export function projectView(s: Shelf) {
-  return { tick: s.tick, current: s.current, archive: s.archive, next: nextTask(s.current),
-    percent: Math.floor(s.effort * 100 / effortTarget) };
+  return {
+    tick: s.tick, current: s.current, archive: s.archive, next: nextTask(s.current),
+    percent: Math.floor(s.effort * 100 / effortTarget),
+    arc: publicArc(s),
+    narratives: s.narratives ?? [],
+  };
 }
 
 // Invalid or newer saves fail closed. Never replace one with a blank shelf.
@@ -102,6 +110,12 @@ export function parseShelf(raw: unknown): Shelf {
           && p.final.contrast >= 7 && typeof p.final.note === "string" : i === c.pages.length - 1))
     && (c.finished === undefined ? !c.pages[2]?.final : time(c.finished) && c.pages[2]?.final?.at === c.finished);
   if (s?.version !== 1 || !time(s.tick) || !time(s.effort) || s.effort >= effortTarget
+      || (s.monologueAttempt !== undefined && (!time(s.monologueAttempt) || s.monologueAttempt > s.tick))
+      || (s.monologues !== undefined && (!Array.isArray(s.monologues) || s.monologues.length > 12 ||
+        s.monologues.some((m, i) => !validMonologue(m, s.tick) || (i > 0 && m.tick >= s.monologues![i - 1].tick))))
+      || (s.narrativeAttempt !== undefined && (!time(s.narrativeAttempt) || s.narrativeAttempt > s.tick))
+      || (s.narratives !== undefined && (!Array.isArray(s.narratives) || s.narratives.length > 8 ||
+        s.narratives.some((n, i) => !validNarrativeChapter(n, s.tick) || (i > 0 && n.tick >= s.narratives![i - 1].tick))))
       || !Array.isArray(s.archive) || s.archive.length > archiveLimit || !valid(s.current)
       || s.archive.some((c,i) => !c.finished || !valid(c) || c.id >= (s.archive[i-1] ?? s.current).id)) {
     throw Error("Invalid workshop save");

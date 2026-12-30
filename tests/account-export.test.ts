@@ -42,6 +42,8 @@ test("account export scopes every privileged query to the owner and excludes int
     memory_summaries: [{ id: "mem1", companion_id: "c1", summary: "owner memory" }, { id: "mem2", companion_id: "c2", summary: "other-secret" }],
     memory_versions: [{ id: 1, companion_id: "c1", summary: "old owner memory" }, { id: 2, companion_id: "c2", summary: "other-secret" }],
     memory_evidence: [{ memory_id: "mem1", revision: 1, message_id: "m1", companion_id: "c1" }, { memory_id: "mem2", revision: 1, message_id: "m2", companion_id: "c2" }],
+    voice_memory_entries: [{ id: "ve1", companion_id: "c1", pointer: { id: "ve1" } }, { id: "ve2", companion_id: "c2", pointer: { id: "other-secret" } }],
+    voice_memory_focus: [{ source: "t1", session_id: "s1", focus: { used: ["ve1"] } }, { source: "t2", session_id: "s2", focus: { used: ["other-secret"] } }],
     letters: [{ id: "l1", user_id: "owner", content: "owner letter" }, { id: "l2", user_id: "other", content: "other-secret" }],
     orders: [{ id: "o1", user_id: "owner" }, { id: "o2", user_id: "other" }],
   });
@@ -56,6 +58,8 @@ test("account export scopes every privileged query to the owner and excludes int
   assert.deepEqual(result.data.memories.map((row: any) => row.id), ["mem1"]);
   assert.deepEqual(result.data.memoryVersions.map((row: any) => row.id), [1]);
   assert.deepEqual(result.data.memoryEvidence.map((row: any) => row.memory_id), ["mem1"]);
+  assert.deepEqual(result.data.voiceMemoryEntries.map((row: any) => row.id), ["ve1"]);
+  assert.deepEqual(result.data.voiceMemoryFocus.map((row: any) => row.source), ["t1"]);
   assert.deepEqual(result.data.letters.map((row: any) => row.id), ["l1"]);
   assert.deepEqual(result.data.orders.map((row: any) => row.id), ["o1"]);
   assert.equal(JSON.stringify(result).includes("other-secret"), false);

@@ -5,17 +5,21 @@ import { getAuthUser, getMembershipStatus } from "@/lib/auth";
 import { canAccessConsoleFeature, MAX_PINNED_MEMORIES, PREMIUM_REQUIRED_CODE } from "@/lib/access";
 import { getActiveCompanionId } from "@/lib/companions";
 import { listMemoryRecords } from "@/lib/memory-records";
+import { listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
+import { isMemoryEnabled } from "@/lib/user-settings";
 import { normalizePeopleList } from "@/lib/people-records";
 import { withGenerationGuard } from "@/lib/generation-guard";
 import { contentSafetyMessage, scanWaffoContent } from "@/lib/content-safety";
 import {
   aggregateDailyMoodWeather,
   buildHeuristicBaselineInsights,
+  dedupeInsightEntries,
   comfortStyleLabel,
   fuzzyTimeAgo,
   INSIGHTS_PROMPT_VERSION,
   INSIGHTS_REFRESH_COOLDOWN_MS,
   synthesizeMultidimensionalInsights,
+  voiceEntriesToInsightItems,
   type BondLexiconEntry,
   type ComfortStyle,
   type EmotionSnapshotRow,
@@ -73,9 +77,14 @@ export async function GET(req: Request) {
 
   const now = new Date();
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000).toISOString().slice(0, 10);
+  const admin = createServerAdminClient();
+  const memoryEnabled = await isMemoryEnabled(supabase, user.id);
 
-  const [memories, profileResult, eventsResult, lettersResult, emotionsResult, snapshotsResult] = await Promise.all([
+  const [memories, voiceEntries, profileResult, eventsResult, lettersResult, emotionsResult, snapshotsResult] = await Promise.all([
     listMemoryRecords(supabase, [companion.id], now).catch(() => []),
+    memoryEnabled
+      ? listCompanionVoiceEntries(admin, { userId: user.id, companionId: companion.id, limit: 120 }).catch((): VoiceMemoryItem[] => [])
+      : Promise.resolve<VoiceMemoryItem[]>([]),
     supabase.from("user_profiles").select("profile, updated_at").eq("companion_id", companion.id).maybeSingle(),
     supabase
       .from("relationship_events")
@@ -111,14 +120,23 @@ export async function GET(req: Request) {
       ? (profileResult.data.profile as Record<string, unknown>)
       : {};
   const people = normalizePeopleList(profileObj.important_people);
-  const events = eventsResult.error ? [] : (eventsResult.data || []);
+  const { voiceMemories, voiceEvents } = voiceEntriesToInsightItems(voiceEntries, companion.id);
+  const combinedMemories = dedupeInsightEntries(
+    [...memories, ...voiceMemories],
+    (item) => item.summary || "",
+  );
+  const rawEvents = eventsResult.error ? [] : (eventsResult.data || []);
+  const events = dedupeInsightEntries(
+    [...rawEvents, ...voiceEvents],
+    (item: any) => item.description || "",
+  );
   const letters = lettersResult.error ? [] : (lettersResult.data || []);
   const emotionRows = emotionsResult.error ? [] : ((emotionsResult.data || []) as EmotionSnapshotRow[]);
   const snapshots = snapshotsResult.error ? [] : (snapshotsResult.data || []);
 
   const moodWeather = aggregateDailyMoodWeather(emotionRows, locale, 30, now);
   const daysTogether = Math.max(1, Math.ceil((now.getTime() - Date.parse(companion.created_at)) / 86_400_000));
-  const pinnedCount = memories.filter((m) => m.is_pinned).length;
+  const pinnedCount = combinedMemories.filter((m) => m.is_pinned).length;
 
   // Prefer the latest snapshot matching the current locale; fall back to latest snapshot or warm heuristic baseline.
   const latestMatching = snapshots.find((s: any) => s.locale === locale) || snapshots[0] || null;
@@ -126,7 +144,7 @@ export async function GET(req: Request) {
     companionName: companion.companion_name || "Amara",
     nickname: companion.user_nickname || null,
     locale,
-    memories,
+    memories: combinedMemories,
     moments: events,
     rhythmSummary: moodWeather.rhythmSummary,
     comfortOverride: (latestMatching?.comfort_style as ComfortStyle | null) || null,
@@ -218,7 +236,7 @@ export async function GET(req: Request) {
         relationshipStage: companion.relationship_stage ?? 5,
       },
       stats: {
-        memoryCount: memories.length,
+        memoryCount: combinedMemories.length,
         momentCount: events.length,
         daysTogether,
         pinnedCount,
@@ -232,8 +250,9 @@ export async function GET(req: Request) {
       moodWeather,
       timeline,
       atlas: {
-        memories: memories.map((m) => ({
+        memories: combinedMemories.map((m: any) => ({
           id: m.id,
+          ...(m.voice_id ? {voice_id:m.voice_id, speaker:m.speaker, voice_kind:m.voice_kind, quote:m.quote} : {}),
           summary: m.summary,
           category: m.category,
           is_pinned: Boolean(m.is_pinned),
@@ -321,8 +340,12 @@ export async function POST(req: Request) {
 
   return withGenerationGuard(user.id, async () => {
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000).toISOString().slice(0, 10);
-    const [memories, profileResult, eventsResult, versionsResult, emotionsResult, sessionsResult] = await Promise.all([
+    const memoryEnabled = await isMemoryEnabled(supabase, user.id);
+    const [memories, voiceEntries, profileResult, eventsResult, versionsResult, emotionsResult, sessionsResult] = await Promise.all([
       listMemoryRecords(supabase, [companion.id], now).catch(() => []),
+      memoryEnabled
+        ? listCompanionVoiceEntries(admin, { userId: user.id, companionId: companion.id, limit: 120 }).catch((): VoiceMemoryItem[] => [])
+        : Promise.resolve<VoiceMemoryItem[]>([]),
       supabase.from("user_profiles").select("profile").eq("companion_id", companion.id).maybeSingle(),
       supabase
         .from("relationship_events")
@@ -369,7 +392,16 @@ export async function POST(req: Request) {
         ? (profileResult.data.profile as Record<string, unknown>)
         : {};
     const people = normalizePeopleList(profileObj.important_people);
-    const events = eventsResult.error ? [] : (eventsResult.data || []);
+    const { voiceMemories, voiceEvents } = voiceEntriesToInsightItems(voiceEntries, companion.id);
+    const combinedMemories = dedupeInsightEntries(
+      [...memories, ...voiceMemories],
+      (item) => item.summary || "",
+    );
+    const rawEvents = eventsResult.error ? [] : (eventsResult.data || []);
+    const events = dedupeInsightEntries(
+      [...rawEvents, ...voiceEvents],
+      (item: any) => item.description || "",
+    );
     const emotionRows = emotionsResult.error ? [] : ((emotionsResult.data || []) as EmotionSnapshotRow[]);
     const moodWeather = aggregateDailyMoodWeather(emotionRows, locale, 30, now);
     const daysTogether = Math.max(1, Math.ceil((now.getTime() - Date.parse(companion.created_at)) / 86_400_000));
@@ -391,7 +423,7 @@ export async function POST(req: Request) {
       daysTogether,
       activeDays,
       locale,
-      memories,
+      memories: combinedMemories,
       moments: events,
       people: people.map((p) => ({
         name: p.name,
@@ -428,7 +460,7 @@ export async function POST(req: Request) {
         comfort_style: payload.soul_portrait.comfort_preference,
         model,
         prompt_version: INSIGHTS_PROMPT_VERSION,
-        source_memory_count: memories.length,
+        source_memory_count: combinedMemories.length,
         source_moment_count: events.length,
       })
       .select("id, created_at")

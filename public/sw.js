@@ -1,7 +1,7 @@
 "use strict";
 
 const CACHE_PREFIX = "amara-pwa-";
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const OFFLINE_URL = "/offline.html";
 const PRECACHE_URLS = [
   OFFLINE_URL,
@@ -16,9 +16,11 @@ const PRECACHE_URLS = [
 const PWA_ASSETS = new Set(PRECACHE_URLS);
 const PUBLIC_OFFLINE_NAVIGATIONS = new Set([
   "/",
+  "/pricing",
   "/offline.html",
   "/privacy",
   "/terms",
+  "/cancellation",
   "/contact",
   "/content-policy",
 ]);

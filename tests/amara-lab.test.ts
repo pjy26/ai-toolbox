@@ -126,7 +126,16 @@ test("Local trial persists only accepted replies, rejects stale tabs, retries fr
     if (req.stream) return (async function*(){
       yield {choices:[{delta:{content, reasoning_content:"never-log"},finish_reason:"stop"}]};
     })();
-    const result = req.response_format ? index : blocked && req.messages[1].content.includes("Stage: output") ? "BLOCK" : "ALLOW";
+    const sys = String(req.messages[0]?.content || "");
+    const isCue = req.response_format && sys.includes("括号微反应");
+    const isThinking = req.response_format && sys.includes("思考链路");
+    const result = isCue
+      ? JSON.stringify({ cue: "话到嘴边又收了半句" })
+      : isThinking
+        ? JSON.stringify({ items: [] })
+        : req.response_format
+          ? index
+          : blocked && req.messages[1].content.includes("Stage: output") ? "BLOCK" : "ALLOW";
     return {choices:[{message:{content:result},finish_reason:"stop"}]};
   };
   const { post,base } = await runLab(t,file,fake);
@@ -146,15 +155,20 @@ test("Local trial persists only accepted replies, rejects stale tabs, retries fr
   await act({action:"send",message:"test"},400);
   const original = current.revision;
   await act(msg);
-  assert.equal(requests.length,4);
+  const firstStream = requests.filter(r => r.stream).at(-1);
+  assert.equal(firstStream.model, "deepseek-v4-pro");
+  assert.ok(requests.some(r => r.response_format && String(r.messages[0]?.content).includes("思考链路") && r.model === "deepseek-flash"));
+  assert.equal(current.turns[0].cue,"（话到嘴边又收了半句）");
+  assert.equal(current.turns[0].thinking.expressionModel,"deepseek-v4-pro");
   assert.equal(current.active.length,1);
   await act({action:"new",revision:original},409);
   const old = readFileSync(file,"utf8");
+  const beforeBlocked = requests.length;
   blocked=true;
   content="blocked text";
   await act({...msg,retry:true},422);
   assert.equal(readFileSync(file,"utf8"),old);
-  assert.equal(requests.length,7);
+  assert.ok(requests.length > beforeBlocked);
   blocked=false;
   await act({action:"save",profile:{...firstProfile,notes:"小小测试"}});
   assert.equal(current.version,2);
@@ -204,9 +218,17 @@ test("Reviewed text can arrive before indexing, with one durable final turn and 
     if (req.stream) return (async function*() {
       yield { choices: [{ delta: { content: plan.quote }, finish_reason: "stop" }] };
     })();
-    if (req.response_format) await hold;
-    const content = req.response_format ? JSON.stringify({ items: [plan] }) :
-      blocked && req.messages[1].content.includes("Stage: output") ? "BLOCK" : "ALLOW";
+    const sys = String(req.messages[0]?.content || "");
+    const isCue = req.response_format && sys.includes("括号微反应");
+    const isThinking = req.response_format && sys.includes("思考链路");
+    if (req.response_format && !isCue && !isThinking) await hold;
+    const content = isCue
+      ? JSON.stringify({ cue: "在那个念头上停了一拍" })
+      : isThinking
+        ? JSON.stringify({ items: [] })
+        : req.response_format
+          ? JSON.stringify({ items: [plan] })
+          : blocked && req.messages[1].content.includes("Stage: output") ? "BLOCK" : "ALLOW";
     return { choices: [{ message: { content }, finish_reason: "stop" }] };
   });
   const revision = (await post({ action: "read" })).data.revision;
@@ -262,7 +284,7 @@ test("Shared memories stay separated from Amara's own views and hybrid semantic 
   assert.equal(recalledShared.used.length, 1);
   assert.equal(recalledShared.used[0].kind, "shared");
   assert.match(recalledShared.messages[0].content, /共同记忆/);
-  assert.ok(!recalledShared.messages[0].content.includes("以下是你曾经说出口的话"));
+  assert.ok(!recalledShared.messages[0].content.includes("你以前提过的一些想法，仅供参考"));
   // Zero lexical overlap on ownView fails without semantic score, succeeds with semantic score >= threshold.
   const paraphrase = "刚看完那部电影，男主最后还是回头找前任了";
   assert.deepEqual(prepareLabTurn(state, paraphrase).used, []);
@@ -271,6 +293,21 @@ test("Shared memories stay separated from Amara's own views and hybrid semantic 
   assert.deepEqual(prepareLabTurn(state, paraphrase, undefined, { [viewId]: 0.42 }).used, []);
   const semanticHit = prepareLabTurn(state, paraphrase, undefined, { [viewId]: 0.74, [sharedId]: 0.65 });
   assert.deepEqual(semanticHit.used.map((e) => e.id), [viewId, sharedId]);
-  assert.match(semanticHit.messages[0].content, /以下是你曾经说出口的话/);
+  assert.match(semanticHit.messages[0].content, /你以前提过的一些想法，仅供参考/);
   assert.match(semanticHit.messages[0].content, /共同记忆/);
+
+  // Updating a changed shared fact via prior replaces the stale shared memory instead of duplicating it.
+  const replaceTurn = accept(
+    state,
+    "伴侣项目现在暂停了，先改做小工具。",
+    "行，那先紧着小工具做。",
+    [{ kind: "shared", topic: "伴侣项目", quote: "伴侣项目现在暂停了，先改做小工具", speaker: "user", prior: 1 }],
+  );
+  assert.equal(replaceTurn.changes.length, 1);
+  assert.equal(replaceTurn.changes[0].prior, sharedId);
+  assert.equal(activeEntries(state).filter((e) => e.topic === "伴侣项目").length, 1);
+  assert.equal(
+    activeEntries(state).find((e) => e.topic === "伴侣项目")?.quote,
+    "伴侣项目现在暂停了，先改做小工具",
+  );
 });

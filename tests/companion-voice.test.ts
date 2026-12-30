@@ -386,3 +386,81 @@ test("A delayed revision cannot bring back a concurrently deleted view",async()=
   assert.equal((await listCompanionVoiceEntries(db,scope)).some(e=>e.kind==="view"),false);
   assert.doesNotMatch(JSON.stringify(state.live.amara_v1.refs),/late|choice/);
 });
+
+test("Updated shared facts replace stale pointers and inherit the original topic safely", async () => {
+  const { db, state } = mockDb();
+  const firstUser = "邻居小林是我姐的男朋友，刚搬来不久。";
+  const firstReply = "那挺巧的，离得这么近。";
+  state.source = row(scope.turnId, scope.messageId, firstUser, firstReply);
+  const first = await prepareCompanionVoice(db, scope, { ...options, message: firstUser });
+  const initialClient = () => ({
+    chat: {
+      completions: {
+        create: async () => ({
+          choices: [{
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                items: [{ kind: "shared", topic: "邻居小林", quote: "邻居小林是我姐的男朋友", speaker: "user" }],
+              }),
+            },
+          }],
+        }),
+      },
+    },
+  }) as unknown as OpenAI;
+  await saveCompanionVoice(db, scope, first, firstReply, undefined, initialClient);
+  assert.equal(state.live.amara_v1.refs.length, 1);
+
+  const next = { ...scope, turnId: "turn-2", messageId: "msg-2" };
+  const updateUser = "对了，邻居小林现在变成前男友了，上个月分了。";
+  const updateReply = "行，我记成前男友了。";
+  const second = await prepareCompanionVoice(db, next, {
+    ...options,
+    message: "是前男友了，上个月刚分。",
+    liveState: state.live,
+    embedBatch: async (texts) => texts.map(() => [1, 0]),
+  });
+  assert.equal(second.used.length, 1);
+  // Test inherited topic when the updated turn omits "邻居小林".
+  state.older.push(state.source);
+  state.source = row(next.turnId, next.messageId, "是前男友了，上个月刚分。", updateReply);
+  const updateClient = () => ({
+    chat: {
+      completions: {
+        create: async () => ({
+          choices: [{
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                items: [{ kind: "shared", topic: "邻居小林", quote: "是前男友了，上个月刚分", speaker: "user", prior: 1 }],
+              }),
+            },
+          }],
+        }),
+      },
+    },
+  }) as unknown as OpenAI;
+  await saveCompanionVoice(db, next, second, updateReply, undefined, updateClient);
+  assert.equal(state.live.amara_v1.refs.length, 1);
+  assert.doesNotMatch(JSON.stringify(state.live), /前男友|邻居小林/);
+  const [updated] = await listCompanionVoiceEntries(db, scope);
+  assert.equal(updated.kind, "shared");
+  assert.equal(updated.topic, "邻居小林");
+  assert.equal(updated.quote, "是前男友了，上个月刚分");
+
+  // If the earlier turn disappears later, the replacement still resolves cleanly using its own span.
+  state.older[0].question.session_id = "other";
+  const [fallback] = await listCompanionVoiceEntries(db, scope);
+  assert.equal(fallback.quote, "是前男友了，上个月刚分");
+  assert.equal(fallback.topic, "是前男友了，上个月刚分");
+
+  // Also verify verbatim new topic replaces topic directly when present.
+  state.older[0].question.session_id = "web";
+  const third = await prepareCompanionVoice(db, { ...scope, turnId: "turn-3", messageId: "msg-3" }, {
+    ...options,
+    message: updateUser,
+    liveState: state.live,
+  });
+  assert.equal(third.used[0]?.id, updated.id);
+});

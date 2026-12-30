@@ -106,52 +106,81 @@ export async function listMemoryRecords(
   companionIds: string[],
   now = new Date(),
   previewSize?: number,
+  signal?: AbortSignal,
+  options?: { recallIds?: () => Promise<string[] | null>; onRawPeople?: (companionId: string, people: unknown[]) => void },
 ): Promise<ConsoleMemoryRecord[]> {
   if (!companionIds.length) return [];
   const candidateLimit = previewSize ? Math.min(200, previewSize * 3) : 200;
-  const [summaryResult, profileResult] = await Promise.all([
-    (async () => {
-      const v7 = await supabase
+  const timed = (query: any) => signal ? query.abortSignal(signal) : query;
+  const prioritize = (query: any) => previewSize ? query : query.order("is_pinned", { ascending: false, nullsFirst: false });
+  const loadPage = async (offset: number, ids?: string[]) => {
+      const page = (query: any) => timed(ids ? query.in("id",ids).limit(candidateLimit)
+        : offset ? query.range(offset,offset+candidateLimit-1) : query.limit(candidateLimit));
+      const v7 = await page(prioritize(supabase
         .from("memory_summaries")
         .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, effective_at, event_date, valid_until, memory_tier, lifecycle_state, created_at, updated_at")
-        .in("companion_id", companionIds)
+        .in("companion_id", companionIds).in("lifecycle_state",["active"]))
         .order("effective_at", { ascending: false })
-        .limit(candidateLimit);
+        .order("id"));
       if (!v7.error) return v7;
       if (v7.error.code === "42703" || v7.error.code === "PGRST204") {
-        const rich = await supabase
+        const rich = await page(prioritize(supabase
           .from("memory_summaries")
           .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, effective_at, event_date, valid_until, created_at, updated_at")
-          .in("companion_id", companionIds)
+          .in("companion_id", companionIds))
           .order("effective_at", { ascending: false })
-          .limit(candidateLimit);
+          .order("id"));
         if (!rich.error) return rich;
         if (rich.error.code === "42703" || rich.error.code === "PGRST204") {
-          const mid = await supabase
+          const mid = await page(prioritize(supabase
             .from("memory_summaries")
             .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, is_pinned, pinned_at, created_at, updated_at")
-            .in("companion_id", companionIds)
+            .in("companion_id", companionIds))
             .order("updated_at", { ascending: false })
-            .limit(candidateLimit);
+            .order("id"));
           if (!mid.error) return mid;
           if (mid.error.code === "42703" || mid.error.code === "PGRST204") {
-            return supabase
+            return page(supabase
               .from("memory_summaries")
               .select("id, companion_id, summary, memory_key, importance, source_session_id, source_message_id, provenance, revision, created_at, updated_at")
               .in("companion_id", companionIds)
               .order("updated_at", { ascending: false })
-              .limit(candidateLimit);
+              .order("id"));
           }
           return mid;
         }
         return rich;
       }
       return v7;
+  };
+  const [summaryResult, profileResult] = await Promise.all([
+    (async () => {
+      const first = await loadPage(0);
+      if (first.error || previewSize || first.data?.length !== candidateLimit) return first;
+      const rows = first.data.slice();
+      if (options?.recallIds) {
+        const ids = await options.recallIds();
+        if (ids) {
+          const seen = new Set(rows.map((r:any) => r.id));
+          const missing = [...new Set(ids)].filter(id => !seen.has(id));
+          if (!missing.length) return first;
+          const extra = await loadPage(0,missing);
+          if (!extra.error) rows.push(...extra.data.filter((r:any) => missing.includes(r.id)));
+          return {data:rows,error:null};
+        }
+      }
+      // Full pagination for the console and databases before the search RPC.
+      for (;;) {
+        const next = await loadPage(rows.length);
+        if (next.error) return options?.recallIds ? {data:rows,error:null} : next;
+        rows.push(...next.data);
+        if (next.data.length < candidateLimit) return {data:rows,error:null};
+      }
     })(),
-    supabase
+    timed(supabase
       .from("user_profiles")
       .select("companion_id, profile, updated_at")
-      .in("companion_id", companionIds),
+      .in("companion_id", companionIds)),
   ]);
   if (summaryResult.error) throw new Error(summaryResult.error.message);
   if (profileResult.error) throw new Error(profileResult.error.message);
@@ -183,7 +212,9 @@ export async function listMemoryRecords(
       };
     });
   // R6: Display layer deduplicates exact/near repeats only, never hiding distinct/conflicting memories.
-  const visibleSummaries = dedupeMemoryEntries(
+  // The chat path checks expiry and source permissions in eligibleWebNotes.
+  // Keep both copies until then so an ineligible duplicate cannot hide a valid hit.
+  const visibleSummaries = options?.recallIds ? summaries : dedupeMemoryEntries(
     summaries,
     (memory) => memory.summary,
     // Pinned core memories never expire from visibility.
@@ -196,11 +227,18 @@ export async function listMemoryRecords(
     { keepConflicts: true },
   );
   const profileRecords = ((profileResult.data || []) as any[])
-    .flatMap((row) => flattenProfile(
-      row.companion_id,
-      row.profile && typeof row.profile === "object" ? row.profile : {},
-      row.updated_at || row.created_at || now.toISOString(),
-    ))
+    .flatMap((row) => {
+      const profileObj = row.profile && typeof row.profile === "object" ? row.profile : {};
+      if (options?.onRawPeople && Array.isArray(profileObj.important_people)) {
+        // Check provenance before normalization merges people with the same name.
+        options.onRawPeople(row.companion_id,profileObj.important_people);
+      }
+      return flattenProfile(
+        row.companion_id,
+        profileObj,
+        row.updated_at || row.created_at || now.toISOString(),
+      );
+    })
     .filter((record) =>
       isUserScopedMemoryText(record.summary) &&
       !isEphemeralMoodOrMetaFact(record.summary) &&
@@ -208,19 +246,20 @@ export async function listMemoryRecords(
     );
 
   // Put visibleSummaries first so newer consolidated memory_summaries take priority over stale legacy user_profiles rows.
-  const records = dedupeMemoryEntries(
-    [...visibleSummaries, ...profileRecords],
+  const combined = [...visibleSummaries, ...profileRecords];
+  const records = (options?.recallIds ? combined : dedupeMemoryEntries(
+    combined,
     (memory) => memory.summary,
     () => false,
     { keepConflicts: true },
-  ).sort(
+  )).sort(
     (a, b) =>
       Date.parse(b.effective_at || b.updated_at || b.created_at) -
       Date.parse(a.effective_at || a.updated_at || a.created_at),
   );
   // Expired or duplicate candidates can hide older eligible summaries.
   const oldestCandidate = summaryResult.data?.at(-1)?.effective_at || summaryResult.data?.at(-1)?.updated_at;
-  if (previewSize && summaryResult.data?.length === candidateLimit && candidateLimit < 200 &&
+  if (previewSize && summaryResult.data?.length === candidateLimit &&
       (records.length < previewSize || Date.parse(records[previewSize - 1].updated_at) <= Date.parse(oldestCandidate))) {
     return (await listMemoryRecords(supabase, companionIds, now)).slice(0, previewSize);
   }

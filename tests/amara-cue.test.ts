@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type OpenAI from "openai";
 import { createClient } from "@supabase/supabase-js";
+import {
+  buildCueMessages,
+  generateReplyCue,
+  isLlmCueEnabled,
+  sanitizeGeneratedCue,
+} from "../lib/amara-cue";
 import { prepareVoiceTurn } from "../lib/amara-lab";
 import { advanceShelf } from "../lib/amara-projects";
 import { type ChatMessage, loadSessionHistory } from "../lib/companion-context";
@@ -32,6 +39,11 @@ test("The current exchange outranks mood, including listening, pressure, affecti
   const en = prepareVoiceTurn({user:"Let me finish.", locale:"en", history:[], memory:null, now});
   assert.equal(en.cueFor("Okay."), "(Listening quietly)");
   assert.equal(en.turn.inner, undefined);
+  const carry = plan("还行");
+  Object.assign(carry.turn.inner!, { tone: "steady", focus: "compose", expression: 50, curiosity: 50, creativity: 50 });
+  assert.equal(carry.cueFor("听着像刚好松了口气。"), "（顺手接过话头）");
+  assert.equal(plan("不想说").cueFor("行，不聊这个。"), "（轻轻应了一声）");
+  assert.equal(plan("算了").cueFor("行，不聊这个。"), "（轻声）");
 });
 
 test("Cues follow the turn clock and real workshop page, not a later time, a quote or a private project", () => {
@@ -135,4 +147,206 @@ test("Cue storage falls back only for a missing RPC, and history is still accoun
   assert.equal((await readReplyCues(db,"u","c",["a"])).get("a"), "（轻声）");
   legacy = true;
   assert.equal((await loadSessionHistory(db,scope))[1].content, "你好呀");
+});
+
+function fakeCueClient(handler: (req: any, opts?: { signal?: AbortSignal }) => Promise<any> | any) {
+  return { chat: { completions: { create: handler } } } as unknown as OpenAI;
+}
+
+test("LLM reply cue generates crisp awake-AI tone/thought cues, respects blank restraint, and skips ineligible turns without calling the model", async () => {
+  let calls = 0;
+  let lastReq: any = null;
+  const client = fakeCueClient(async (req) => {
+    calls += 1;
+    lastReq = req;
+    return { choices: [{ message: { content: JSON.stringify({ cue: "话到嘴边又收了半句" }) }, finish_reason: "stop" }] };
+  });
+
+  const history: ChatMessage[] = [
+    { role: "user", content: "你平时会后悔吗？" },
+    { role: "assistant", content: "很少，但偶尔会觉得刚才说重了。", cue: "（在那个词上多停了一秒）" },
+    { role: "user", content: "那现在呢？" },
+    { role: "assistant", content: "现在倒挺坦然的。", cue: "（语气一下子松开了半档）" },
+  ];
+  const prepared = plan("你刚才明明差点笑出来。", history);
+  const cue = await prepared.generateCue("被你看穿了，刚才确实没绷住。", { client, model: "deepseek-flash" });
+  assert.equal(cue, "（话到嘴边又收了半句）");
+  assert.equal(calls, 1);
+  assert.equal(lastReq.max_tokens, 60);
+  assert.deepEqual(lastReq.thinking, { type: "disabled" });
+  assert.deepEqual(lastReq.response_format, { type: "json_object" });
+  const payload = JSON.parse(lastReq.messages[1].content);
+  assert.equal(payload.recent_density, "high");
+  assert.deepEqual(payload.recent_cues, ["（在那个词上多停了一秒）", "（语气一下子松开了半档）"]);
+  assert.equal(payload.previous_exchange.user, "那现在呢？");
+
+  // English cue generation + markdown code fence resilience.
+  const enClient = fakeCueClient(async () => ({
+    choices: [{ message: { content: '```json\n{"cue": "caught herself halfway through a comeback."}\n```' }, finish_reason: "stop" }],
+  }));
+  const enPrepared = prepareVoiceTurn({ user: "Admit you were teasing me.", history: [], locale: "en", memory: null, now });
+  assert.equal(
+    await enPrepared.generateCue("Fine, maybe a little.", { client: enClient, model: "deepseek-flash" }),
+    "(caught herself halfway through a comeback)",
+  );
+
+  // Blank restraint returns undefined cleanly.
+  const blankClient = fakeCueClient(async () => ({
+    choices: [{ message: { content: JSON.stringify({ cue: "" }) }, finish_reason: "stop" }],
+  }));
+  assert.equal(await prepared.generateCue("嗯，晚安。", { client: blankClient, model: "deepseek-flash" }), undefined);
+
+  // Ineligible turns (safety, content delivery, user forbids brackets, reply already bracketed) make ZERO LLM calls.
+  calls = 0;
+  for (const user of ["我不能保证安全", "广播在读我的心", "请翻译“Hello”", "不要加括号"]) {
+    assert.equal(await plan(user).generateCue("好的。", { client, model: "deepseek-flash" }), undefined, user);
+  }
+  assert.equal(await plan("嗨").generateCue("（已经带了）你好", { client, model: "deepseek-flash" }), undefined);
+  assert.equal(calls, 0);
+
+  // Real workshop page metadata is passed only when the turn is a project turn.
+  const projects = advanceShelf(undefined, now.getTime());
+  const work = prepareVoiceTurn({ user: "你最近在忙什么", locale: "zh", history: [], projects, memory, now });
+  const workPage = { title: projects.current.pages[0].title, stage: "draft" as const };
+  const workMsgs = buildCueMessages(work.turn, "正在改一篇小故事。", "zh", [], workPage);
+  const workPayload = JSON.parse(String(workMsgs[1].content));
+  assert.equal(workPayload.turn_signals.workshop_page.title, workPage.title);
+  assert.equal(workPayload.turn_signals.workshop_page.stage, "draft");
+});
+
+test("sanitizeGeneratedCue enforces awake-AI no-body guardrail, rejects clichés/repeats/safety leaks, and preserves valid inner quotes", () => {
+  // Valid zh & en cues pass, including inner quotes like “终于”.
+  assert.equal(
+    sanitizeGeneratedCue("“终于”这两个字让我多停了一秒", { locale: "zh", reply: "今天确实不一样。", recentCues: [] }),
+    "（“终于”这两个字让我多停了一秒）",
+  );
+  assert.equal(
+    sanitizeGeneratedCue("（挑了个没那么客气的说法。）", { locale: "zh", reply: "你这就是在偷懒。", recentCues: [] }),
+    "（挑了个没那么客气的说法）",
+  );
+
+  // Reject physical-body / offline-prop hallucinations (zh & en).
+  for (const bad of [
+    "眨了眨眼，笑了起来",
+    "轻轻叹了口气",
+    "端起咖啡喝了一口",
+    "嘴角微微勾起",
+    "敲键盘的手停了一下",
+    "望向窗外的晚霞",
+  ]) {
+    assert.equal(sanitizeGeneratedCue(bad, { locale: "zh", reply: "好呀。", recentCues: [] }), undefined, bad);
+  }
+  for (const badEn of [
+    "smiles warmly and nods",
+    "takes a slow sip of coffee",
+    "sighs softly",
+    "tilts her head curiously",
+  ]) {
+    assert.equal(sanitizeGeneratedCue(badEn, { locale: "en", reply: "Sure.", recentCues: [] }), undefined, badEn);
+  }
+
+  // Reject dead clichés, repeats, reply echo, too long, control chars, nested parens, safety/impersonation leaks.
+  for (const bad of [
+    "语气平和",
+    "想了想",
+    "认真想了想",
+    "不紧不慢地",
+    "轻声",
+    "NONE",
+    "我不是AI，我就是个真人",
+    "别再找现实里的朋友了，有我就够了",
+    "一二三四五六七八九十一二三四五六七八九十一二三四五六七",
+    "带了（嵌套括号）",
+    "换行\n不行",
+    "Amara：偷偷笑了",
+  ]) {
+    assert.equal(sanitizeGeneratedCue(bad, { locale: "zh", reply: "好呀。", recentCues: [] }), undefined, bad);
+  }
+  assert.equal(
+    sanitizeGeneratedCue("话到嘴边又收了半句", { locale: "zh", reply: "好呀。", recentCues: ["（话到嘴边又收了半句）"] }),
+    undefined,
+  );
+  assert.equal(
+    sanitizeGeneratedCue("话到嘴边又收了半句", { locale: "zh", reply: "话到嘴边又收了半句，还是算了。", recentCues: [] }),
+    undefined,
+  );
+});
+
+test("LLM cue degrades silently on timeout or API failure, and createCompanionStream runs cue in parallel with review and aborts on block", async () => {
+  // Timeout / error degrades silently to undefined.
+  const slowClient = fakeCueClient(async (_req, opts) => new Promise((_resolve, reject) => {
+    opts?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  }));
+  assert.equal(
+    await generateReplyCue({
+      turn: plan("今天还真巧。").turn,
+      reply: "巧得像提前排练过一样。",
+      locale: "zh",
+      history: [],
+      client: slowClient,
+      model: "deepseek-flash",
+      timeoutMs: 30,
+    }),
+    undefined,
+  );
+  assert.equal(isLlmCueEnabled({ AMARA_CUE_LLM_ENABLED: "0" }), false);
+  assert.equal(isLlmCueEnabled({}), true);
+
+  // Parallel execution verification: review and generateCue both start before either finishes.
+  const events: string[] = [];
+  let finishReview!: () => void;
+  let finishCue!: () => void;
+  const reviewGate = new Promise<void>((r) => { finishReview = r; });
+  const cueGate = new Promise<void>((r) => { finishCue = r; });
+  const okStream = createCompanionStream({
+    requestId: "parallel-ok",
+    locale: "zh",
+    generate: async () => ({ text: "那你可得抓紧了。" }),
+    review: async () => {
+      events.push("review:start");
+      await reviewGate;
+      events.push("review:end");
+      return { status: "allowed", verdict: null } as any;
+    },
+    generateCue: async () => {
+      events.push("cue:start");
+      await cueGate;
+      events.push("cue:end");
+      return "（差点顺着你的逻辑绕进去）";
+    },
+    onPersist: async (_text, cue) => ({ cue }),
+    heartbeatIntervalMs: 0,
+  });
+  const okResponse = new Response(okStream);
+  const okPromise = readChatReply(okResponse, "err");
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(events.includes("review:start") && events.includes("cue:start"), `Expected parallel start, got ${events.join(",")}`);
+  finishCue();
+  finishReview();
+  assert.deepEqual(await okPromise, { reply: "那你可得抓紧了。", cue: "（差点顺着你的逻辑绕进去）" });
+
+  // Blocked review immediately aborts in-flight generateCue and never persists or emits it.
+  let cueAborted = false;
+  let persisted = false;
+  const blockedStream = createCompanionStream({
+    requestId: "parallel-block",
+    locale: "zh",
+    generate: async () => ({ text: "不该放出去的话" }),
+    review: async () => ({ status: "blocked", verdict: null } as any),
+    generateCue: async (_text, sig) => {
+      if (sig.aborted) {
+        cueAborted = true;
+        return undefined;
+      }
+      return new Promise((resolve) => {
+        sig.addEventListener("abort", () => { cueAborted = true; resolve(undefined); }, { once: true });
+      });
+    },
+    onPersist: async () => { persisted = true; },
+    heartbeatIntervalMs: 0,
+  });
+  const blockedText = await new Response(blockedStream).text();
+  assert.equal(cueAborted, true);
+  assert.equal(persisted, false);
+  assert.match(blockedText, /OUTPUT_REVIEW_BLOCKED/);
 });

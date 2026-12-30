@@ -1,5 +1,7 @@
 "use client";
 
+import { firstPersonMemory } from "@/lib/memory-display";
+
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowRight, BookHeart, MessageCircle, Plus, Quote, Trash2, X } from "lucide-react";
@@ -321,7 +323,9 @@ export default function ChroniclesPage() {
               ) : (
                 <ol className="space-y-4">
                   {visibleMoments.map((event) => {
-                    const monologue = amaraMomentText(eventText(event), nickname, locale);
+                    const monologue = event.voice_speaker
+                      ? firstPersonMemory({quote: eventText(event), speaker: event.voice_speaker}, locale)
+                      : amaraMomentText(eventText(event), nickname, locale);
                     const hasSource = Boolean(event.source_quote);
                     const isOpen = expandedSourceId === event.id;
                     return (

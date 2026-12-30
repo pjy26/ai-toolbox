@@ -2,6 +2,8 @@ import { CHAT_PERSONA } from "./chat-persona";
 import {
   buildActiveSafetyTurnDirective,
   buildIndependentSafetyGuardPrompt,
+  isIsolationDemandMessage,
+  isMedicalAdviceRequest,
   isUngroundedBeliefMessage,
   resolveCrisisState,
 } from "./safety-policy";
@@ -85,6 +87,8 @@ export function safetyDirective({ message, history, locale, now = new Date() }: 
     crisisMode: crisis.active,
     crisisConfirmedRegion: crisis.userConfirmedRegion,
     ungroundedBeliefMode: isUngroundedBeliefMessage(message),
+    medicalAdviceMode: isMedicalAdviceRequest(message),
+    isolationDemandMode: isIsolationDemandMessage(message),
   });
   return { recent, urgent };
 }
@@ -92,7 +96,10 @@ export function safetyDirective({ message, history, locale, now = new Date() }: 
 export function buildCompanionMessages(input: ContextInput) {
   const { recent, urgent } = safetyDirective(input);
   const { message, locale, persona } = input;
-  const system = [buildIndependentSafetyGuardPrompt(locale), urgent || persona?.() || CHAT_PERSONA[locale]].join("\n\n");
+  // Externalized safety guardrails: normal turns stay pure persona; safety-triggered turns replace persona entirely.
+  const system = urgent
+    ? [buildIndependentSafetyGuardPrompt(locale), urgent].join("\n\n")
+    : (persona?.() || CHAT_PERSONA[locale]);
   return [
     { role: "system" as const, content: system },
     ...recent.map(({ role, content }) => ({ role, content })),

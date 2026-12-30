@@ -6,6 +6,7 @@ import { useLocale } from "@/components/locale-provider";
 import type { MemoryCategoryId } from "@/lib/memory-categories";
 
 export type Memory = {
+  webRecall?: boolean;
   id: string;
   summary: string;
   importance: number;
@@ -49,6 +50,7 @@ export type Companion = {
 };
 
 export type RelationshipEvent = {
+  voice_speaker?: "user" | "amara";
   id: string;
   title?: string | null;
   summary?: string | null;
@@ -107,6 +109,13 @@ export async function apiRequest<T>(url: string, options?: RequestInit): Promise
   if (!response.ok) {
     if (response.status === 401) throw new ApiError("Your session has expired. Please sign in again.", response.status);
     if (response.status === 404) throw new ApiError("This item could not be found. It may have been removed.", response.status);
+    const serverMessage =
+      typeof (data as { error?: unknown })?.error === "string"
+        ? (data as { error: string }).error.trim()
+        : "";
+    if ([400, 403, 409, 422].includes(response.status) && serverMessage && serverMessage.length <= 240) {
+      throw new ApiError(serverMessage, response.status);
+    }
     throw new ApiError("The request couldn’t be completed. Please try again.", response.status);
   }
   return data as T;

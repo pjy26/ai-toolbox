@@ -10,12 +10,14 @@ export async function GET() {
     const signal = AbortSignal.timeout(4500);
     const checks = await Promise.all([
       db.from("chat_turns").select("id,is_ephemeral,excluded,allow_memory", { head: true }).limit(0).abortSignal(signal),
-      db.from("companions").select("id,live_state,updated_at", { head: true }).limit(0).abortSignal(signal),
+      db.from("companions").select("id,live_state,updated_at,voice_memory_version", { head: true }).limit(0).abortSignal(signal),
+      db.from("voice_memory_entries").select("id,source,active,fact_key,embedding", { head:true }).limit(0).abortSignal(signal),
+      db.from("voice_memory_jobs").select("source,due,lease", { head:true }).limit(0).abortSignal(signal),
       db.from("user_settings").select("memory_enabled", { head: true }).limit(0).abortSignal(signal),
     ]);
     ready = !!process.env.OPENAI_API_KEY?.trim() && checks.every(r => !r.error);
   } catch { /* Availability only. */ }
-  return Response.json({ version: "amara-voice-v3", ready }, {
+  return Response.json({ version: "amara-voice-v4", ready }, {
     status: ready ? 200 : 503,
     headers: { "Cache-Control": "public, s-maxage=60, max-age=0" },
   });

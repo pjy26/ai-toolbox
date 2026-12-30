@@ -131,6 +131,8 @@ export function voiceEntriesToTodayRecords(
         ? `${entry.topic}：${entry.quote}`
         : entry.quote,
     voice_kind: entry.kind,
+    voice_speaker: entry.speaker,
+    voice_quote: entry.quote,
     created_at: entry.at,
     updated_at: entry.at,
     effective_at: entry.at,
@@ -142,6 +144,7 @@ export function voiceEntriesToTodayRecords(
       id: `voice:${entry.id}`,
       companion_id: companionId,
       description: entry.quote,
+      voice_speaker: entry.speaker,
       event_type: "shared_moment",
       occurred_at: entry.at,
       created_at: entry.at,

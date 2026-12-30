@@ -27,7 +27,7 @@ import { useConsoleKey, useConsoleQuery } from "@/components/console-query";
 import { useCompanionSpace } from "@/components/companion-space";
 import { useLocale } from "@/components/locale-provider";
 import { MEMORY_CATEGORIES, type MemoryCategoryId } from "@/lib/memory-categories";
-import { displayMemoryText } from "@/lib/memory-display";
+import { atlasMemoryText } from "@/lib/memory-display";
 import {
   comfortStyleLabel,
   moodWeatherMeta,
@@ -41,6 +41,9 @@ import {
 
 type AtlasMemory = {
   id: string;
+  voice_id?: string;
+  speaker?: "user" | "amara";
+  quote?: string;
   summary: string;
   category: MemoryCategoryId;
   is_pinned: boolean;
@@ -48,7 +51,7 @@ type AtlasMemory = {
   revision?: number;
   provenance?: string;
   updated_at: string;
-  record_type: "summary" | "profile";
+  record_type: "summary" | "profile" | "voice";
   expectedValue?: unknown;
   fuzzy_when: string;
 };
@@ -249,7 +252,7 @@ export default function InsightsPage() {
   }
 
   async function handleTogglePin(memory: AtlasMemory) {
-    if (memoryBusyId || memory.record_type === "profile") return;
+    if (memoryBusyId || memory.record_type !== "summary") return;
     const nextPinned = !memory.is_pinned;
     setMemoryBusyId(memory.id);
     setActionError("");
@@ -263,8 +266,8 @@ export default function InsightsPage() {
       setNotice(
         nextPinned
           ? isZh
-            ? "已置顶为核心记忆：永不随时间衰减，每次聊天都会牢记。"
-            : "Pinned as a core memory: zero decay, always carried into chat."
+            ? "已置顶。聊到相关话题时，我会优先参考这条记忆。"
+            : "Pinned. I’ll give this memory priority when it’s relevant."
           : isZh
             ? "已取消置顶，回归常规记忆自然召回。"
             : "Unpinned back to standard memory recall.",
@@ -309,13 +312,21 @@ export default function InsightsPage() {
     setMemoryBusyId(deletingMemory.id);
     setActionError("");
     try {
-      await apiRequest(`/api/memories/${encodeURIComponent(deletingMemory.id)}`, {
-        method: "DELETE",
-        body: JSON.stringify({
-          revision: deletingMemory.revision,
-          expectedValue: deletingMemory.expectedValue,
-        }),
-      });
+      if (deletingMemory.record_type === "voice") {
+        const voiceId = deletingMemory.voice_id || deletingMemory.id.replace(/^voice:/, "");
+        const companionQs = data?.companion?.id ? `?companion_id=${encodeURIComponent(data.companion.id)}` : "";
+        await apiRequest(`/api/memories/voice/${encodeURIComponent(voiceId)}${companionQs}`, {
+          method: "DELETE",
+        });
+      } else {
+        await apiRequest(`/api/memories/${encodeURIComponent(deletingMemory.id)}`, {
+          method: "DELETE",
+          body: JSON.stringify({
+            revision: deletingMemory.revision,
+            expectedValue: deletingMemory.expectedValue,
+          }),
+        });
+      }
       setDeletingMemory(null);
       setFocusedMemory(null);
       setNotice(isZh ? "已遗忘这条记忆，不会再被提起。" : "Memory forgotten permanently.");
@@ -837,7 +848,7 @@ export default function InsightsPage() {
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#cfa188] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6f3526] shadow-xs transition-colors hover:border-[#a34f3d]"
                 >
                   <Pin className="h-3 w-3 text-[#a34f3d]" aria-hidden="true" />
-                  <span>{displayMemoryText(m.summary, locale)}</span>
+                  <span>{atlasMemoryText(m, locale)}</span>
                 </button>
               ))}
             </div>
@@ -905,7 +916,7 @@ export default function InsightsPage() {
                     }`}
                   >
                     {m.is_pinned && <Pin className="h-3 w-3 shrink-0" aria-hidden="true" />}
-                    <span>{displayMemoryText(m.summary, locale)}</span>
+                    <span>{atlasMemoryText(m, locale)}</span>
                   </button>
                 );
               })}
@@ -923,7 +934,7 @@ export default function InsightsPage() {
                 <div>
                   <span className="text-[11px] font-medium text-[#926955]">{focusedMemory.fuzzy_when}</span>
                   <p className="mt-1 font-serif text-lg text-[#2e2923]">
-                    {displayMemoryText(focusedMemory.summary, locale)}
+                    {atlasMemoryText(focusedMemory, locale)}
                   </p>
                 </div>
                 <button
@@ -968,7 +979,7 @@ export default function InsightsPage() {
                 </div>
               ) : (
                 <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                  {focusedMemory.record_type !== "profile" && (
+                  {focusedMemory.record_type === "summary" && (
                     <button
                       type="button"
                       disabled={memoryBusyId === focusedMemory.id}
@@ -989,14 +1000,16 @@ export default function InsightsPage() {
                           : "Pin memory"}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setEditingDraft(focusedMemory.summary)}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[#d8cfc2] bg-white px-3.5 text-xs font-medium text-[#544c44] hover:border-[#a34f3d]"
-                  >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    {isZh ? "纠正说法" : "Edit"}
-                  </button>
+                  {focusedMemory.record_type !== "voice" && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingDraft(focusedMemory.summary)}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[#d8cfc2] bg-white px-3.5 text-xs font-medium text-[#544c44] hover:border-[#a34f3d]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      {isZh ? "纠正说法" : "Edit"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setDeletingMemory(focusedMemory)}
@@ -1116,9 +1129,9 @@ export default function InsightsPage() {
 
       {deletingMemory && (
         <ConfirmDialog
-          title={isZh ? "彻底遗忘这条记忆？" : "Forget this memory permanently?"}
-          description={`“${displayMemoryText(deletingMemory.summary, locale)}”\n${
-            isZh ? "抹除后将从图谱与后续所有对话中移除，无法恢复。" : "It will be removed from your atlas and never referenced again."
+          title={isZh ? "删除这条长期记忆？" : "Delete this long-term memory?"}
+          description={`“${atlasMemoryText(deletingMemory, locale)}”\n${
+            isZh ? "删除后，这条长期记忆将从图谱中移除。原聊天记录仍保留，最近 15 轮中的原话仍可能出现在对话里。" : "This removes the long-term memory from your atlas. Chat history remains, and the last 15 exchanges can still inform replies."
           }`}
           confirmLabel={isZh ? "确认遗忘" : "Forget"}
           busy={memoryBusyId === deletingMemory.id}

@@ -1,6 +1,6 @@
 # Amara
 
-Web and QQ chat share Amara's first versioned personality with the local trial. Each conversation uses up to 15 recent exchanges and, when enabled, a bounded index of Amara's own previously expressed views, interests and unfinished ideas. See [chat architecture and rollback](docs/chat-memory-architecture.md).
+Web, QQ, and the local `/lab` studio share Amara's `amara-voice-v4` dialogue pipeline: five parallel DeepSeek Flash reflection modules (memory, psychology, emotion, perspective, free association) integrated into optional, constraint-free reference thoughts for a sixth DeepSeek Pro expression pass, paired with parallel micro-reaction cues, an autonomous public creative portfolio, monologues, and coherent self-narrative chapters. Each conversation uses up to 15 recent exchanges and, when enabled, up to four relevant memories. After the long-term memory migration, Web and QQ use a session-scoped archive of source pointers, version history and optional embeddings with a durable extraction queue. The local studio keeps its separate file. See [chat architecture and rollback](docs/chat-memory-architecture.md).
 
 **Live product:** [www.amarapjy.xyz](https://www.amarapjy.xyz)
 
@@ -47,6 +47,9 @@ npm install
 cp .env.example .env.local
 # Fill in your own local credentials, then run:
 npm run dev
+
+# Or launch the isolated local persona / lab studio (http://127.0.0.1:3217/lab):
+npm run try:amara
 ```
 
 Generate the ordered, transactional SQL with `node scripts/schema-plan.mjs fresh` for a new Supabase project, or `node scripts/schema-plan.mjs upgrade` for an existing launch baseline. See [chat and memory rollout](docs/trusted-memory-rollout.md) for prerequisites, deployment order, and verification. Never reuse production credentials for local development.
@@ -54,8 +57,9 @@ Generate the ordered, transactional SQL with `node scripts/schema-plan.mjs fresh
 ## Validation
 
 ```bash
+npm run typecheck
 npm test
-npm audit --omit=dev
+npm audit --omit=dev --audit-level=high
 npm run build
 ```
 

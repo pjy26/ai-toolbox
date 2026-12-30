@@ -1,6 +1,8 @@
 import OpenAI from "openai";
 import {
+  getExpressionBrainConfig,
   getFastBrainConfig,
+  getThinkingModuleConfig,
   type FastThinkingMode,
 } from "./amara-config";
 
@@ -89,6 +91,14 @@ export function createCompanionClient() {
 
 export function getCompanionModel() {
   return getFastBrainConfig().model;
+}
+
+export function getCompanionAnalysisModel() {
+  return getThinkingModuleConfig().model;
+}
+
+export function getCompanionExpressionModel() {
+  return getExpressionBrainConfig().model;
 }
 
 function normalizeUsage(raw: any): CompanionUsage | null {

@@ -5,7 +5,7 @@ import { loadEnvConfig } from "@next/env";
 import OpenAI from "openai";
 import { buildCompanionMessages, HISTORY_TURNS } from "../lib/companion-context";
 import { MAX_CHAT_MESSAGE_LENGTH } from "../lib/chat-input";
-import { CompanionModelError, generateCompanionText, getCompanionModel } from "../lib/companion-model";
+import { CompanionModelError, generateCompanionText, getCompanionExpressionModel, getCompanionModel } from "../lib/companion-model";
 import { classifyWithModel, contentSafetyMessage, contentSafetyUnavailableMessage } from "../lib/content-safety";
 import { createLab, LabError, labFile, localProjects } from "./amara-lab";
 import { dirname, join } from "node:path";
@@ -45,7 +45,8 @@ function clientForKey(apiKey: string) {
 export function previewServer(defaultKey = "", createClient = clientForKey, saveFile = labFile(),
   projects?: ReturnType<typeof localProjects>) {
   const model = getCompanionModel();
-  const lab = createLab(saveFile, defaultKey, createClient, model, projects?.read);
+  const expressionModel = getCompanionExpressionModel();
+  const lab = createLab(saveFile, defaultKey, createClient, model, projects?.read, projects?.write, projects?.writeNarrative, expressionModel);
   return createServer(async (req, res) => {
     const host = HOST + ":" + req.socket.localPort;
     res.setHeader("Cache-Control", "no-store");
@@ -60,7 +61,7 @@ export function previewServer(defaultKey = "", createClient = clientForKey, save
     if (req.headers.host !== host) return fail(403, "仅允许本机访问");
     try {
       if (req.method === "GET") {
-        if (req.url === "/config") return send(200, { model, configured: !!defaultKey, limit: HISTORY_TURNS, lab: 1 });
+        if (req.url === "/config") return send(200, { model, expressionModel, configured: !!defaultKey, limit: HISTORY_TURNS, lab: 1 });
         const asset = req.url === "/" ? ["text/html", "scripts/try-amara.html"]
           : req.url === "/lab" || req.url === "/lab/" ? ["text/html", "scripts/amara-lab.html"]
           : req.url === "/lab.js" ? ["text/javascript", "scripts/amara-lab.js"]
@@ -93,7 +94,7 @@ export function previewServer(defaultKey = "", createClient = clientForKey, save
       const message = input.message;
       if (req.url === "/copy") {
         const [system] = buildCompanionMessages({ message, history: [], locale: "zh" });
-        return send(200, { prompt: system.content + "\n\n请从下面这句开始直接和我聊天，无需介绍设定。\n\n" + message });
+        return send(200, { prompt: system.content + "\n\n请从下面这句开始直接和我聊天，不用介绍上面这些。\n\n" + message });
       }
 
       if (!validHistory(input.turns)) return fail(400, "请重新开始一段对话");
@@ -147,7 +148,18 @@ if (require.main === module) {
   const server = previewServer(key?.trim(), clientForKey, file, projects);
   server.listen(port, HOST, () => {
     const stop = startInnerClock(() => {
-      try { projects.advance(Date.now()); }
+      try {
+        projects.advance(Date.now());
+        if (key && process.env.AMARA_MONOLOGUE_ENABLED === "1") {
+          void projects.write(clientForKey(key), getCompanionModel(), AbortSignal.timeout(40000), true)
+            .then(() => {
+              if (process.env.AMARA_NARRATIVE_ENABLED !== "0") {
+                return projects.writeNarrative(clientForKey(key), getCompanionModel(), AbortSignal.timeout(32000), true);
+              }
+            })
+            .catch(() => console.warn("这次未能写完独白或阶段自述，已保留之前的记录。"));
+        }
+      }
       catch { console.warn("无法更新作品存档，试聊仍可使用。"); }
     });
     server.once("close", stop);

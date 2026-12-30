@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorizedJob } from "@/lib/job-auth";
+import { processVoiceJob } from "@/lib/companion-voice";
 import { processMemoryTurnDetailed } from "@/lib/memory-worker";
 import { runIdleMemoryMetabolism } from "@/lib/memory-metabolism";
 import { createServerAdminClient } from "@/lib/supabase";
@@ -21,6 +22,24 @@ export async function POST(req: Request) {
   let failed = 0;
   let deferred = 0;
   const deferredCompanions = new Set<string>();
+
+  // Run both independent queues within the same request budget. A backlog
+  // of legacy scenes must not starve the new, lease-protected outbox.
+  const admin = createServerAdminClient();
+  const recoverVoice = (async () => {
+    let recovered = 0;
+    let errors = 0;
+    while (Date.now() - started < MEMORY_JOB_TIME_BUDGET_MS - 13_000) {
+      try {
+        const count = await processVoiceJob(admin,null,targetCompanionId);
+        if (count === null) break;
+        recovered++;
+      } catch {
+        if (++errors >= 3) break;
+      }
+    }
+    return { recovered, errors };
+  })();
 
   // R1/R2: Loop purely by wall-clock budget (no fixed 12-turn ceiling), and skip
   // any rate-limited companion instead of halting the entire global batch.
@@ -45,8 +64,9 @@ export async function POST(req: Request) {
     await runIdleMemoryMetabolism(createServerAdminClient(), targetCompanionId).catch(() => undefined);
   }
 
+  const voice = await recoverVoice;
   return NextResponse.json(
-    { processed, failed, deferred },
-    { status: failed ? 503 : 200 },
+    { processed, failed, deferred, voice },
+    { status: failed || voice.errors ? 503 : 200 },
   );
 }

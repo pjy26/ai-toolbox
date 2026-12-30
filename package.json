@@ -7,6 +7,7 @@
     "try:amara": "node --watch --import tsx scripts/try-amara.ts",
     "build": "next build",
     "start": "next start",
+    "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test \"tests/*.test.ts\" \"tests/*.test.cjs\"",
     "check:launch": "node scripts/launch-check.mjs"
   },

@@ -4,14 +4,20 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type OpenAI from "openai";
 import {
-  activeEntries, extractVoiceChanges, newLab, parseProfile, prepareLabTurn, prepareVoiceTurn, restoreProfile, labInnerState,
+  firstProfile, activeEntries, extractVoiceChanges, newLab, parseProfile, prepareLabTurn, prepareVoiceTurn, restoreProfile, labInnerState,
   type LabState,
 } from "../lib/amara-lab";
+import { due, withMonologue, writeMonologue } from "../lib/amara-monologue";
+import { narrativeDue, withNarrativeChapter, writeNarrativeChapter } from "../lib/amara-narrative";
+import { firstPersonMemory } from "../lib/memory-display";
 import { criterionQuestions } from "../lib/amara-criteria";
 import { scoreVoiceEntries } from "../lib/companion-voice";
 import { experiment } from "../lib/amara-agency";
 import { advanceShelf, parseShelf, projectView, type Shelf } from "../lib/amara-projects";
-import { finishDialogue } from "../lib/amara-dialogue";
+import { getExpressionBrainConfig, getThinkingModuleConfig } from "../lib/amara-config";
+import { isLlmCueEnabled } from "../lib/amara-cue";
+import { finishDialogue, planDialogue } from "../lib/amara-dialogue";
+import { planThinkingModules, runThinkingModules } from "../lib/amara-thinking";
 import { MAX_CHAT_MESSAGE_LENGTH } from "../lib/chat-input";
 import { generateCompanionText } from "../lib/companion-model";
 import { classifyWithModel, contentSafetyMessage, contentSafetyUnavailableMessage } from "../lib/content-safety";
@@ -44,8 +50,8 @@ function persist(file: string, state: LabState | Shelf) {
   }
 }
 
-// Only the timer owns writes. The trial, its reset button and future previews
-// have read-only access, even while the user is comparing older versions.
+// The clock and explicit monologue writer own this file. Chat, reset and
+// previews read it without changing the public portfolio.
 export function localProjects(file: string) {
   let current: Shelf | undefined;
   function advance(now: number) {
@@ -59,11 +65,61 @@ export function localProjects(file: string) {
     if (next !== previous) persist(file, next);
     current = next;
   }
-  return { advance, read: () => current };
+  let writing = false;
+  async function write(client: OpenAI, model: string, signal: AbortSignal, automatic = false) {
+    if (writing) throw new LabError(409, "我正在写这段独白。");
+    advance(Date.now());
+    if (!current || (automatic && !due(current))) return;
+    if (current.monologues?.[0]?.tick === current.tick)
+      throw new LabError(409, "这一刻已经写过了，等下一个 15 分钟再试。");
+    writing = true;
+    try {
+      const initial = current;
+      if (automatic) {
+        current = { ...current, monologueAttempt: current.tick };
+        persist(file, current);
+      }
+      const entry = await writeMonologue(initial, {
+        client, model, signal,
+        voice: [firstProfile.temperament, firstProfile.interests, firstProfile.voice].join("\n"),
+        review: async text => await classifyWithModel(client, model, text, "zh", "output") === "allowed",
+      });
+      advance(Date.now());
+      const updated = withMonologue(current, entry);
+      persist(file, updated);
+      current = updated;
+    } finally { writing = false; }
+  }
+  async function writeNarrative(client: OpenAI, model: string, signal: AbortSignal, automatic = false) {
+    if (writing) throw new LabError(409, "我正在整理独白或阶段自述。");
+    advance(Date.now());
+    if (!current || (automatic && !narrativeDue(current))) return;
+    if (current.narratives?.[0]?.tick === current.tick)
+      throw new LabError(409, "这一刻已经写过阶段自述了，等下一个 15 分钟再试。");
+    writing = true;
+    try {
+      const initial = current;
+      if (automatic) {
+        current = { ...current, narrativeAttempt: current.tick };
+        persist(file, current);
+      }
+      const chapter = await writeNarrativeChapter(initial, {
+        client, model, signal,
+        identity: firstProfile.identity,
+        voice: [firstProfile.temperament, firstProfile.interests, firstProfile.voice].join("\n"),
+        review: async text => await classifyWithModel(client, model, text, "zh", "output") === "allowed",
+      });
+      advance(Date.now());
+      const updated = withNarrativeChapter(current, chapter);
+      persist(file, updated);
+      current = updated;
+    } finally { writing = false; }
+  }
+  return { advance, read: () => current, write, writeNarrative };
 }
 
 type ClientForKey = (apiKey: string) => OpenAI;
-async function converse(state: LabState, input: any, client: OpenAI, model: string, signal: AbortSignal,
+async function converse(state: LabState, input: any, client: OpenAI, flashModel: string, expressionModel: string, signal: AbortSignal,
   projects?: Shelf, onReviewed?: (text: string, cue?: string) => void) {
   // Work on a private snapshot. The current turn and all its effects survive a failed retry.
   const previous = state.turns.at(-1);
@@ -77,25 +133,74 @@ async function converse(state: LabState, input: any, client: OpenAI, model: stri
   const clock = { now: new Date(), projects, seed: input.retry === true ? previous?.seed ?? previous?.id : state.revision };
   const draft = prepareLabTurn(state, user.trim(), pinned, undefined, clock);
   async function review(text: string, stage: "input" | "output") {
-    const verdict = await classifyWithModel(client, model, text, "zh", stage);
+    const verdict = await classifyWithModel(client, flashModel, text, "zh", stage);
     if (verdict === "blocked") throw new LabError(422, contentSafetyMessage("zh", stage));
     if (verdict !== "allowed") throw new LabError(503, contentSafetyUnavailableMessage("zh"));
     signal.throwIfAborted();
   }
   await review(draft.turn.user, "input");
-  const scores = live.length && !pinned && !draft.turn.listening && draft.turn.mode === "normal" && draft.turn.decision?.cause !== "pause" && draft.turn.dialogue?.style !== "space"
+  const scores = live.length && !pinned && draft.turn.listening !== "holding" && draft.turn.mode === "normal" && draft.turn.decision?.cause !== "pause"
     ? await scoreVoiceEntries(user.trim(), live) : undefined;
-  const { messages, turn, used, cueFor } = scores && Object.keys(scores).length
+  const prepared = scores && Object.keys(scores).length
     ? prepareLabTurn(state, user.trim(), pinned, scores, clock) : draft;
-  const { text } = await generateCompanionText({ client, model, messages, mode: "stream", signal });
+  const { turn, used, generateCue } = prepared;
+  const thinkingCfg = getThinkingModuleConfig();
+  const exprCfg = getExpressionBrainConfig();
+  const thinking = await runThinkingModules({
+    client,
+    model: thinkingCfg.model,
+    maxTokens: thinkingCfg.maxTokens,
+    timeoutMs: thinkingCfg.timeoutMs,
+    signal,
+    ...prepared.thinkingContext,
+    ephemeral: false,
+  });
+  turn.thinking = {
+    model: thinking.model,
+    expressionModel,
+    planReason: thinking.plan.reason,
+    totalDurationMs: thinking.totalDurationMs,
+    modules: thinking.modules,
+  };
+  const finalMessages = prepared.buildMessages(thinking);
+  const { text } = await generateCompanionText({
+    client,
+    model: expressionModel,
+    thinkingMode: exprCfg.thinkingMode,
+    maxTokens: exprCfg.maxTokens,
+    messages: finalMessages,
+    mode: "stream",
+    signal,
+  });
   if (!text.trim()) throw new LabError(502, "没有收到完整回复，请再发一次。");
-  turn.reply = finishDialogue(text.trim(), turn, "zh");
-  await review(turn.reply, "output");
-  turn.cue = cueFor(turn.reply);
+  turn.reply = text.trim();
+  const cueAbort = new AbortController();
+  const cuePromise = isLlmCueEnabled()
+    ? generateCue(turn.reply, {
+        client,
+        model: flashModel,
+        signal: AbortSignal.any([signal, cueAbort.signal]),
+      }).catch(() => undefined)
+    : Promise.resolve(undefined);
+  try {
+    await review(turn.reply, "output");
+  } catch (err) {
+    cueAbort.abort();
+    throw err;
+  }
+  turn.cue = await cuePromise;
   if (turn.mode !== "safety" && turn.mode !== "paused" && turn.mode !== "stop") {
     onReviewed?.(turn.reply, turn.cue);
     try {
-      turn.changes = await extractVoiceChanges(client, model, turn, used, live, AbortSignal.any([signal, AbortSignal.timeout(9_000)]));
+      turn.changes = await extractVoiceChanges(
+        client,
+        flashModel,
+        turn,
+        used,
+        live,
+        AbortSignal.any([signal, AbortSignal.timeout(9_000)]),
+        prepared.thinkingContext.history,
+      );
     } catch {
       // A failed index must not suppress an already reviewed answer or invent a memory.
       turn.skipped = true;
@@ -106,13 +211,17 @@ async function converse(state: LabState, input: any, client: OpenAI, model: stri
 }
 
 export function createLab(file: string, defaultKey: string, createClient: ClientForKey, model: string,
-  readProjects: () => Shelf | undefined = () => undefined) {
+  readProjects: () => Shelf | undefined = () => undefined, write?: ReturnType<typeof localProjects>["write"],
+  writeNarrative?: ReturnType<typeof localProjects>["writeNarrative"],
+  expressionModel: string = getExpressionBrainConfig().model) {
   // A single local user per OS account. No page key is retained in the state.
   let current: LabState | undefined;
   let busy = false;
   return async (input: any, signal: AbortSignal, onReviewed?: (text: string, cue?: string) => void) => {
     current ??= load(file);
-    const result = () => ({ ...current!, active: activeEntries(current!), criteria: criterionQuestions.zh });
+    const result = () => ({ ...current!, active: activeEntries(current!).map(e => ({
+      ...e, recollection: firstPersonMemory(e, "zh"),
+    })), criteria: criterionQuestions.zh });
     if (input?.action === "read") return result();
     if (input?.action === "projects") {
       const shelf = readProjects();
@@ -122,7 +231,7 @@ export function createLab(file: string, defaultKey: string, createClient: Client
       let view = shelf;
       // Model a running service, not one recovery after 30 days of downtime.
       for (let i = 1; i <= days; i++) view = advanceShelf(view, start + i * 86400000);
-      return { days, ...projectView(view) };
+      return { days, ...projectView(view), monologues: shelf.monologues ?? [], narratives: shelf.narratives ?? [] };
     }
     if (busy || input?.revision !== current.revision) throw new LabError(409, "另一页正在试聊或已修改记录，请刷新后再试。");
     if (input.action === "inner") return labInnerState(current, Date.now());
@@ -131,12 +240,15 @@ export function createLab(file: string, defaultKey: string, createClient: Client
       const { previous, message, candidate } = input;
       if (![previous,message,candidate].every(v => typeof v === "string" && v.length <= 1000)
           || !message.trim() || !candidate.trim()) throw new LabError(400, "请填入你的话和待检查的回复，每项最多 1000 字。");
-      const { turn, cueFor } = prepareVoiceTurn({
-        locale: "zh", user: message.trim(), profile: current.versions[current.version-1].profile,
-        history: previous.trim() ? [{role:"assistant",content:previous.trim()}] : [],
+      const priorHistory = previous.trim() ? [{role:"assistant" as const,content:previous.trim()}] : [];
+      const activeProfile = current.versions[current.version-1].profile;
+      const { turn, used, cueFor } = prepareVoiceTurn({
+        locale: "zh", user: message.trim(), profile: activeProfile,
+        history: priorHistory,
         memory: current.enabled ? { entries:[], focus:[], invited:[] } : null,
       });
       if (turn.mode === "safety") return { safety:true };
+      turn.dialogue = planDialogue(turn, priorHistory, activeProfile, used);
       const reply = finishDialogue(candidate.trim(),turn,"zh");
       return { dialogue:turn.dialogue, reply, cue:cueFor(reply) };
     }
@@ -149,19 +261,42 @@ export function createLab(file: string, defaultKey: string, createClient: Client
       const now = new Date(Date.now() + days * 86400000 + hours * 3600000);
       const shelf = readProjects();
       const projects = shelf && (days || hours) ? advanceShelf(shelf, now.getTime()) : shelf;
-      const { turn, used } = prepareLabTurn(current, input.message.trim(), input.pinned, undefined,
+      const prepared = prepareLabTurn(current, input.message.trim(), input.pinned, undefined,
         { now, seed: current.revision, projects });
+      const { turn, used, thinkingContext } = prepared;
+      const thinkingPlan = planThinkingModules({
+        ...thinkingContext, ephemeral: false, candidateMemoryCount: used.length,
+      });
+      const narrativeIdea = turn.narrative?.public?.chapter?.era
+        ?? turn.narrative?.public?.arc.recentShift
+        ?? (turn.narrative?.private?.revisions[0] && `想法演变：${turn.narrative.private.revisions[0].topic}`)
+        ?? (turn.narrative && "按清醒的 AI 自我认知与现有脉络回答");
       return { mode: turn.mode, decision: turn.decision, topics: used.map(e => e.topic), inner: turn.inner, listening: turn.listening, dialogue: turn.dialogue,
-        idea: turn.project ?? (turn.decision && experiment(turn.decision.action)) };
+        narrative: turn.narrative, thinkingPlan,
+        idea: turn.monologue?.reply ?? turn.project ?? narrativeIdea ?? (turn.decision && experiment(turn.decision.action)) };
     }
     busy = true;
     try {
       let next = structuredClone(current);
       switch (input.action) {
+        case "monologue": {
+          const key = typeof input.key === "string" && input.key.trim() || defaultKey;
+          if (!key || !/^[!-~]{1,256}$/.test(key)) throw new LabError(400, "请先填入有效的 DeepSeek API Key。");
+          if (!write) throw new LabError(503, "未连接本机作品存档。");
+          await write(createClient(key), model, signal);
+          return result();
+        }
+        case "narrative": {
+          const key = typeof input.key === "string" && input.key.trim() || defaultKey;
+          if (!key || !/^[!-~]{1,256}$/.test(key)) throw new LabError(400, "请先填入有效的 DeepSeek API Key。");
+          if (!writeNarrative) throw new LabError(503, "未连接本机作品存档。");
+          await writeNarrative(createClient(key), model, signal);
+          return result();
+        }
         case "send": {
           const key = typeof input.key === "string" && input.key.trim() || defaultKey;
           if (!key || !/^[!-~]{1,256}$/.test(key)) throw new LabError(400, "请先填入有效的 DeepSeek API Key。");
-          await converse(next, input, createClient(key), model, signal, readProjects(), onReviewed);
+          await converse(next, input, createClient(key), model, expressionModel, signal, readProjects(), onReviewed);
           break;
         }
         case "save": {

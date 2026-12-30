@@ -4,15 +4,18 @@ import { withGenerationGuard } from "@/lib/generation-guard";
 import { createServerAdminClient } from "@/lib/supabase";
 import { normalizeConversationLocale } from "@/lib/conversation-context";
 import { loadSessionHistory } from "@/lib/companion-context";
-import { prepareCompanionVoice, saveCompanionVoice } from "@/lib/companion-voice";
-import { finishDialogue } from "@/lib/amara-dialogue";
+import { voiceCompanion, voiceJobContext } from "@/lib/voice-store";
+import { prepareCompanionVoice, processVoiceJob, saveCompanionVoice } from "@/lib/companion-voice";
+import { getExpressionBrainConfig, getThinkingModuleConfig } from "@/lib/amara-config";
+import { isLlmCueEnabled } from "@/lib/amara-cue";
+import { runThinkingModules } from "@/lib/amara-thinking";
 import { ensureWebChatSession, webChatSessionId } from "@/lib/chat-session";
 import {
   contentSafetyMessage,
   reviewContentSafety,
   scanWaffoContent,
 } from "@/lib/content-safety";
-import { generateCompanionText, getCompanionModel } from "@/lib/companion-model";
+import { createCompanionClient, generateCompanionText, getCompanionModel } from "@/lib/companion-model";
 import { createPromptDebugRecorder, isPromptDebugEnabled } from "@/lib/prompt-debug";
 import { createCompanionStream } from "@/lib/companion-stream";
 import { persistChatReply, readReplyCues } from "@/lib/reply-cue-store";
@@ -70,7 +73,7 @@ export async function runCompanionTurn({
       getMembershipStatus(userId, supabase),
       supabase.from("user_settings").select("timezone,memory_enabled").eq("user_id", userId).maybeSingle(),
       scanWaffoContent(message, locale, "input"),
-      supabase.from("companions").select("id,live_state").eq("id", companion_id).eq("user_id", userId).single(),
+      voiceCompanion(supabase, {userId, companionId:companion_id}),
     ]);
     const isMember = membership.isMember;
     const timezone = resolveEffectiveTimeZone(tzRes.data?.timezone, clientTimezone);
@@ -192,11 +195,15 @@ export async function runCompanionTurn({
     try {
       const scope = { userId, companionId: companion.data.id, sessionId, turnId, messageId: turn.message_id };
       const history = await loadSessionHistory(admin, { ...scope, lease, ephemeral: ephemeralMode, legacy });
+      const durable = companion.data.voice_memory_version >= 2;
       const voice = await prepareCompanionVoice(admin, scope, {
+        durable,
         history, message, locale, ephemeral: ephemeralMode, liveState: companion.data.live_state,
+        webDb: channel === "web" ? supabase : undefined,
         enabled: !legacy && !tzRes.error && tzRes.data?.memory_enabled !== false,
       });
-      const { messages } = voice;
+      const exprCfg = getExpressionBrainConfig();
+      const thinkingCfg = getThinkingModuleConfig();
       let persistedReply = "";
       const requestId = crypto.randomUUID();
       const promptDebug = createPromptDebugRecorder({
@@ -204,24 +211,75 @@ export async function runCompanionTurn({
         admin,
         base: {
           userId, companionId: companion_id, sessionId, turnId, requestId,
-          model: getCompanionModel(), messages,
-          meta: { locale, history_messages: history.length, memory_enabled: !!voice.memory },
+          model: exprCfg.model, messages: voice.messages,
+          meta: {
+            locale,
+            history_messages: history.length,
+            memory_enabled: !!voice.memory,
+            analysis_model: thinkingCfg.model,
+            expression_model: exprCfg.model,
+          },
         },
       });
       const readable = createCompanionStream({
         locale,
         requestId,
         generate: async () => {
+          const client = createCompanionClient();
+          const thinking = await runThinkingModules({
+            client,
+            model: thinkingCfg.model,
+            maxTokens: thinkingCfg.maxTokens,
+            timeoutMs: thinkingCfg.timeoutMs,
+            signal,
+            ...voice.thinkingContext,
+            ephemeral: ephemeralMode,
+          });
+          voice.turn.thinking = {
+            model: thinking.model,
+            expressionModel: exprCfg.model,
+            planReason: thinking.plan.reason,
+            totalDurationMs: thinking.totalDurationMs,
+            modules: thinking.modules,
+          };
+          const finalMessages = voice.buildMessages(thinking);
+          promptDebug.setModel(exprCfg.model);
+          promptDebug.setMessages(finalMessages);
+          promptDebug.setMeta({
+            analysis_model: thinking.model,
+            expression_model: exprCfg.model,
+            thinking: {
+              plan_reason: thinking.plan.reason,
+              total_ms: thinking.totalDurationMs,
+              modules: thinking.modules,
+            },
+          });
           try {
-            const result = await generateCompanionText({ messages, mode: "stream", requestId, signal });
+            const result = await generateCompanionText({
+              client,
+              messages: finalMessages,
+              mode: "stream",
+              model: exprCfg.model,
+              thinkingMode: exprCfg.thinkingMode,
+              maxTokens: exprCfg.maxTokens,
+              requestId,
+              signal,
+            });
             promptDebug.recordAttempt({ kind: "primary", temperature: null, result });
-            return { ...result, text: finishDialogue(result.text, voice.turn, locale) };
+            return result;
           } catch (error) {
             promptDebug.recordAttempt({ kind: "primary", temperature: null, error });
             throw error;
           }
         },
         review: (text) => reviewContentSafety(text, locale, "output"),
+        generateCue: isLlmCueEnabled()
+          ? (text, cueSignal) => voice.generateCue(text, {
+              client: createCompanionClient(),
+              model: getCompanionModel(),
+              signal: signal ? AbortSignal.any([signal, cueSignal]) : cueSignal,
+            })
+          : undefined,
         onError: async (reason) => {
           await promptDebug.finish(reason, null);
           await releaseTurn();
@@ -231,9 +289,16 @@ export async function runCompanionTurn({
             details: { reason },
           });
         },
-        onPersist: async (assistantFull) => {
-          const cue = voice.cueFor(assistantFull);
-          await persistChatReply(admin, turnId, lease, assistantFull, cue);
+        onPersist: async (assistantFull, cue) => {
+          if (durable && voice.memory) {
+            const {error} = await admin.rpc("finish_voice_turn", {
+              p_id:turnId, p_lease:lease, p_reply:assistantFull, p_cue:cue || null,
+              p_context:voiceJobContext(voice.turn,assistantFull,history),
+            });
+            if (error) throw Error("Reply persistence failed");
+          } else {
+            await persistChatReply(admin, turnId, lease, assistantFull, cue);
+          }
           persistedReply = assistantFull;
           await supabase.from("companions").update({ last_active_at: new Date().toISOString() })
             .eq("id", companion_id).eq("user_id", userId);
@@ -249,20 +314,22 @@ export async function runCompanionTurn({
       if (voice.memory) after(async () => {
         if (!persistedReply) return;
         try {
-          const savedCount = await saveCompanionVoice(admin, scope, voice, persistedReply);
+          const savedCount = durable
+              ? await processVoiceJob(admin,turnId,scope.companionId) ?? 0
+              : await saveCompanionVoice(admin, scope, voice, persistedReply);
           if (savedCount > 0) {
             await recordProductEvent(supabase, userId, "memory_extract_completed", {
               companionId: companion_id,
               locale,
-              details: { source: "voice_v3" },
+              details: { source: durable ? "voice_v4" : "voice_v3" },
             });
           }
         } catch {
-          console.warn("[companion voice] skipped index update");
+          console.warn("[companion voice] immediate memory update failed");
           await recordProductEvent(supabase, userId, "memory_extract_failed", {
             companionId: companion_id,
             locale,
-            details: { source: "voice_v3", reason: "voice_index_save_failed" },
+            details: { source: durable ? "voice_v4" : "voice_v3", reason: "voice_index_save_failed" },
           });
         }
       });

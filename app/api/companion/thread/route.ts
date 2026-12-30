@@ -6,6 +6,8 @@ import { createServerAdminClient } from "@/lib/supabase";
 import { readReplyCues } from "@/lib/reply-cue-store";
 import { decodeThreadCursor, encodeThreadCursor, normalizeThreadLimit } from "@/lib/thread-cursor";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: Request) {
   const user = await getAuthUser();
   if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
@@ -62,9 +64,10 @@ export async function GET(req: Request) {
     if (result.data.length > limit) {
       next = (archive ? "archive:" : "") + encodeThreadCursor(messages[0]);
     } else if (previous?.data?.length) next = "archive:";
-    return NextResponse.json({
-      session_id: sessionId, messages, has_more: Boolean(next), next_before: next,
-    });
+    return NextResponse.json(
+      { session_id: sessionId, messages, has_more: Boolean(next), next_before: next },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch {
     return NextResponse.json({ error: "聊天记录暂时不可用", code: "THREAD_UNAVAILABLE" }, { status: 503 });
   }

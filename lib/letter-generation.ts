@@ -30,7 +30,7 @@ import {
   type UrgentCareReason,
 } from "@/lib/letter-policy";
 
-import { composeWriting, craftForWriting, selectWritingMaterial, writingDirection, type PreviousWork, type WritingCraft } from "./amara-writing";
+import { composeWriting, craftForWriting, selectWritingMaterial, selfNarrativeAnchor, writingDirection, type PreviousWork, type WritingCraft } from "./amara-writing";
 import { readProjects } from "./amara-project-store";
 
 export const LETTER_PROMPT_VERSION = "letter-v3";
@@ -183,6 +183,7 @@ export function buildLetterSystemPrompt(input: Pick<LetterGenerationInput,
   const zh = input.locale === "zh";
   const voice = [
     companionExpressionBlock(input.companionGender,input.locale),
+    selfNarrativeAnchor(input.locale),
     personaBlock(input.persona,input.locale),
     stageBlock(input.relationshipState ?? input.relationshipStage,input.locale),
     memoryGroundingBlock(input.locale),

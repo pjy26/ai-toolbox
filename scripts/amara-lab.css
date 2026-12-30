@@ -217,5 +217,8 @@ dialog p:nth-of-type(odd){color:var(--accent)}
 #projectContent .projectTools button{font-size:12px}
 #projectContent .projectHistory{margin:22px 0 5px;border-top:1px solid var(--line);padding-top:14px}
 #panel .projectHint{font-size:12px}
+#monologues{margin:8px 0 22px}
+#monologues summary{cursor:pointer}
+#monologues blockquote,#trace blockquote{margin:10px 0 0;padding-left:12px;border-left:2px solid var(--accent);line-height:1.8}
 @media(max-width:360px){nav button{font-size:13px}.aside-top{padding-inline:14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

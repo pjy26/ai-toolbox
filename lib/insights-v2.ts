@@ -1,6 +1,8 @@
 import OpenAI from "openai";
 import type { Locale } from "@/lib/i18n";
 import { scanWaffoContent } from "@/lib/content-safety";
+import { classifyMemoryCategory } from "@/lib/memory-categories";
+import { dedupeMemoryEntries } from "@/lib/memory-reliability";
 import {
   classifyMoodWeather,
   comfortStyleLabel,
@@ -147,6 +149,72 @@ function defaultRadarAxes(locale: Locale): SoulRadarAxis[] {
   ];
 }
 
+export type InsightVoiceSource = {
+  id: string;
+  kind: "plan" | "view" | "interest" | "shared";
+  topic: string;
+  quote: string;
+  speaker: "user" | "amara";
+  at: string;
+  session: string;
+};
+
+// Only user-spoken shared memories enter the user's Life Atlas, memory count,
+// and Soul Portrait synthesis. Amara's own views, interests, and plans stay
+// in her own section on /memories and never get attributed to the user.
+export function voiceEntriesToInsightItems(voiceEntries: readonly InsightVoiceSource[], companionId: string) {
+  const userShared = voiceEntries.filter((entry) => entry.kind === "shared" && entry.speaker === "user");
+  const voiceMemories = userShared.map((entry) => {
+    const summary =
+      entry.topic && !entry.quote.includes(entry.topic)
+        ? `${entry.topic}：${entry.quote}`
+        : entry.quote;
+    return {
+      id: `voice:${entry.id}`,
+      voice_id: entry.id,
+      speaker: entry.speaker,
+      voice_kind: entry.kind,
+      quote: entry.quote,
+      companion_id: companionId,
+      summary,
+      importance: 4,
+      source_session_id: entry.session,
+      category: classifyMemoryCategory({ summary }),
+      is_pinned: false,
+      pinned_at: null,
+      effective_at: entry.at,
+      created_at: entry.at,
+      updated_at: entry.at,
+      provenance: "voice_user",
+      record_type: "voice" as const,
+    };
+  });
+  const voiceEvents = userShared.map((entry) => ({
+    id: `voice:${entry.id}`,
+    description: entry.quote,
+    event_type: "shared_moment",
+    speaker: entry.speaker,
+    voice_kind: entry.kind,
+    occurred_at: entry.at,
+    created_at: entry.at,
+  }));
+  return { voiceMemories, voiceEvents };
+}
+
+// Identical first-person quotes from different speakers describe different
+// people. Keep the original ranking when merging the two filtered groups.
+export function dedupeInsightEntries<T extends object>(items: T[], textOf: (item: T) => string): T[] {
+  const own: T[] = [];
+  const other: T[] = [];
+  for (const item of items) {
+    if ("speaker" in item && item.speaker === "amara") own.push(item);
+    else other.push(item);
+  }
+  if (!own.length) return dedupeMemoryEntries(other, textOf);
+  const kept = new Set([...dedupeMemoryEntries(own, textOf), ...dedupeMemoryEntries(other, textOf)]);
+  return items.filter(item => kept.delete(item));
+}
+
 export function buildHeuristicBaselineInsights({
   companionName,
   nickname,
@@ -223,7 +291,7 @@ export function buildInsightsSystemPrompt(locale: Locale, companionName: string)
    - 时间一律使用感性模糊词（“这几天”“前阵子”“上个月”），严禁精确到小时/分钟的时间戳、严禁消费/收入等功利画像。
 3. **绝不贴冰冷或病理化的负面标签**：
    - 严禁出现“内耗型”“敏感脆弱”“悲观”“焦虑型人格”“情绪不稳定”等评判词；请用温柔、中性、看见闪光点的描述（如“心思细腻、对细节感知力强”“对在乎的事格外上心”）。
-4. **100% 忠于输入材料**：只能基于提供的记忆、共同瞬间、情绪气象、旧版记忆演变（memory_versions）和近期聊天概括，绝不编造不存在的人名、经历或事实。材料不足的维度请克制留空数组，不要硬凑。
+4. **100% 忠于输入材料**：只能基于提供的记忆、共同瞬间、情绪气象、旧版记忆演变（memory_versions）和近期聊天概括，绝不编造不存在的人名、经历或事实。材料不足的维度请克制留空数组，不要硬凑。speaker 为 amara 的记录是你自己说过的话，不能据此推断用户的经历、计划或偏好。
 
 只返回一个 JSON 对象，包含精确键：
 - observation_note: string (100–260 字，Amara 第一人称的《观察手记》)
@@ -250,7 +318,7 @@ export function buildInsightsSystemPrompt(locale: Locale, companionName: string)
    - Use warm fuzzy timing ("recently", "a while back", "last month"), never exact clock timestamps or consumer/income profiling.
 3. **Zero pathologizing or negative labels**:
    - Never use clinical or judgmental labels ("neurotic", "pessimistic", "overly sensitive", "anxious personality"). Frame traits neutrally or warmly ("deeply perceptive", "cares intently about what matters").
-4. **100% grounded in supplied records**: Only reference supplied memories, moments, mood weather, memory version history, and messages. Never invent names, facts, or events; keep arrays empty rather than inventing.
+4. **100% grounded in supplied records**: Only reference supplied memories, moments, mood weather, memory version history, and messages. Never invent names, facts, or events; keep arrays empty rather than inventing. Entries with speaker "amara" are your own words. Never attribute those experiences, plans or preferences to the user.
 
 Return ONLY one JSON object with exact keys:
 - observation_note: string (80–220 words in Amara's first-person voice)
@@ -422,8 +490,8 @@ export async function synthesizeMultidimensionalInsights({
   daysTogether: number;
   activeDays?: number;
   locale: Locale;
-  memories: Array<{ summary: string; category?: string; is_pinned?: boolean; updated_at?: string | null }>;
-  moments: Array<{ description: string; event_type?: string | null; occurred_at?: string | null }>;
+  memories: Array<{ summary: string; category?: string; is_pinned?: boolean; updated_at?: string | null; speaker?: "user" | "amara"; voice_kind?: string; quote?: string }>;
+  moments: Array<{ description: string; event_type?: string | null; occurred_at?: string | null; speaker?: "user" | "amara"; voice_kind?: string }>;
   people: Array<{ name: string; relation?: string; notes?: string }>;
   supersededVersions: Array<{ summary: string; created_at?: string | null }>;
   moodWeatherDays: DailyMoodPoint[];
@@ -493,13 +561,15 @@ export async function synthesizeMultidimensionalInsights({
       late_night: d.lateNight,
     })),
     memories: memories.slice(0, 35).map((m) => ({
-      summary: m.summary,
+      summary: m.quote || m.summary,
+      speaker: m.speaker, kind: m.voice_kind,
       category: m.category || null,
       pinned: Boolean(m.is_pinned),
       fuzzy_when: fuzzyTimeAgo(m.updated_at, locale),
     })),
     shared_moments: moments.slice(0, 12).map((m) => ({
       description: m.description,
+      speaker: m.speaker, kind: m.voice_kind,
       type: m.event_type || null,
       fuzzy_when: fuzzyTimeAgo(m.occurred_at, locale),
     })),

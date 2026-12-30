@@ -36,6 +36,7 @@
         <div id="suggest">
           <button>今天你来挑话题吧。</button>
           <button>你最近在琢磨什么？</button>
+          <button>你怎么看自己，最近有什么变化？</button>
           <button>我想跟你改个电影结局。</button>
         </div>
       </div>
@@ -108,6 +109,12 @@
         </div>
       </section>
       <section id="projects" hidden>
+        <div class="row"><h3>自我脉络</h3><button id="writeNarrative" class="outline">写一段阶段自述</button></div>
+        <p class="subtle projectHint">串联我的公开创作练习、独白与想法变化。不读取试聊内容。生成和审核会使用 DeepSeek 额度。</p>
+        <div id="narratives" aria-live="polite"></div>
+        <div class="row"><h3>我的独白</h3><button id="writeMonologue" class="outline">写一段独白</button></div>
+        <p class="subtle projectHint">我会读自己的稿子，问自己一句，再接着回答。只用公开创作素材，不读取试聊。生成和审核会使用 DeepSeek 额度。</p>
+        <div id="monologues" aria-live="polite"></div>
         <div class="row"><h3>个人创作</h3>
           <select id="projectTime" aria-label="查看目标进度">
             <option value="0">当前存档</option>
@@ -118,7 +125,7 @@
           </select>
         </div>
         <div id="projectContent" aria-live="polite"></div>
-        <p class="subtle projectHint">本机服务每 15 分钟检查一次。只使用预设的虚构素材，不读取聊天，也不调用模型。清空试聊会保留作品。</p>
+        <p class="subtle projectHint">稿件每 15 分钟检查一次，使用预设的虚构素材。清空试聊会保留作品和独白。</p>
       </section>
       <section id="memory" hidden>
         <div class="row"><h3>跨对话记忆</h3><label class="switch"><input id="enable" type="checkbox" aria-label="启用跨对话记忆"><span></span></label></div>

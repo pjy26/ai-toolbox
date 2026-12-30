@@ -22,9 +22,9 @@ async function request(path, options = {}) {
 try {
   const status = await request("/api/companion/status");
   const body = await status.json();
-  check("Amara voice v3 is deployed and configured", status.ok && body.version === "amara-voice-v3" && body.ready === true, "HTTP " + status.status);
+  check("Amara voice v4 is deployed and configured", status.ok && body.version === "amara-voice-v4" && body.ready === true, "HTTP " + status.status);
 } catch {
-  check("Amara voice v3 is deployed and configured", false, "No deployment status available");
+  check("Amara voice v4 is deployed and configured", false, "No deployment status available");
 }
 
 const publicPages = ["/", "/login", "/pricing", "/privacy", "/terms", "/content-policy", "/cancellation", "/contact", "/reset-password"];
@@ -35,6 +35,14 @@ for (const path of publicPages) {
   } catch (error) {
     check(`Public page ${path}`, false, error instanceof Error ? error.message : String(error));
   }
+}
+
+try {
+  const response = await request("/__amara_nonexistent_route_check__");
+  check("Unknown route returns 404", response.status === 404, `HTTP ${response.status}`);
+  await response.body?.cancel();
+} catch (error) {
+  check("Unknown route returns 404", false, error instanceof Error ? error.message : String(error));
 }
 
 try {

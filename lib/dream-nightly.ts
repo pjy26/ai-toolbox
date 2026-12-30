@@ -11,7 +11,8 @@ import {
   isEphemeralMoodOrMetaFact,
   isTransientVentingHyperbole,
 } from "@/lib/memory-metabolism";
-import { isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
+import { dedupeMemoryEntries, isExpiredTransientMemory, isUserScopedMemoryText } from "@/lib/memory-reliability";
+import { listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
 import {
   buildDayResidueDigest,
   hasSufficientDreamMaterial,
@@ -30,6 +31,7 @@ const STALE_RUNNING_MS = 15 * 60 * 1000;
 const SCAN_LIMIT = 100;
 const PAID_PAGE_SIZE = 200;
 const NIGHTLY_TIME_BUDGET_MS = 45_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type AdminClient = ReturnType<typeof createServerAdminClient>;
 
@@ -85,6 +87,29 @@ function defaultSettings(userId: string): SettingsRow {
     dream_enabled: true,
     memory_enabled: true,
   };
+}
+
+export function filterVoiceDreamMemories(
+  voiceEntries: readonly VoiceMemoryItem[],
+  seenDreamMemIds: ReadonlySet<string>,
+): DreamCandidateMemory[] {
+  return voiceEntries
+    .filter(
+      (entry) =>
+        entry.kind === "shared" &&
+        entry.speaker === "user" &&
+        UUID_RE.test(entry.id) &&
+        !seenDreamMemIds.has(entry.id) &&
+        isUserScopedMemoryText(entry.quote) &&
+        !isEphemeralMoodOrMetaFact(entry.quote),
+    )
+    .map((entry) => ({
+      id: entry.id,
+      summary: entry.quote,
+      created_at: entry.at,
+      updated_at: entry.at,
+      importance: 4,
+    }));
 }
 
 async function finishJob(
@@ -284,6 +309,13 @@ async function generateForCandidate(
           return { data: Array.from(byId.values()), error: null };
         })()
       : Promise.resolve({ data: [], error: null });
+    const voiceMemoriesPromise = settings.memory_enabled
+      ? listCompanionVoiceEntries(admin, {
+          userId: companion.user_id,
+          companionId: companion.id,
+          limit: 80,
+        }).catch((): VoiceMemoryItem[] => [])
+      : Promise.resolve<VoiceMemoryItem[]>([]);
     const eventsPromise = admin
       .from("relationship_events")
       .select("id, description, occurred_at, created_at")
@@ -311,8 +343,9 @@ async function generateForCandidate(
       return rich;
     })();
 
-    const [memoriesResult, eventsResult, pastDreamsResult] = await Promise.all([
+    const [memoriesResult, voiceEntries, eventsResult, pastDreamsResult] = await Promise.all([
       memoriesPromise,
+      voiceMemoriesPromise,
       eventsPromise,
       pastDreamsPromise,
     ]);
@@ -360,7 +393,13 @@ async function generateForCandidate(
       pastDreamsRows.flatMap((d) => (Array.isArray(d.source_memory_ids) ? d.source_memory_ids : [])),
     );
 
-    const candidateMemories = (memoriesResult.data || []) as DreamCandidateMemory[];
+    const summaryMemories = (memoriesResult.data || []) as DreamCandidateMemory[];
+    const seenDreamMemIds = new Set(summaryMemories.map((m) => m.id));
+    const voiceDreamMemories = filterVoiceDreamMemories(voiceEntries, seenDreamMemIds);
+    const candidateMemories = dedupeMemoryEntries(
+      [...summaryMemories, ...voiceDreamMemories],
+      (m) => m.summary || "",
+    );
     const digestMessages = messages.filter(
       (m) => m.role !== "user" || (!isTransientVentingHyperbole(m.content) && !isConflictPressureOrAllegianceDemand(m.content)),
     );

@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSessionContext } from "@supabase/auth-helpers-react";
-import { BookOpen, Check, ChevronRight, Loader2, MessageCircle, WalletCards } from "lucide-react";
+import { BookOpen, Check, ChevronRight, ExternalLink, Loader2, LogOut, MessageCircle, WalletCards } from "lucide-react";
 import { useMembership } from "@/components/membership-provider";
 import { apiRequest, ErrorState, formatDate, PageLoader } from "@/components/amara-ui";
 import { useLocale } from "@/components/locale-provider";
 import { CompanionSwitcher } from "@/components/companion-switcher";
 import { consoleCopy } from "@/lib/console-copy";
+import { openWaffoPortal } from "@/lib/waffo-browser";
 
 type Settings = { locale: string; timezone: string; dream_enabled: boolean; proactive_enabled: boolean; memory_enabled: boolean };
 type SettingsResponse = { settings: Settings };
@@ -17,7 +18,7 @@ const FEEDBACK_HREF = process.env.NEXT_PUBLIC_FEEDBACK_URL?.trim() || "/contact"
 const FEEDBACK_EXTERNAL = /^https?:\/\//i.test(FEEDBACK_HREF);
 
 export default function SettingsPage() {
-  const { session } = useSessionContext();
+  const { session, supabaseClient } = useSessionContext();
   const { tier, expiresAt, loading: membershipLoading } = useMembership();
   const { setLocale, locale } = useLocale();
   const isFree = tier === "free";
@@ -30,6 +31,14 @@ export default function SettingsPage() {
   const [actionError, setActionError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [openingPortal, setOpeningPortal] = useState(false);
+  const [portalError, setPortalError] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
+
+  const accountIdentifier = useMemo(() => {
+    const raw = session?.user.email?.trim() || "";
+    return raw.endsWith("@phone.pjytoolbox.xyz") ? raw.slice(0, -"@phone.pjytoolbox.xyz".length) : raw;
+  }, [session?.user.email]);
 
   const detectedTimezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", []);
   const timezones = useMemo(() => {
@@ -50,7 +59,7 @@ export default function SettingsPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Please try again.");
     } finally { setLoading(false); }
-  }, [session, setLocale]);
+  }, [session]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -93,6 +102,29 @@ export default function SettingsPage() {
     } finally {
       setExporting(false);
     }
+  }
+
+  async function handleOpenPortal() {
+    if (openingPortal) return;
+    setOpeningPortal(true);
+    setPortalError("");
+    try {
+      await openWaffoPortal();
+    } catch (cause) {
+      setPortalError(cause instanceof Error ? cause.message : copy.portalFailed);
+      setOpeningPortal(false);
+    }
+  }
+
+  async function handleSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const keys = Object.keys(sessionStorage).filter((k) => k.startsWith("amara_"));
+      keys.forEach((k) => sessionStorage.removeItem(k));
+    } catch { /* ignore */ }
+    await supabaseClient.auth.signOut();
+    window.location.href = "/?logged_out=1";
   }
 
   return (
@@ -158,13 +190,24 @@ export default function SettingsPage() {
                     </span>
                   )}
                 </div>
-                {tier === "free" && (
+                {tier === "free" ? (
                   <Link href="/pricing" className="text-xs font-semibold text-[#923f30] underline underline-offset-4">
                     {locale === "zh" ? "升级 Plus" : "Upgrade to Plus"}
                   </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenPortal()}
+                    disabled={openingPortal}
+                    className="inline-flex min-h-9 items-center gap-1.5 text-xs font-semibold text-[#923f30] underline underline-offset-4 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {openingPortal ? copy.openingPortal : copy.openPortal}
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 )}
               </div>
             )}
+            {portalError && <p role="alert" className="mt-2 text-xs text-[#923f30]">{portalError}</p>}
             <div className="mt-4 divide-y divide-[#ded7cc] border-y border-[#ded7cc]">
               <Link href="/memories" className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><BookOpen className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{copy.viewMemories}</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>
               <button type="button" onClick={() => void exportData()} disabled={exporting} className="flex min-h-16 w-full items-center justify-between gap-4 py-4 text-left text-sm font-medium hover:text-[#923f30] disabled:cursor-wait disabled:opacity-60"><span>{exporting ? copy.exporting : copy.exportData}</span>{exporting ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0" />}</button>
@@ -178,6 +221,25 @@ export default function SettingsPage() {
             <p className="mt-3 text-xs leading-6 text-[#817a70]">{copy.exportBody}</p>
             {exportError && <p role="alert" className="mt-3 text-sm text-[#923f30]">{exportError}</p>}
             <p className="mt-6 text-xs leading-6 text-[#817a70]">{copy.renewal} <Link href="/privacy" className="font-semibold text-[#6e685f] underline underline-offset-4">{copy.privacy}</Link>.</p>
+          </section>
+
+          <section className="border-t border-[#ded7cc] py-8">
+            <h2 className="font-serif text-2xl">{copy.account}</h2>
+            <div className="mt-4 flex flex-col gap-4 rounded-xl border border-[#ded7cc] bg-[#fffdf8] px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs text-[#817a70]">{copy.signedInAs}</p>
+                <p className="mt-1 truncate text-sm font-medium text-[#282621]">{accountIdentifier || "—"}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                disabled={signingOut}
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-[10px] border border-[#cfc5b7] bg-white px-4 text-sm font-semibold text-[#8d3f30] transition-colors hover:border-[#a34f3d] hover:bg-[#f6eae4] disabled:cursor-wait disabled:opacity-60"
+              >
+                {signingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
+                {signingOut ? copy.signingOut : copy.signOut}
+              </button>
+            </div>
           </section>
         </div>
       ) : null}

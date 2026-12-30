@@ -9,6 +9,20 @@ export interface FastBrainConfig {
   maxTokens: number;
 }
 
+export interface ThinkingModuleConfig {
+  enabled: boolean;
+  model: string;
+  thinkingMode: "disabled";
+  maxTokens: number;
+  timeoutMs: number;
+}
+
+export interface ExpressionBrainConfig {
+  model: string;
+  thinkingMode: FastThinkingMode;
+  maxTokens: number;
+}
+
 export interface SlowBrainConfig {
   model: string;
   thinkingMode: SlowThinkingMode;
@@ -53,6 +67,56 @@ export function getFastBrainConfig(): FastBrainConfig {
     model,
     thinkingMode,
     maxTokens: Math.round(readNumEnv(["COMPANION_FAST_MAX_TOKENS"], defaultMaxTokens, 100, 4096)),
+  };
+}
+
+export function getThinkingModuleConfig(
+  env: Record<string, string | undefined> = process.env,
+): ThinkingModuleConfig {
+  const flag = (env.AMARA_THINKING_ENABLED || "").trim().toLowerCase();
+  const enabled = flag !== "0" && flag !== "false" && flag !== "off";
+  const model =
+    env.COMPANION_ANALYSIS_MODEL?.trim() ||
+    env.COMPANION_FAST_MODEL?.trim() ||
+    env.OPENAI_MODEL?.trim() ||
+    "deepseek-flash";
+  const readLocalNum = (key: string, fallback: number, min: number, max: number) => {
+    const raw = env[key]?.trim();
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+  };
+  return {
+    enabled,
+    model,
+    thinkingMode: "disabled",
+    maxTokens: Math.round(readLocalNum("COMPANION_ANALYSIS_MAX_TOKENS", 260, 80, 1024)),
+    timeoutMs: Math.round(readLocalNum("COMPANION_ANALYSIS_TIMEOUT_MS", 5500, 1500, 15000)),
+  };
+}
+
+export function getExpressionBrainConfig(
+  env: Record<string, string | undefined> = process.env,
+): ExpressionBrainConfig {
+  const model =
+    env.COMPANION_PRO_MODEL?.trim() ||
+    env.COMPANION_EXPRESSION_MODEL?.trim() ||
+    "deepseek-v4-pro";
+  const rawThinking = env.COMPANION_PRO_THINKING_MODE?.trim().toLowerCase();
+  const thinkingMode: FastThinkingMode =
+    rawThinking === "low" || rawThinking === "auto" || rawThinking === "disabled"
+      ? rawThinking
+      : "disabled";
+  const defaultMaxTokens = thinkingMode === "disabled" ? 1000 : 1800;
+  const rawMax = env.COMPANION_PRO_MAX_TOKENS?.trim();
+  const parsedMax = rawMax ? Number(rawMax) : Number.NaN;
+  const maxTokens = Number.isFinite(parsedMax)
+    ? Math.round(Math.min(4096, Math.max(100, parsedMax)))
+    : defaultMaxTokens;
+  return {
+    model,
+    thinkingMode,
+    maxTokens,
   };
 }
 

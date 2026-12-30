@@ -71,7 +71,7 @@ export async function GET(req: Request) {
           .order("local_date", { ascending: false })
           .order("created_at", { ascending: false })
           .limit(2),
-    // R11: Load full active memories (up to 200) before filtering Today so todayMemoriesTotal is not capped at 20.
+    // Read all active pages before counting today’s memories.
     listMemoryRecords(supabase, [companion.id], new Date()).then(
       (records) => ({ data: records, error: null }),
       (error) => ({ data: null, error }),
@@ -80,6 +80,8 @@ export async function GET(req: Request) {
       ? listCompanionVoiceEntries(createServerAdminClient(), {
           userId: user.id,
           companionId: companion.id,
+          since: new Date(Date.now() - 48 * 3_600_000).toISOString(),
+          limit: 64,
         }).catch((): VoiceMemoryItem[] => [])
       : Promise.resolve<VoiceMemoryItem[]>([]),
     membership.tier === "free"

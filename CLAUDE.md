@@ -4,7 +4,7 @@
 - Next.js 15.5.29（App Router）+ React 18 + TypeScript
 - Tailwind CSS
 - Supabase（Auth + Postgres + pgvector）
-- DeepSeek API（OpenAI 兼容接口，`deepseek-flash`）
+- DeepSeek API（OpenAI 兼容接口：五路并行分析与轻量任务用 `deepseek-flash`，第六路最终表达用 `deepseek-v4-pro`）
 - Waffo Pancake 订阅支付（Plus / Premium）
 - Vercel 部署
 
@@ -51,9 +51,9 @@ export default function ClientForm() { ... }
 - 只有事件订单等于 `profiles.membership_provider_order_id` 时才允许改写会员权益，避免旧订阅的回调覆盖新订阅。
 - `plus_trial` 是 $0.99 一次性体验（不自动续费）；`order.completed` 与 `subscription.payment_succeeded` 两种事件都要按试用支付处理。
 
-### 3. 对话重建基线
-- 网页和 QQ 统一调用 `lib/companion-turn.ts`，经 `lib/companion-voice.ts` 与 `lib/amara-lab.ts` 的 `firstProfile` + `prepareVoiceTurn` 构建消息（保留安全约束、当前消息和同一会话的最近 15 轮完整问答；`lib/chat-persona.ts` 仅作 fallback）。亲密度由模型根据近期对话判断，不使用旧关系评分或采样覆写。
-- 启用记忆时，`companions.live_state.amara_v1` 以**纯原文指针**记录两类对话记忆：Amara 自己的 `view`/`interest`/`plan`（`reply` 原文区间）以及 `shared` 共同记忆/私人梗（`user` 或 `reply` 原文区间），采用关键词 + `lib/embedding.ts` 轻量语义混合召回（900ms 静默降级），并在 `/memories` 页面（`GET /api/memories` + `DELETE /api/memories/voice/[id]`）分栏展示与删除。
+### 3. 对话重建基线（`amara-voice-v4`）
+- 网页和 QQ 统一调用 `lib/companion-turn.ts`，本机 `/lab` 试聊同步复用 `lib/amara-thinking.ts` + `lib/amara-lab.ts` 的「并行五模块 Flash 思考 → 程序整合无指令参考素材 → 第六路 `deepseek-v4-pro` 自主表达」链路（保留外置安全护栏、当前消息和同一会话的最近 15 轮完整问答；主表达链路不再注入旧版行为/问句/倾听约束指令，也不再用 `finishDialogue` 删改问句或截断句数；`lib/chat-persona.ts` 仅作 fallback）。亲密度由模型根据近期对话判断，不使用旧关系评分或采样覆写。
+- 启用记忆时，迁移后的 `voice_memory_entries` 以**原文指针和可选向量**分会话保存版本，`voice_memory_jobs` 负责回复后提取与重试。两类对话记忆包括：Amara 自己的 `view`/`interest`/`plan`（`reply` 原文区间）以及 `shared` 共同记忆/私人梗（`user` 或 `reply` 原文区间），采用关键词 + `lib/embedding.ts` 轻量语义混合召回（900ms 静默降级），并在 `/memories` 页面（`GET /api/memories` + `DELETE /api/memories/voice/[id]`）分栏展示与删除。
 - 新聊天在保存前关闭旧自动用户事实提取（`allow_memory: false`），普通与无痕会话独立读取。旧任务仍由后台工作进程处理。原版的架构说明和源码可在本地标签 `amara-before-chat-reset-20261216` 查看。
 
 ### 4. Embedding 走独立环境变量，失败必须静默降级；模型在代码里锁死
@@ -78,16 +78,17 @@ export default function ClientForm() { ... }
 - 应用：`NEXT_PUBLIC_SITE_URL`、`NEXT_PUBLIC_SUPABASE_URL`、`NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - 服务端：`SUPABASE_SERVICE_ROLE_KEY`（仅服务端 admin 客户端使用，绝不能进入客户端 bundle）
 - 管理后台：`ADMIN_EMAILS`、`ADMIN_USER_IDS`（逗号分隔的 /admin 白名单）
-- 模型：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`COMPANION_FAST_THINKING_MODE`（默认 `disabled`，可设为 `low` 回滚）、`COMPANION_SLOW_MODEL`、`COMPANION_SLOW_THINKING_MODE`
+- 模型：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`COMPANION_ANALYSIS_MODEL`（默认 `deepseek-flash`）、`COMPANION_PRO_MODEL`（默认 `deepseek-v4-pro`）、`COMPANION_PRO_THINKING_MODE`（默认 `disabled`，可设为 `low`）、`AMARA_THINKING_ENABLED`（默认开启，设 `0` 可回退单次调用）、`COMPANION_FAST_THINKING_MODE`、`COMPANION_SLOW_MODEL`、`COMPANION_SLOW_THINKING_MODE`
 - 语义检索：`EMBEDDING_API_KEY`、`EMBEDDING_BASE_URL`（模型锁死在代码里，不读 `EMBEDDING_MODEL`）
 - 支付：`WAFFO_MERCHANT_ID`、`WAFFO_STORE_ID`、`WAFFO_ENVIRONMENT`、`WAFFO_PRIVATE_KEY` 或 `WAFFO_PRIVATE_KEY_BASE64`、`WAFFO_PRODUCT_PLUS_TRIAL` / `WAFFO_PRODUCT_PLUS_MONTHLY` / `WAFFO_PRODUCT_PLUS_YEARLY` / `WAFFO_PRODUCT_PREMIUM_MONTHLY` / `WAFFO_PRODUCT_PREMIUM_YEARLY`
 - 调试（可选，默认关闭）：`COMPANION_PROMPT_DEBUG`（`1` 只记录指定账号 / `all` 仅开发环境记录所有人）、`COMPANION_PROMPT_DEBUG_USER_IDS`（不填就用 `ADMIN_USER_IDS`）。记录写入 `companion_prompt_debug`，在 `/admin/prompt-debug` 查看，见 `docs/chat-memory-architecture.md` 的「配置与验证」。
 - 定时任务：`CRON_SECRET`（GitHub Actions 调用 `/api/jobs/nightly`）、`NIGHTLY_JOB_TOKEN`（备用令牌）、`LETTER_GENERATION_TOKEN`、`LETTER_AUTO_GENERATE`
 
 ## 修改代码后验证
-1. `npm test` —— 离线单元测试必须全绿。
-2. `npm run build` —— 模拟 Vercel 构建，确认没有类型/导入/预渲染错误。
-3. `git status` —— 确认没有把 `.env.local`、`.next` 等本地文件带进提交；推送前先 `git fetch` 看与 `origin/main` 的关系。
+1. `npm run typecheck` —— 全仓库（含 `tests/`、`scripts/`）严格类型检查必须通过。
+2. `npm test` —— 离线单元测试必须全绿。
+3. `npm run build` —— 模拟 Vercel 构建，确认没有类型/导入/预渲染错误。
+4. `git status` —— 确认没有把 `.env.local`、`.next` 等本地文件带进提交；推送前先 `git fetch` 看与 `origin/main` 的关系。
 
 ## 本机环境（2026-11 配置）
 - Git：便携版 `C:\Users\21569\AppData\Local\Programs\MinGit\cmd\git.exe`（已加入用户 PATH）。

@@ -2,19 +2,42 @@
 const $ = id => document.getElementById(id);
 const narrow = matchMedia("(max-width:950px)");
 const labels = {
-  anchor: "第一印象", behavior: "话题选择",
+  anchor: "第一印象", identity: "自我认知", behavior: "话题选择",
   values: "价值判断", temperament: "脾气与缺点", interests: "好奇心与偏爱",
   closeness: "关系与分寸", voice: "说话方式", initiative: "主动聊旧话题", notes: "这次想调整什么",
 };
 const initiative = { natural: "重新打招呼时也可以接着聊", invited: "等我主动邀请或提到这件事" };
 const choices = { initiative, behavior: { classic: "经典版", adaptive: "结合兴趣、计划和近期互动" } };
-const moves = { listen:"先听你说", respond:"顺着你聊", develop:"深入一个想法", create:"动手做一点", explore:"探索新想法", reconsider:"带上改观的依据", stop:"收住话题", stand:"保留判断", connect:"直接回应亲近" };
-const causes = { distress:"先照顾当下的感受", invitation:"你请她挑话题", return:"打招呼时有未完的事", continuation:"你接住了上一个想法", topic:"跟随当前话题", boundary:"尊重叫停", pause:"打招呼时不另开话题", pressure:"没有新的改观依据", affection:"不拿真心话开玩笑" };
+const moves = { listen:"先听你说", respond:"顺着你聊", develop:"深入一个想法", create:"动手做一点", explore:"探索新想法", reconsider:"带上改观的依据", reflect:"回顾自己的脉络", stop:"收住话题", stand:"保留判断", connect:"直接回应亲近" };
+const causes = { narrative:"聊到她自己的脉络与变化", monologue:"接着自己的独白", distress:"先照顾当下的感受", invitation:"你请她挑话题", return:"打招呼时有未完的事", continuation:"你接住了上一个想法", topic:"跟随当前话题", boundary:"尊重叫停", pause:"打招呼时不另开话题", pressure:"没有新的改观依据", affection:"不拿真心话开玩笑" };
 const strands = { story:"故事与结局", memory:"记忆与感官", design:"设计与原理", perspective:"不同视角" };
 const kinds = { view: "观点", interest: "兴趣", plan: "未完成", shared: "共同记忆", done: "已放下或完成" };
 const modes = {
   normal: "按当前话题查找", invited: "由她挑选话题", resume: "手动接着聊",
   paused: "跨对话记忆已关闭", safety: "安全优先，未使用人格或长期记忆", stop: "停止当前话题",
+};
+const thinkingModuleNames = {
+  memory: "① 记忆联想",
+  psychology: "② 心理推测",
+  emotion: "③ 情绪生成",
+  persona: "④ 人格观点",
+  association: "⑤ 自由联想",
+};
+const thinkingReasons = {
+  full_reflection: "按需并行分析",
+  topic_discussion: "观点讨论（跳过心理模块）",
+  light_casual: "轻度闲聊（跳过心理与观点）",
+  factual_lookup: "事实记忆查询（仅记忆模块）",
+  pinned_memory_only: "指定记忆接续（仅记忆模块）",
+  simple_phatic: "简单对话（跳过全部分析）",
+  utility_task: "直接任务（跳过全部分析）",
+  user_opt_out: "收住话题（跳过全部分析）",
+  user_holding_floor: "对方未说完（跳过全部分析）",
+  safety_priority: "安全优先（跳过全部分析）",
+  memory_disabled: "已关闭记忆",
+  ephemeral_mode: "无痕模式",
+  no_candidate_memories: "本轮未选中记忆",
+  thinking_disabled: "已关闭分析模块",
 };
 let state, config, busy = true, editing = false, tab = "profile", selectedTurn;
 let pinned, timer, requestController, comparison;
@@ -82,7 +105,7 @@ function switchTab(next) {
 function lock(value) {
   busy = value;
   $("parts").disabled = $("inspect").disabled = $("advance").disabled = value;
-  for (const node of document.querySelectorAll("#new,#retry,#send,#edit,#cancelEdit,#save,#versions button,#enable,#entries button,#reset,#quickTune,#suggest button,#fields textarea,#fields select")) {
+  for (const node of document.querySelectorAll("#writeNarrative,#writeMonologue,#new,#retry,#send,#edit,#cancelEdit,#save,#versions button,#enable,#entries button,#reset,#quickTune,#suggest button,#fields textarea,#fields select")) {
     node.disabled = value;
   }
   message.readOnly = value;
@@ -299,6 +322,38 @@ async function refreshProjects(quiet = false) {
   try {
     const data = await post({ action:"projects", days });
     if (id !== projectRequestId) return;
+    const narrativeBox = $("narratives");
+    const chapters = data.narratives ?? [];
+    const narrativeKey = String(chapters[0]?.tick) + ":" + String(data.arc?.completedSets) + ":" + String(data.arc?.currentPage);
+    if (!quiet || narrativeBox.dataset.latest !== narrativeKey) {
+      narrativeBox.dataset.latest = narrativeKey;
+      narrativeBox.replaceChildren();
+      if (data.arc) {
+        add(narrativeBox, "p", "已完成 " + data.arc.completedSets + " 组公开练习 · 正在写《" + data.arc.currentTitle + "》" + (data.arc.recentShift ? " · " + data.arc.recentShift : ""), "subtle");
+      }
+      for (const [i, ch] of chapters.entries()) {
+        const row = add(narrativeBox, "details", undefined, "record");
+        row.open = i === 0;
+        add(row, "summary", ch.era + " · " + when(ch.at));
+        add(row, "p", "主线　" + ch.thread);
+        add(row, "blockquote", ch.shift);
+        add(row, "p", "还没想透　" + ch.openQuestion, "subtle");
+      }
+      if (!chapters.length) add(narrativeBox, "p", "我还没有写下第一段公开阶段自述。", "subtle");
+    }
+    const journal = $("monologues");
+    if (!quiet || journal.dataset.latest !== String(data.monologues[0]?.tick)) {
+      journal.dataset.latest = String(data.monologues[0]?.tick);
+      journal.replaceChildren();
+      for (const [i,m] of data.monologues.entries()) {
+        const row = add(journal, "details", undefined, "record");
+        row.open = i === 0;
+        add(row, "summary", "《" + m.title + "》 · " + when(m.at));
+        add(row, "p", m.question);
+        add(row, "blockquote", m.reply);
+      }
+      if (!data.monologues.length) add(journal, "p", "我还没有写下第一段独白。", "subtle");
+    }
     if (quiet && root.dataset.tick === String(data.tick) && root.dataset.days === String(days)) return;
     root.dataset.tick = data.tick;
     root.dataset.days = days;
@@ -337,6 +392,28 @@ async function refreshProjects(quiet = false) {
   }
 }
 $("projectTime").onchange = () => refreshProjects();
+$("writeNarrative").onclick = async () => {
+  if (busy) return;
+  if (!key.value.trim() && !config?.configured) return connecting(true);
+  $("writeNarrative").textContent = "正在梳理阶段自述…";
+  try {
+    if (await action({ action: "narrative", key: key.value.trim() }, "阶段自述已写好")) {
+      $("projectTime").value = "0";
+      await refreshProjects();
+    }
+  } finally { $("writeNarrative").textContent = "写一段阶段自述"; }
+};
+$("writeMonologue").onclick = async () => {
+  if (busy) return;
+  if (!key.value.trim() && !config?.configured) return connecting(true);
+  $("writeMonologue").textContent = "正在自问自答…";
+  try {
+    if (await action({ action: "monologue", key: key.value.trim() }, "独白已写好")) {
+      $("projectTime").value = "0";
+      await refreshProjects();
+    }
+  } finally { $("writeMonologue").textContent = "写一段独白"; }
+};
 
 function refreshStudio() {
   if (document.hidden || busy) return;
@@ -414,10 +491,18 @@ function judgment(e) {
 function record(parent, e, controls = false) {
   const card = add(parent, "article", undefined, "record");
   add(card, "h4", kinds[e.kind] + " · " + e.topic);
-  add(card, "p", e.quote);
-  const old = e.prior && byEntry(e.prior);
-  if (old) add(card, "p", "此前　" + old.entry.quote, "subtle");
-  if (e.reason) add(card, "p", (e.by === "user" ? "你补充的依据　" : "她给的依据　") + e.reason, "subtle");
+  add(card, "p", e.recollection ?? state.active.find(item => item.id === e.id)?.recollection ?? e.quote);
+  if (Array.isArray(e.trail) && e.trail.length > 1) {
+    const chain = add(card, "details");
+    add(chain, "summary", "看法演变轨迹（共 " + (e.trail.length + 1) + " 版）");
+    [...e.trail].reverse().forEach((step, idx) => {
+      add(chain, "p", (idx + 1) + ". " + step.quote + (step.reason ? "（依据：" + step.reason + "）" : ""), "subtle");
+    });
+  } else {
+    const old = e.prior && byEntry(e.prior);
+    if (old) add(card, "p", "此前　" + old.entry.quote, "subtle");
+  }
+  if (e.reason) add(card, "p", (e.by === "user" ? "你补充的依据　" : "我注意到的细节　") + e.reason, "subtle");
   if (judgment(e)) add(card, "p", "判断角度　" + judgment(e), "subtle");
   const source = byEntry(e.id);
   if (source) {
@@ -452,14 +537,14 @@ function showPin() {
 }
 function renderMemory() {
   $("enable").checked = state.enabled;
-  $("modeNote").textContent = state.enabled ? "她的想法和共同记忆分开保存。展开来源可核对原话。" :
+  $("modeNote").textContent = state.enabled ? "我把自己的想法和我们的共同记忆分开保存。展开来源可核对原话。" :
     "已暂停读写。试聊继续使用当前人格和本段最近 15 轮对话。";
   const container = $("entries");
   container.replaceChildren();
   for (const kind of ["view","interest","plan","shared"]) {
     const group = add(container, "div", undefined, "divider");
     const items = state.active.filter(e => e.kind === kind);
-    add(group, "h3", ({view:"她的观点",interest:"她感兴趣的事",plan:"还没做完的事",shared:"共同记忆"})[kind] + "  ·  " + items.length);
+    add(group, "h3", ({view:"我的观点",interest:"我感兴趣的事",plan:"我还没做完的事",shared:"我记得的我们"})[kind] + "  ·  " + items.length);
     if (!items.length) add(group, "p", "还没有记录。");
     items.forEach(e => record(group, e, true));
   }
@@ -475,12 +560,58 @@ function renderTrace() {
   add(trace,"p",turn.user,"tracequote");
   add(trace,"p",modes[turn.mode] + " · 本段历史 " + turn.recent + " 轮","subtle");
   if (turn.dialogue) add(trace,"p",dialogueNote(turn.dialogue),"subtle");
+  if (turn.thinking) {
+    const tBox = add(trace, "div", undefined, "divider");
+    add(tBox, "h3", "内部思考素材（5 × Flash → ⑥ Pro 自主表达）");
+    add(
+      tBox,
+      "p",
+      (thinkingReasons[turn.thinking.planReason] ?? turn.thinking.planReason) +
+        " · 分析 " + turn.thinking.model +
+        "（" + turn.thinking.totalDurationMs + " ms）→ 表达 " + turn.thinking.expressionModel,
+      "subtle",
+    );
+    for (const mod of turn.thinking.modules || []) {
+      const card = add(tBox, "article", undefined, "record");
+      const statusText = mod.status === "ok"
+        ? "产出 " + mod.items.length + " 条 · " + mod.durationMs + " ms"
+        : mod.status === "empty"
+          ? "空结果 · " + mod.durationMs + " ms"
+          : mod.status === "skipped"
+            ? "已跳过（" + (thinkingReasons[mod.skipReason] ?? mod.skipReason ?? "简单对话") + "）"
+            : mod.status === "timeout"
+              ? "超时静默留空 · " + mod.durationMs + " ms"
+              : "异常静默留空 · " + mod.durationMs + " ms";
+      const head = add(card, "div", undefined, "row");
+      add(head, "h4", thinkingModuleNames[mod.module] ?? mod.module);
+      add(head, "small", statusText);
+      if (mod.items?.length) {
+        mod.items.forEach(item => add(card, "p", "• " + item));
+      }
+    }
+  }
   if (turn.decision) {
     const { action, cause } = turn.decision;
     const card = add(trace, "article", undefined, "record");
     add(card, "h4", [moves[action.move], strands[action.strand]].filter(Boolean).join(" · "));
     add(card, "p", causes[cause], "subtle");
     if (turn.project) add(card, "p", turn.project);
+    if (turn.monologue) {
+      add(card, "p", turn.monologue.question);
+      add(card, "blockquote", turn.monologue.reply);
+    }
+    if (turn.narrative) {
+      if (turn.narrative.public?.chapter) {
+        add(card, "p", "公开自述　" + turn.narrative.public.chapter.era);
+        add(card, "blockquote", turn.narrative.public.chapter.shift);
+      } else if (turn.narrative.public?.arc) {
+        add(card, "p", "公开脉络　已完成 " + turn.narrative.public.arc.completedSets + " 组 · 正在写《" + turn.narrative.public.arc.currentTitle + "》", "subtle");
+      }
+      if (turn.narrative.private?.revisions?.length) {
+        turn.narrative.private.revisions.forEach(r =>
+          add(card, "p", "私聊改观　" + r.topic + "：" + (r.started ?? r.earlier ?? "此前") + " → " + r.now, "subtle"));
+      }
+    }
     if (turn.inner) showLevels(card,turn.inner);
   }
   const used = add(trace,"div",undefined,"divider");
@@ -585,7 +716,8 @@ $("history").onclick = () => {
 $("closePast").onclick = () => $("past").close();
 function dialogueNote(plan) {
   const reason = {
-    listen:"让对方讲，简短回应细节。", space:"留点空间，不要求解释。",
+    listen:"让对方讲，简短回应细节。", space:"干脆收住，不继续打听。",
+    carry:"对方话短但人还在场，大方把话头接活。",
     detail:"回应一个具体细节，可以自然接梗或关心。", contrast:"接住话里的反差，不替对方下结论。",
     taste:"可以顺带说一点自己的偏好，话题留给对方。", answer:"说清自己的看法，别把问题抛回去。",
     open:"可以自然开场，最多问一件事。", invited:"应邀提一个问题，等对方回答。",
@@ -695,6 +827,13 @@ async function inspect() {
     result.replaceChildren();
     const phase = { notice:"观察", try:"试做", challenge:"找反例" }[choice?.phase];
     add(result,"p",choice ? [moves[choice.move], causes[cause], phase].filter(Boolean).join(" · ") : modes[data.mode]);
+    if (data.thinkingPlan) {
+      const active = (data.thinkingPlan.run || []).map(id => thinkingModuleNames[id] ?? id);
+      const summary = active.length
+        ? "将并行运行：" + active.join("、")
+        : "全部跳过，直接由 Pro 表达";
+      add(result, "p", (thinkingReasons[data.thinkingPlan.reason] ?? data.thinkingPlan.reason) + " · " + summary, "subtle");
+    }
     if (data.dialogue) add(result,"p",dialogueNote(data.dialogue),"subtle");
     if (data.idea) add(result,"p",data.idea);
     if (data.topics.length) add(result,"p","可参考的记录　" + data.topics.join("、"));
@@ -725,7 +864,9 @@ lock(true);
 Promise.all([fetch("/config").then(r => r.json()),post({action:"read"})]).then(([settings,data]) => {
   state = data;
   config = settings;
-  $("provider").textContent = config.model === "deepseek-flash" ? "DeepSeek Flash" : config.model;
+  const flashLabel = config.model === "deepseek-flash" ? "DeepSeek Flash" : config.model;
+  const proLabel = config.expressionModel === "deepseek-v4-pro" ? "DeepSeek Pro" : config.expressionModel;
+  $("provider").textContent = proLabel ? `${flashLabel} ×5 → ${proLabel}` : flashLabel;
   connectionStatus();
   paint();
   lock(false);

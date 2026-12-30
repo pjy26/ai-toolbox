@@ -6,6 +6,9 @@ import { recordProductEvent } from "@/lib/product-events";
 import { isValidTimeZone } from "@/lib/timezone";
 import { normalizeConversationLocale } from "@/lib/conversation-context";
 
+export const dynamic = "force-dynamic";
+const PRIVATE_NO_STORE = { "Cache-Control": "private, no-store" };
+
 // 获取当前用户的所有陪伴角色 + 每个角色的 profile / 记忆数
 export async function GET(req: Request) {
   const user = await getAuthUser();
@@ -35,12 +38,15 @@ export async function GET(req: Request) {
   const { data: companions, error } = companionsResult;
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("[companion list] Failed to read companions", error.message);
+    return NextResponse.json({ error: "读取陪伴角色失败" }, { status: 500 });
   }
   const activeCompanionId = chooseActiveCompanionId(companions || [], settingsResult.data?.active_companion_id);
 
   // Lightweight reads return both profiles but no profile or memory rows.
-  if (lightweight) return NextResponse.json({ companions: companions || [], activeCompanionId });
+  if (lightweight) {
+    return NextResponse.json({ companions: companions || [], activeCompanionId }, { headers: PRIVATE_NO_STORE });
+  }
 
   const ids = (companions || []).map((c: any) => c.id);
   let profiles: any[] = [];
@@ -65,7 +71,7 @@ export async function GET(req: Request) {
     };
   });
 
-  return NextResponse.json({ companions: result, activeCompanionId });
+  return NextResponse.json({ companions: result, activeCompanionId }, { headers: PRIVATE_NO_STORE });
 }
 
 // Create one of at most two fully independent profiles: female and male.
@@ -73,10 +79,21 @@ export async function POST(req: Request) {
   const user = await getAuthUser();
   if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
 
+  let body: Record<string, unknown>;
+  try {
+    const parsed = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "请求格式无效" }, { status: 400 });
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "请求必须是 JSON" }, { status: 400 });
+  }
+
   const supabase = await createRouteHandlerClient();
-  const body = await req.json();
-  const { user_nickname } = body;
-  const gender = normalizeCompanionGender(body.gender);
+  const userNickname =
+    typeof body.user_nickname === "string" ? body.user_nickname.trim().slice(0, 32) || null : null;
+  const gender = normalizeCompanionGender(typeof body.gender === "string" ? body.gender : null);
   // Amara is a romantic companion only; the friend variant has been removed.
   const relationship_type = "lover";
 
@@ -84,7 +101,10 @@ export async function POST(req: Request) {
     .from("companions")
     .select("id, gender")
     .eq("user_id", user.id);
-  if (readError) return NextResponse.json({ error: readError.message }, { status: 500 });
+  if (readError) {
+    console.error("[companion list] Failed to verify existing profiles", readError.message);
+    return NextResponse.json({ error: "读取陪伴角色失败" }, { status: 500 });
+  }
   if ((existing || []).some((companion) => normalizeCompanionGender(companion.gender) === gender)) {
     return NextResponse.json({ error: "This companion profile already exists.", code: "PROFILE_EXISTS" }, { status: 409 });
   }
@@ -100,7 +120,7 @@ export async function POST(req: Request) {
       gender,
       profile_key: gender,
       companion_name: "Amara",
-      user_nickname: user_nickname || null,
+      user_nickname: userNickname,
       persona: "gentle",
       relationship_stage: 5,
       last_active_at: null,
@@ -109,7 +129,8 @@ export async function POST(req: Request) {
     .single();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("[companion list] Failed to create companion", error.message);
+    return NextResponse.json({ error: "创建陪伴角色失败" }, { status: 500 });
   }
 
   await supabase.from("user_profiles").insert({ companion_id: data.id, profile: {} });
@@ -150,5 +171,5 @@ export async function POST(req: Request) {
   if (activateError) return NextResponse.json({ error: "Profile created but could not be activated. Please run the latest migration." }, { status: 503 });
 
   await recordProductEvent(supabase, user.id, "companion_created", { companionId: data.id, details: { profile: gender } });
-  return NextResponse.json({ companion: data, activeCompanionId: data.id });
+  return NextResponse.json({ companion: data, activeCompanionId: data.id }, { headers: PRIVATE_NO_STORE });
 }

@@ -2,6 +2,8 @@ import { getAuthUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
 
+export const dynamic = "force-dynamic";
+
 // 获取某个 companion 的历史会话列表
 export async function GET(req: Request) {
   const user = await getAuthUser();
@@ -19,6 +21,9 @@ export async function GET(req: Request) {
     .eq("user_id", user.id)
     .order("updated_at", { ascending: false });
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ sessions: data });
+  if (error) {
+    console.error("[companion sessions] Failed to load sessions", error.message);
+    return NextResponse.json({ error: "读取会话列表失败" }, { status: 500 });
+  }
+  return NextResponse.json({ sessions: data }, { headers: { "Cache-Control": "private, no-store" } });
 }

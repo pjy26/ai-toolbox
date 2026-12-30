@@ -4,6 +4,7 @@ import { generateLetterForCompanion } from "@/lib/letter-generation";
 import { getLetterMilestone } from "@/lib/letter-policy";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const COMPANION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
 
   try {
     const result = await generateLetterForCompanion(body.companion_id, body.milestone_key);
-    return NextResponse.json({ ok: true, result });
+    return NextResponse.json({ ok: true, result }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown letter generation error";
     if (message === "Companion not found") return NextResponse.json({ error: "角色不存在" }, { status: 404 });

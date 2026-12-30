@@ -9,7 +9,7 @@ import { apiRequest, ConfirmDialog, Dream, ErrorState, formatDate, ImaginationLa
 import { useCompanionSpace } from "@/components/companion-space";
 import { useLocale } from "@/components/locale-provider";
 import { localizeDreamTheme } from "@/lib/dream-materials";
-import { displayMemoryText } from "@/lib/memory-display";
+import { firstPersonNote } from "@/lib/memory-display";
 
 type ResolvedDreamSource = {
   kind: "message" | "memory" | "event";
@@ -225,7 +225,7 @@ export default function DreamDetailPage() {
                             )}
                           </div>
                           <p className="mt-1.5 text-sm leading-6 text-[#4a4238]">
-                            “{item.kind === "memory" ? displayMemoryText(item.text, locale) : item.text}”
+                            “{item.kind === "memory" ? firstPersonNote(item.text, locale) : item.text}”
                           </p>
                         </li>
                       ))}

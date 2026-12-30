@@ -109,6 +109,40 @@ console.log("✓ Blocked and unavailable reviews neither emit nor persist model 
   assert.deepEqual(observed, [original, original]);
   console.log("✓ Review, persistence and delivery preserve the same unedited reply");
 }
+
+{
+  let cueAborted = false;
+  let releaseReview!: () => void;
+  const reviewGate = new Promise<void>((resolve) => { releaseReview = resolve; });
+  let onErrorReason = "";
+  const stream = createCompanionStream({
+    locale: "zh",
+    requestId: "cancel-safety",
+    heartbeatIntervalMs: 25,
+    generate: async () => generation("正在发送的回复"),
+    review: async () => {
+      await reviewGate;
+      throw new Error("late failure after disconnect");
+    },
+    generateCue: async (_text, signal) => {
+      signal.addEventListener("abort", () => { cueAborted = true; }, { once: true });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return "（不会发出）";
+    },
+    onPersist: async () => {},
+    onError: async (reason) => { onErrorReason = reason; },
+  });
+  const reader = stream.getReader();
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await reader.cancel();
+  releaseReview();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(cueAborted, true);
+  assert.equal(onErrorReason, "STREAM_ERROR");
+  console.log("✓ Cancelling a stream stops heartbeats, aborts cue generation, and handles late failures cleanly");
+}
 }
 
 main().catch((error) => {

@@ -130,6 +130,9 @@ export interface PromptDebugBase {
 
 export interface PromptDebugRecorder {
   readonly enabled: boolean;
+  setMessages(messages: OpenAI.ChatCompletionMessageParam[]): void;
+  setModel(model: string): void;
+  setMeta(patch: Record<string, unknown>): void;
   recordAttempt(input: {
     kind: "primary" | "regenerate";
     temperature: number | null;
@@ -142,6 +145,9 @@ export interface PromptDebugRecorder {
 
 const noopRecorder: PromptDebugRecorder = {
   enabled: false,
+  setMessages() {},
+  setModel() {},
+  setMeta() {},
   recordAttempt() {},
   async finish() {},
 };
@@ -162,9 +168,21 @@ export function createPromptDebugRecorder({
   const attempts: PromptDebugAttempt[] = [];
   let finished = false;
   const startedAt = Date.now();
+  let currentMessages = base.messages;
+  let currentModel = base.model;
+  let currentMeta: Record<string, unknown> = { ...base.meta };
 
   return {
     enabled: true,
+    setMessages(messages) {
+      currentMessages = messages;
+    },
+    setModel(model) {
+      currentModel = model;
+    },
+    setMeta(patch) {
+      currentMeta = { ...currentMeta, ...patch };
+    },
     recordAttempt({ kind, temperature, extraSystem = null, result, error }) {
       const err = error as { code?: string; message?: string } | undefined;
       attempts.push({
@@ -185,7 +203,7 @@ export function createPromptDebugRecorder({
       if (finished) return;
       finished = true;
       try {
-        const snapshot = snapshotPromptMessages(base.messages);
+        const snapshot = snapshotPromptMessages(currentMessages);
         const lastUser = [...snapshot.messages].reverse().find((message) => message.role === "user");
         const { error } = await admin.from("companion_prompt_debug").insert({
           user_id: base.userId,
@@ -193,14 +211,14 @@ export function createPromptDebugRecorder({
           session_id: base.sessionId,
           turn_id: base.turnId,
           request_id: base.requestId,
-          model: base.model,
+          model: currentModel,
           status,
           user_message: lastUser ? clip(lastUser.content, 4_000) : null,
           messages: snapshot.messages,
           message_stats: snapshot.stats,
           attempts,
           final_reply: finalReply ? clip(finalReply, PROMPT_DEBUG_MAX_REPLY_CHARS) : null,
-          meta: { ...base.meta, total_ms: Date.now() - startedAt },
+          meta: { ...currentMeta, total_ms: Date.now() - startedAt },
         });
         if (error) throw error;
         const cutoff = new Date(Date.now() - PROMPT_DEBUG_RETENTION_DAYS * 86_400_000).toISOString();

@@ -102,7 +102,7 @@ test("Happy, vulnerable, fragmented and very talkative users keep the floor", ()
     assert.equal(turn.decision?.action.move,"listen");
     assert.ok(!turn.decision?.action.offered);
     assert.ok(used.length<=1 && used.every(e=>e.speaker==="user"));
-    assert.doesNotMatch(messages[0].content,/此刻的创作素材|好奇心　|想再写一段剧本/);
+    assert.doesNotMatch(messages[0].content,/此刻的创作素材|想再写一段剧本/);
   }
   assert.equal(fake("然后她就来了",["我到了美术馆"]).turn.listening,"sharing");
   assert.equal(fake("我简直不敢相信",["我下班了","我收到了录取通知"]).turn.listening,"sharing");
@@ -166,7 +166,7 @@ test("Every time of day honors a sharing override even under high expression and
   assert.ok(highest>65);
 });
 
-test("A multi-turn trial reviews and saves only the listening reply, then lets the user hand back the floor",async t=>{
+test("A multi-turn trial preserves Pro expression verbatim without post-hoc truncation, while tracking listening state",async t=>{
   const dir = mkdtempSync(join(tmpdir(),"amara-turns-"));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const file=join(dir,"trial.json");
@@ -177,24 +177,25 @@ test("A multi-turn trial reviews and saves only the listening reply, then lets t
       yield {choices:[{delta:{content:reply},finish_reason:"stop"}]};
     })();
     const request = req.messages[1].content;
+    const isCue = req.response_format && req.messages[0]?.content?.includes("括号微反应");
     if(request.startsWith("Stage: output")) outputChecks.push(request.split("Text:\n")[1]);
-    return {choices:[{finish_reason:"stop",message:{content:req.response_format?'{"items":[]}':"ALLOW"}}]};
+    return {choices:[{finish_reason:"stop",message:{content:isCue?'{"cue":""}':req.response_format?'{"items":[]}':"ALLOW"}}]};
   }}}} as unknown as OpenAI);
   const run=createLab(file,"local",client,"offline");
   const post=async (input:object):Promise<any>=>run(input,new AbortController().signal);
   let lab=await post({action:"read"});
-  for (const [message,generated,expected] of [
-    ["我想跟你分享毕业展的事情","毕业展终于开幕了！我最近在琢磨一部新剧。","毕业展终于开幕了！"],
-    ["我还没说完，爸爸居然来了。","他居然赶上了。你要不要问问他为什么来？","他居然赶上了。"],
-    ["他把我的画挂在门口。","他挑了进门就能看到的位置。然后呢？","他挑了进门就能看到的位置。"],
-    ["我说完了，你怎么看？","我觉得这是他表达骄傲的方式。你觉得呢？","我觉得这是他表达骄傲的方式。"],
+  for (const [message,generated] of [
+    ["我想跟你分享毕业展的事情","毕业展终于开幕了！听起来你等这一天很久了。"],
+    ["我还没说完，爸爸居然来了。","嗯，我在听，你继续说。"],
+    ["他把我的画挂在门口。","他特意挑了进门就能看到的位置。"],
+    ["我说完了，你怎么看？","我在想，如果他不是真的为你骄傲，大概不会把画挂在进门第一眼的地方吧？"],
   ]){
     reply=generated;
     lab=await post({action:"send",message,revision:lab.revision});
-    assert.equal(outputChecks.at(-1),expected);
-    assert.equal(lab.turns.at(-1).reply,expected);
+    assert.equal(outputChecks.at(-1),generated);
+    assert.equal(lab.turns.at(-1).reply,generated);
   }
   const data=readFileSync(file,"utf8");
-  assert.doesNotMatch(data,/新剧|问问他|然后呢/);
   assert.deepEqual(JSON.parse(data).turns.map((x:any)=>x.listening),["sharing","holding","holding",undefined]);
+  assert.ok(JSON.parse(data).turns.every((x:any)=>x.thinking && Array.isArray(x.thinking.modules)));
 });

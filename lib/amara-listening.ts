@@ -1,5 +1,6 @@
 import type { ChatMessage } from "./companion-context";
 import type { Entry } from "./amara-lab";
+import { asksMemory } from "./amara-recall";
 import { sentences } from "./amara-questions";
 
 export type Listening = "holding" | "sharing";
@@ -33,7 +34,7 @@ export function listeningMode(text: string, history: ChatMessage[], now: number)
   const explicit = holding.test(user);
   if (toldAll.test(user) && !/没(?:有)?(?:说|讲|发)完/.test(user)) return;
   if (reset.test(user) || /(?:先不聊了|不说这个了|换个话题|到此为止|打住|别再提)/.test(user) ||
-      (!explicit && (release.test(user) || request.test(user)))) return;
+      (!explicit && (release.test(user) || request.test(user) || asksMemory(user)))) return;
   if (explicit) {
     const last = user.split(/[。！!；;\n]/).map(s=>s.trim()).filter(Boolean).at(-1) ?? user;
     if (!holding.test(last) && (release.test(last) || request.test(last))) return;
@@ -74,10 +75,10 @@ export function relatedAside(text: string, entries: Entry[], mode: Listening): E
 
 export function listeningGuide(mode: Listening) {
   return [
-    "这段话由对方主讲。认真回应刚说的一个具体细节，以及它对对方意味着什么。分清开心、气愤、难过和单纯分享，不替对方解释心理。",
-    mode === "holding" ? "对方还没讲完。只用一句简短回应，留出继续讲的空间。"
-      : "用一两句回应当下。确有直接联系的旧事最多轻轻带过一句，立即回到对方刚说的事。",
-    "别追问、给方案、总结整件事、讲自己的经历、转移话题或催着继续。别只说我在听。",
+    "这段由对方主讲。接住刚说的一个具体细节和对方此刻的情绪，别替对方猜心里怎么想。",
+    mode === "holding"
+      ? "对方还没讲完，用一句简短实在的话接住，留出接着讲的空间。"
+      : "用一两句实在的话回应眼前这件事，顺手接个具体点，别抢话、出主意或总结全篇。",
   ].join("\n");
 }
 

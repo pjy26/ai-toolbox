@@ -10,7 +10,9 @@ import { apiRequest, ConfirmDialog, ErrorState, formatDate, Memory, PageLoader }
 import type { VoiceMemoryItem } from "@/lib/companion-voice";
 import { useLocale } from "@/components/locale-provider";
 import { consoleCopy } from "@/lib/console-copy";
-import { displayMemoryText } from "@/lib/memory-display";
+import type { Monologue } from "@/lib/amara-monologue";
+import type { NarrativeChapter, PublicArc } from "@/lib/amara-narrative";
+import { firstPersonMemory, firstPersonNote } from "@/lib/memory-display";
 import {
   groupMemoriesByCategory,
   MEMORY_CATEGORIES,
@@ -36,6 +38,10 @@ export default function MemoriesPage() {
   const { data, loading, errorMessage: error, mutate: load } = useConsoleQuery<{
     memories: Memory[];
     voiceMemories?: VoiceMemoryItem[];
+    monologues?: Monologue[];
+    narratives?: NarrativeChapter[];
+    publicArc?: PublicArc | null;
+    memoryEnabled?: boolean;
   }>("/api/memories");
   const memories = data?.memories || [];
   const voiceMemories = data?.voiceMemories || [];
@@ -46,6 +52,10 @@ export default function MemoriesPage() {
   const amaraVoiceMemories = useMemo(
     () => voiceMemories.filter((item) => item.kind !== "shared"),
     [voiceMemories],
+  );
+  const revisedVoiceMemories = useMemo(
+    () => amaraVoiceMemories.filter((item) => item.kind === "view" && item.reason),
+    [amaraVoiceMemories],
   );
 
   const [activeCategory, setActiveCategory] = useState<MemoryCategoryId | "all">("all");
@@ -380,6 +390,122 @@ export default function MemoriesPage() {
         <ErrorState message={error} onRetry={() => void load()} />
       ) : (
         <div className="mt-6 space-y-10">
+          <section aria-labelledby="narrative-title" className="border-y border-[#d8c7b8] bg-[#fbf7ef] px-5 py-6 sm:px-7">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 id="narrative-title" className="font-serif text-2xl text-[#382f29]">
+                {copy.narrativeTitle}
+              </h2>
+              <span className="text-xs text-[#756557]">{copy.narrativePublicBadge}</span>
+            </div>
+            <p className="mt-3 max-w-2xl text-sm leading-7 text-[#574f45]">{copy.narrativeIdentity}</p>
+
+            {data?.publicArc && (
+              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#e8dfd4] pt-3 text-xs leading-6 text-[#6e574d]">
+                <span className="tabular-nums">
+                  {locale === "zh"
+                    ? `已完成 ${data.publicArc.completedSets} 组公开练习 · 正在写《${data.publicArc.currentTitle}》`
+                    : `${data.publicArc.completedSets} public sets finished · working on “${data.publicArc.currentTitle}”`}
+                </span>
+                {data.publicArc.recentShift && (
+                  <span className="text-[#574f45]">{data.publicArc.recentShift}</span>
+                )}
+              </div>
+            )}
+
+            {data?.narratives?.length ? data.narratives.map((chapter, i) => (
+              <details key={chapter.tick} open={i === 0} className="mt-3 border-t border-[#e8dfd4] pt-3">
+                <summary className="cursor-pointer text-sm font-medium text-[#8a3c2d]">
+                  {chapter.era} · {formatDate(chapter.at, true, locale)}
+                </summary>
+                <dl className="mt-3 max-w-2xl space-y-3 break-words text-sm leading-7 text-[#37332d]">
+                  <div>
+                    <dt className="text-xs text-[#756557]">{copy.narrativeThreadLabel}</dt>
+                    <dd className="mt-0.5">{chapter.thread}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-[#756557]">{copy.narrativeShiftLabel}</dt>
+                    <dd className="mt-0.5 border-l-2 border-[#bf9076] pl-3.5">{chapter.shift}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-[#756557]">{copy.narrativeQuestionLabel}</dt>
+                    <dd className="mt-0.5 font-serif text-base text-[#382f29]">{chapter.openQuestion}</dd>
+                  </div>
+                </dl>
+              </details>
+            )) : (
+              <p className="mt-3 border-t border-[#e8dfd4] pt-3 text-sm text-[#6e574d]">
+                {copy.narrativeEmpty}
+              </p>
+            )}
+
+            {revisedVoiceMemories.length > 0 && (
+              <div className="mt-5 border-t border-[#e8dfd4] pt-4">
+                <h3 className="font-serif text-lg text-[#382f29]">{copy.narrativePrivateHeading}</h3>
+                <p className="mt-1 text-xs leading-5 text-[#756557]">{copy.narrativePrivateSub}</p>
+                <ul className="mt-3 space-y-3">
+                  {revisedVoiceMemories.slice(0, 4).map((item) => {
+                    const earliest = item.trail?.length ? item.trail[item.trail.length - 1]?.quote : item.previous;
+                    return (
+                      <li key={item.id} className="border-l-2 border-[#d4aa98] pl-3.5 text-sm leading-6 text-[#37332d]">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span className="font-semibold text-[#282621]">{item.topic}</span>
+                          {item.trail && item.trail.length > 1 && (
+                            <span className="text-xs tabular-nums text-[#8a3c2d]">
+                              {locale === "zh" ? `${item.trail.length + 1} 次演变` : `${item.trail.length + 1} versions`}
+                            </span>
+                          )}
+                        </div>
+                        {earliest && (
+                          <p className="mt-1 text-xs text-[#6e685f]">
+                            {copy.narrativeStepEarlier}：“{earliest}”
+                          </p>
+                        )}
+                        <p className="mt-0.5 text-sm text-[#37332d]">
+                          {copy.narrativeStepNow}：“{item.quote}”
+                        </p>
+                        {item.reason && (
+                          <p className="mt-0.5 text-xs text-[#756557]">
+                            {item.by === "user" ? copy.voiceEvidenceUser : copy.voiceEvidenceAmara}：“{item.reason}”
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </section>
+          <section aria-labelledby="monologue-title" className="border-y border-[#d8c7b8] bg-[#fbf7ef] px-5 py-6 sm:px-7">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 id="monologue-title" className="font-serif text-2xl text-[#382f29]">
+                {locale === "zh" ? "我的独白" : "Notes to myself"}
+              </h2>
+              <span className="text-xs text-[#756557]">
+                {locale === "zh" ? "公开创作 · 不使用私人对话" : "Public writing · No private chats"}
+              </span>
+            </div>
+            {data?.monologues?.length ? data.monologues.map((item, i) => (
+              <details key={item.tick} open={i === 0} className="mt-3 border-t border-[#e8dfd4] pt-3">
+                <summary className="cursor-pointer text-sm text-[#8a3c2d]">
+                  {item.title} · {formatDate(item.at, true, locale)}
+                </summary>
+                <div className="mt-4 max-w-2xl break-words leading-8 text-[#37332d]">
+                  <p className="font-serif text-lg">{item.question}</p>
+                  <p className="mt-3 border-l-2 border-[#bf9076] pl-4">{item.reply}</p>
+                </div>
+              </details>
+            )) : (
+              <p className="mt-3 text-sm text-[#6e574d]">
+                {locale === "zh" ? "我还没有写下第一段独白。" : "I haven’t written my first entry yet."}
+              </p>
+            )}
+          </section>
+          {data?.memoryEnabled === false && (
+            <p role="status" className="border-l-2 border-[#b75c47] bg-[#f6eae4] px-4 py-3 text-sm leading-6 text-[#813d30]">
+              {locale === "zh" ? "长期记忆已暂停。你仍能看到旧记录，我聊天时只看近期对话。" :
+                "Long-term memory is paused. You can still read these entries, but I only use recent chat messages."}
+            </p>
+          )}
           {voiceMemories.length > 0 && (
             <div className="space-y-6">
               {[
@@ -433,14 +559,33 @@ export default function MemoriesPage() {
                                   </span>
                                   <span className="text-sm font-semibold text-[#282621]">{item.topic}</span>
                                 </div>
-                                <p className="mt-2 text-base leading-7 text-[#37332d]">“{item.quote}”</p>
+                                <p className="mt-2 break-words text-base leading-7 text-[#37332d]">{firstPersonMemory(item, locale)}</p>
                                 {item.kind === "view" && item.reason && (
                                   <details className="mt-2 break-words text-sm leading-6 text-[#6e574d]">
                                     <summary className="cursor-pointer">{copy.voiceChange}</summary>
                                     <dl className="mt-2 space-y-2 border-l-2 border-[#ebe3d8] pl-3">
-                                      {item.previous && (
+                                      {item.trail && item.trail.length > 1 ? (
+                                        <div>
+                                          <dt className="text-xs">{copy.narrativeTrailHeading}</dt>
+                                          <dd>
+                                            <ol className="mt-1 space-y-1.5 text-xs leading-5 text-[#574f45]">
+                                              {[...item.trail].reverse().map((step, idx) => (
+                                                <li key={`${item.id}-step-${idx}`}>
+                                                  <span>“{step.quote}”</span>
+                                                  {step.at && <span className="ml-1.5 text-[#817a70]">({formatDate(step.at, false, locale)})</span>}
+                                                  {step.reason && (
+                                                    <span className="block text-[#756557]">
+                                                      {step.by === "user" ? copy.voiceEvidenceUser : copy.voiceEvidenceAmara}：“{step.reason}”
+                                                    </span>
+                                                  )}
+                                                </li>
+                                              ))}
+                                            </ol>
+                                          </dd>
+                                        </div>
+                                      ) : item.previous ? (
                                         <div><dt className="text-xs">{copy.voicePrevious}</dt><dd>“{item.previous}”</dd></div>
-                                      )}
+                                      ) : null}
                                       <div>
                                         <dt className="text-xs">{item.by === "user" ? copy.voiceEvidenceUser : copy.voiceEvidenceAmara}</dt>
                                         <dd>“{item.reason}”</dd>
@@ -455,9 +600,13 @@ export default function MemoriesPage() {
                                   </details>
                                 )}
                                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-5 text-[#817a70]">
-                                  <span>
-                                    {item.speaker === "user" ? copy.voiceSpeakerUser : copy.voiceSpeakerAmara}
-                                  </span>
+                                  <details className="max-w-full break-words">
+                                    <summary className="cursor-pointer">{item.speaker === "user" ? copy.voiceSpeakerUser : copy.voiceSpeakerAmara}</summary>
+                                    <p className="mt-1 text-sm text-[#574f45]">“{item.quote}”</p>
+                                  </details>
+                                  {data?.memoryEnabled && <span>{item.webRecall
+                                    ? (locale === "zh" ? "网页聊天可用" : "Available in web chat")
+                                    : (locale === "zh" ? "仅原会话可用" : "Original conversation only")}</span>}
                                   <span>{copy.updated} {formatDate(item.at, false, locale)}</span>
                                 </div>
                               </div>
@@ -595,7 +744,7 @@ export default function MemoriesPage() {
                       ) : (
                         <ul className="divide-y divide-[#ebe3d8]">
                           {group.items.map((memory) => {
-                            const displayText = displayMemoryText(memory.summary, locale);
+                            const displayText = firstPersonNote(memory.summary, locale);
                             return (
                               <li
                                 key={memory.id}
@@ -615,7 +764,7 @@ export default function MemoriesPage() {
                                     {selected.has(memory.id) && <Check className="h-3.5 w-3.5" />}
                                   </button>
                                   <div className="min-w-0 flex-1">
-                                    <p className="text-base leading-7 text-[#37332d]">
+                                    <p className="break-words text-base leading-7 text-[#37332d]">
                                       {memory.is_pinned && (
                                         <span className="mr-2 inline-flex items-center gap-1 rounded-full border border-[#d6b296] bg-[#faf0e6] px-2 py-0.5 align-middle text-[11px] font-medium text-[#8c412f]">
                                           <Pin className="h-3 w-3" aria-hidden="true" />
@@ -634,6 +783,11 @@ export default function MemoriesPage() {
                                               ? copy.fromChat
                                               : copy.saved}
                                       </span>
+                                      {data?.memoryEnabled && memory.webRecall !== undefined && (
+                                        <span>{memory.webRecall
+                                          ? (locale === "zh" ? "网页聊天可用" : "Available in web chat")
+                                          : (locale === "zh" ? "仅供查看 · 已过期或来源暂不可核实" : "View only · expired or unverified")}</span>
+                                      )}
                                       <span>{copy.updated} {formatDate(memory.updated_at || memory.created_at, false, locale)}</span>
                                       {isPremium && memory.record_type !== "profile" && (
                                         <button
@@ -746,7 +900,7 @@ export default function MemoriesPage() {
       {deletingVoice && (
         <ConfirmDialog
           title={copy.voiceDeleteTitle}
-          description={`「${deletingVoice.topic}」${deletingVoice.quote}\n${copy.voiceDeleteBody}`}
+          description={`「${deletingVoice.topic}」${firstPersonMemory(deletingVoice, locale)}\n${copy.voiceDeleteBody}`}
           confirmLabel={copy.voiceDeleteConfirm}
           busy={deleteBusy}
           onCancel={() => setDeletingVoice(null)}
@@ -756,7 +910,7 @@ export default function MemoriesPage() {
       {deleting && (
         <ConfirmDialog
           title={copy.deleteTitle}
-          description={`“${displayMemoryText(deleting.summary, locale)}”\n${copy.deleteBody}`}
+          description={`“${firstPersonNote(deleting.summary, locale)}”\n${copy.deleteBody}`}
           confirmLabel={copy.deleteConfirm}
           busy={deleteBusy}
           onCancel={() => setDeleting(null)}

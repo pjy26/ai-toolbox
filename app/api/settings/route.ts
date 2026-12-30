@@ -47,9 +47,15 @@ export async function GET() {
   // table yet. PATCH remains explicit about persistence failures.
   if (error) {
     console.warn("[settings] read unavailable; returning compatible defaults", error.message);
-    return NextResponse.json({ settings: { ...settingsForTier(null, isFree), memory_enabled: false }, persistent: false });
+    return NextResponse.json(
+      { settings: { ...settingsForTier(null, isFree), memory_enabled: false }, persistent: false },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   }
-  return NextResponse.json({ settings: settingsForTier(data, isFree), persistent: true });
+  return NextResponse.json(
+    { settings: settingsForTier(data, isFree), persistent: true },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
 }
 
 export async function PATCH(req: Request) {
@@ -133,5 +139,8 @@ export async function PATCH(req: Request) {
     .select("locale, timezone, dream_enabled, proactive_enabled, memory_enabled, active_companion_id")
     .single();
   if (error) return NextResponse.json({ error: "保存设置失败" }, { status: 500 });
-  return NextResponse.json({ settings: publicSettings(data) });
+  return NextResponse.json(
+    { settings: settingsForTier(data, membership.tier === "free") },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
 }

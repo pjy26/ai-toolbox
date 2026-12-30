@@ -21,7 +21,8 @@ interface CompanionStreamOptions {
   requestId: string;
   generate: () => Promise<Pick<CompanionGenerationResult, "text">>;
   review: (text: string) => Promise<ContentReview>;
-  onPersist: (text: string) => Promise<void | { cue?: string }>;
+  generateCue?: (text: string, signal: AbortSignal) => Promise<string | undefined>;
+  onPersist: (text: string, cue?: string) => Promise<void | { cue?: string }>;
   onError?: (reason: string) => Promise<void>;
   heartbeatIntervalMs?: number;
 }
@@ -51,32 +52,53 @@ export function createCompanionStream({
   requestId,
   generate,
   review,
+  generateCue,
   onPersist,
   onError,
   heartbeatIntervalMs = 4000,
 }: CompanionStreamOptions) {
   const encoder = new TextEncoder();
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let cueAbort: AbortController | null = null;
+  let closed = false;
+
+  const stopHeartbeat = () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+
   return new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (value: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
-      controller.enqueue(encoder.encode(": heartbeat\n\n"));
-      let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-      if (heartbeatIntervalMs > 0) {
-        heartbeatTimer = setInterval(() => {
-          try {
-            controller.enqueue(encoder.encode(": heartbeat\n\n"));
-          } catch {
-            if (heartbeatTimer) clearInterval(heartbeatTimer);
-            heartbeatTimer = null;
-          }
-        }, heartbeatIntervalMs);
-      }
-      const stopHeartbeat = () => {
-        if (heartbeatTimer) {
-          clearInterval(heartbeatTimer);
-          heartbeatTimer = null;
+      const safeEnqueue = (chunk: string) => {
+        if (closed) return false;
+        try {
+          controller.enqueue(encoder.encode(chunk));
+          return true;
+        } catch {
+          closed = true;
+          stopHeartbeat();
+          return false;
         }
       };
+      const safeClose = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // Consumer already cancelled or closed the stream.
+        }
+      };
+      const send = (value: unknown) => safeEnqueue(`data: ${JSON.stringify(value)}\n\n`);
+
+      safeEnqueue(": heartbeat\n\n");
+      if (heartbeatIntervalMs > 0) {
+        heartbeatTimer = setInterval(() => {
+          safeEnqueue(": heartbeat\n\n");
+        }, heartbeatIntervalMs);
+      }
 
       let phase: "generate" | "review" | "persist" = "generate";
       try {
@@ -87,35 +109,49 @@ export function createCompanionStream({
             error: locale === "zh" ? "我这次没能组织好语言，请再发一次。" : "I couldn’t put my thoughts into words. Please send that again.",
             code: "EMPTY_MODEL_RESPONSE",
           });
-          controller.close();
+          safeClose();
           return;
         }
 
         phase = "review";
+        cueAbort = generateCue ? new AbortController() : null;
+        const cuePromise = generateCue && cueAbort
+          ? (async () => {
+              try {
+                return await generateCue(assistantFull, cueAbort!.signal);
+              } catch {
+                return undefined;
+              }
+            })()
+          : Promise.resolve(undefined);
         const outputReview = await review(assistantFull);
         if (outputReview.status !== "allowed") {
+          cueAbort?.abort();
           const reason = outputReview.status === "unavailable" ? "OUTPUT_REVIEW_UNAVAILABLE" : "OUTPUT_REVIEW_BLOCKED";
           await onError?.(reason);
           send({
             error: outputReview.status === "unavailable" ? contentSafetyUnavailableMessage(locale) : contentSafetyMessage(locale, "output"),
             code: reason,
           });
-          controller.close();
+          safeClose();
           return;
         }
 
+        const generatedCue = await cuePromise;
         phase = "persist";
-        const saved = await onPersist(assistantFull);
+        const saved = await onPersist(assistantFull, generatedCue);
+        const finalCue = saved && "cue" in saved ? saved.cue : generatedCue;
         stopHeartbeat();
         for (let offset = 0; offset < assistantFull.length; offset += 24) {
-          send({
-            cue: offset === 0 ? saved?.cue : undefined,
+          if (!send({
+            cue: offset === 0 ? finalCue : undefined,
             choices: [{ delta: { content: assistantFull.slice(offset, offset + 24) } }],
-          });
+          })) break;
         }
-        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        controller.close();
+        safeEnqueue("data: [DONE]\n\n");
+        safeClose();
       } catch (error) {
+        cueAbort?.abort();
         stopHeartbeat();
         const err = error as any;
         const rawCode = typeof err?.code === "string" && KNOWN_MODEL_ERROR_CODES.has(err.code) ? err.code : null;
@@ -133,10 +169,15 @@ export function createCompanionStream({
           error: localizedStreamErrorMessage(locale, wireCode),
           code: wireCode,
         });
-        controller.close();
+        safeClose();
       } finally {
         stopHeartbeat();
       }
+    },
+    cancel() {
+      closed = true;
+      stopHeartbeat();
+      cueAbort?.abort();
     },
   });
 }

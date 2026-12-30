@@ -8,7 +8,7 @@ import { Companion, Dream, ErrorState, formatDate, getLiveState, isFreshState, M
 import { useLocale } from "@/components/locale-provider";
 import { consoleCopy } from "@/lib/console-copy";
 import { amaraMomentText, momentTypeLabel } from "@/lib/amara-moments";
-import { displayMemoryText } from "@/lib/memory-display";
+import { firstPersonMemory, firstPersonNote } from "@/lib/memory-display";
 import { classifyMemoryCategory, getMemoryCategoryMeta } from "@/lib/memory-categories";
 
 type TodayMeta = {
@@ -191,9 +191,10 @@ function DashboardContent({ data }: { data: HomeResponse }) {
                 const catLabel = voiceKind
                   ? consoleCopy[locale].memories.voiceKindLabels[voiceKind]
                   : getMemoryCategoryMeta(catId)[locale].shortTitle;
-                const text = voiceKind && voiceKind !== "shared"
-                  ? memory.summary
-                  : displayMemoryText(memory.summary, locale);
+                const voice = memory as Memory & { voice_quote?: string; voice_speaker?: "user" | "amara" };
+                const text = voiceKind
+                  ? firstPersonMemory({ quote: voice.voice_quote ?? memory.summary, speaker: voice.voice_speaker }, locale)
+                  : firstPersonNote(memory.summary, locale);
                 return (
                   <li key={memory.id} className="py-4">
                     <p className="text-sm leading-6 text-[#49453e]">{text}</p>
@@ -231,7 +232,7 @@ function DashboardContent({ data }: { data: HomeResponse }) {
                     <span className="font-medium text-[#94513f]">{momentTypeLabel(event.event_type, locale)}</span>
                   </div>
                   <p className="mt-1.5 max-w-3xl text-sm leading-6 text-[#49453e]">
-                    {amaraMomentText(eventText(event), companion.user_nickname || (locale === "zh" ? "你" : "you"), locale) || momentTypeLabel(event.event_type, locale)}
+                    {event.voice_speaker ? firstPersonMemory({quote: eventText(event) ?? "", speaker: event.voice_speaker}, locale) : amaraMomentText(eventText(event), companion.user_nickname || (locale === "zh" ? "你" : "you"), locale) || momentTypeLabel(event.event_type, locale)}
                   </p>
                 </li>
               ))}

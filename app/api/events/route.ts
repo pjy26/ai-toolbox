@@ -10,7 +10,15 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
 
   let body: { eventName?: unknown; companionId?: unknown; locale?: unknown; details?: ProductEventDetails };
-  try { body = await req.json(); } catch { return NextResponse.json({ error: "Invalid event." }, { status: 400 }); }
+  try {
+    const parsed = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Invalid event." }, { status: 400 });
+    }
+    body = parsed as { eventName?: unknown; companionId?: unknown; locale?: unknown; details?: ProductEventDetails };
+  } catch {
+    return NextResponse.json({ error: "Invalid event." }, { status: 400 });
+  }
   if (!isClientProductEventName(body.eventName)) return NextResponse.json({ error: "Event must be recorded by the server." }, { status: 400 });
   if (body.companionId !== null && body.companionId !== undefined && typeof body.companionId !== "string") {
     return NextResponse.json({ error: "Invalid companion." }, { status: 400 });

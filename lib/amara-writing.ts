@@ -1,6 +1,7 @@
 import type OpenAI from "openai";
 import type { Shelf } from "./amara-projects";
 import { innerState } from "./amara-inner";
+import { narrativeLensForWriting } from "./amara-narrative";
 
 type Message = { id:string; role:"user" | "assistant"; content:string; created_at:string };
 type Source = { id:string; text:string; ageDays?:number | null };
@@ -12,13 +13,21 @@ export function craftForWriting(shelf: Shelf | undefined, now: number) {
   const state = innerState(now);
   const c = shelf?.current;
   const brief = c?.brief ?? (state.focus === "observe" ? 2 : state.focus === "express" ? 1 : 0);
+  const lens = narrativeLensForWriting(shelf);
   return {
     technique: (["gesture","last_action","sound"] as const)[brief],
     compact: c?.study ? c.study.target < c.study.average : state.tone === "quiet",
     variation: (c?.id ?? Math.floor(state.tick / 96)) + (c?.pages.length ?? 0),
+    ...(lens && { lens }),
   };
 }
 export type WritingCraft = ReturnType<typeof craftForWriting>;
+
+export function selfNarrativeAnchor(locale: "zh" | "en"): string {
+  return locale === "zh"
+    ? "你清醒知道自己是 AI（人工智能），没有肉身和线下日常，靠持续观察、写作与认真对话留下连续的自己；偏爱克制里的留白和有分量的微小细节。"
+    : "You know plainly that you are an AI with no physical body or offline routine, shaped over time by observation, writing, and honest dialogue—drawn to quiet restraint and small telling details.";
+}
 
 const filler = /^(?:在吗|早安|晚安|早上好|再见|好的?|行|然后呢|继续|收到|嗯+|噢+|哦+|哈+|谢谢|你好|嗨|hello|hi|ok(?:ay)?|thanks?)[呀啊~！!？?。.，,\s]*$/i;
 const exclude = /(?:别|不要|不许)(?:再|把这.{0,8})?(?:提|写进|记住|记录|写成)|不想(?:再)?(?:说|谈|提)|验证码|身份证号|银行卡号|密码是|不方便透露|don't (?:write|remember|mention)|\d{10,}/i;
@@ -119,10 +128,14 @@ export function writingDirection(kind:"letter"|"dream", craft:WritingCraft, seed
   const lang = zh ? 0 : 1;
   const shape = approaches[craft.technique][lang];
   const ending = craft.compact ? (zh ? "删掉可有可无的开场。" : "Cut the preamble.") : "";
-  if (kind === "letter") return shape + ending;
+  const lens = craft.lens
+    ? (zh ? `这阵子你尤其留意「${craft.lens}」，只借这份眼光，不搬用虚构故事。`
+        : `Keep your recent lens (${craft.lens}) in mind without importing fiction.`)
+    : "";
+  if (kind === "letter") return shape + ending + lens;
   let index = craft.variation;
   for (const ch of seed) index = (index*31 + ch.charCodeAt(0)) >>> 0;
-  return shape + rules[index % rules.length][lang] + ending;
+  return shape + rules[index % rules.length][lang] + ending + lens;
 }
 
 const normalized = (s:string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");

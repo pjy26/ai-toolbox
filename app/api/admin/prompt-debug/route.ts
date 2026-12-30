@@ -46,7 +46,7 @@ export async function GET(req: Request) {
       );
     }
     if (!data) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    return NextResponse.json({ record: data, ...status() });
+    return NextResponse.json({ record: data, ...status() }, { headers: { "Cache-Control": "private, no-store" } });
   }
 
   let query = db
@@ -60,7 +60,7 @@ export async function GET(req: Request) {
       { status: tableMissing(error) ? 200 : 500 },
     );
   }
-  return NextResponse.json({ records: data || [], tableMissing: false, ...status() });
+  return NextResponse.json({ records: data || [], tableMissing: false, ...status() }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function DELETE() {

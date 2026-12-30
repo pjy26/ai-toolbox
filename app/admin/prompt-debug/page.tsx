@@ -71,6 +71,8 @@ const statusNames: Record<string, string> = {
 
 const metaNames: Record<string, string> = {
   persona: "人格",
+  analysis_model: "分析模型（①~⑤）",
+  expression_model: "表达模型（⑥）",
   knapp_stage: "关系阶段",
   knapp_peak_stage: "最高阶段",
   crash_drift_score: "疏离分",
@@ -83,6 +85,31 @@ const metaNames: Record<string, string> = {
   has_session_summary: "有会话摘要",
   memory_enabled: "记忆开启",
   total_ms: "总耗时 ms",
+};
+
+const thinkingModuleLabels: Record<string, string> = {
+  memory: "① 记忆联想",
+  psychology: "② 心理推测",
+  emotion: "③ 情绪生成",
+  persona: "④ 人格观点",
+  association: "⑤ 自由联想",
+};
+
+const thinkingReasonLabels: Record<string, string> = {
+  full_reflection: "按需并行分析",
+  topic_discussion: "观点讨论（跳过心理）",
+  light_casual: "轻度闲聊（跳过心理/观点）",
+  factual_lookup: "事实记忆查询（仅记忆）",
+  pinned_memory_only: "指定记忆（仅记忆）",
+  simple_phatic: "简单对话（全部跳过）",
+  utility_task: "直接任务（全部跳过）",
+  user_opt_out: "收住话题（全部跳过）",
+  user_holding_floor: "用户未说完（全部跳过）",
+  safety_priority: "安全优先（全部跳过）",
+  memory_disabled: "未开记忆",
+  ephemeral_mode: "无痕模式",
+  no_candidate_memories: "本轮未选中记忆",
+  thinking_disabled: "已关闭分析模块",
 };
 
 function formatTime(value: string) {
@@ -267,6 +294,47 @@ export default function PromptDebugPage() {
                   </div>
                 )}
               </div>
+
+              {detail.meta?.thinking && Array.isArray(detail.meta.thinking.modules) && (
+                <div className="rounded border p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold">内部思考素材（5 × Flash 并行 → ⑥ Pro 自主表达）</h3>
+                    <span className="text-xs text-neutral-500">
+                      {thinkingReasonLabels[detail.meta.thinking.plan_reason] || detail.meta.thinking.plan_reason || "—"}
+                      {typeof detail.meta.thinking.total_ms === "number" ? ` · ${detail.meta.thinking.total_ms} ms` : ""}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                    {detail.meta.thinking.modules.map((mod: any) => {
+                      const badge =
+                        mod.status === "ok"
+                          ? { text: `产出 ${mod.items?.length ?? 0} 条 · ${mod.durationMs ?? 0} ms`, cls: "bg-green-100 text-green-700" }
+                          : mod.status === "empty"
+                            ? { text: `空结果 · ${mod.durationMs ?? 0} ms`, cls: "bg-neutral-100 text-neutral-600" }
+                            : mod.status === "skipped"
+                              ? { text: `跳过（${thinkingReasonLabels[mod.skipReason] || mod.skipReason || "简单对话"}）`, cls: "bg-slate-100 text-slate-600" }
+                              : { text: `${mod.status === "timeout" ? "超时" : "失败"} · ${mod.durationMs ?? 0} ms`, cls: "bg-amber-100 text-amber-800" };
+                      return (
+                        <div key={mod.module} className="rounded bg-neutral-50 p-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-neutral-800">
+                              {thinkingModuleLabels[mod.module] || mod.module}
+                            </span>
+                            <span className={`rounded px-1.5 py-0.5 text-[11px] ${badge.cls}`}>{badge.text}</span>
+                          </div>
+                          {Array.isArray(mod.items) && mod.items.length > 0 && (
+                            <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-neutral-700">
+                              {mod.items.map((item: string, idx: number) => (
+                                <li key={idx}>{item}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="rounded border p-3">
                 <h3 className="mb-2 font-semibold">最终展示给用户的回复</h3>

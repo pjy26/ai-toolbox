@@ -3,6 +3,7 @@ import { requireAdmin } from "@/lib/admin";
 import { createServerAdminClient } from "@/lib/supabase";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 type ProductEventRow = {
   id: string;
@@ -90,9 +91,9 @@ export async function GET() {
           .select("id, user_id, companion_id, event_name, locale, metadata, created_at")
           .in("user_id", userIds).order("created_at", { ascending: false }).limit(2000)
       : Promise.resolve({ data: [], error: null }),
-    // Pointer-only metadata check: live_state.amara_v1.refs stores numeric offsets only (never message text).
+    // Aggregate counts only. Never load pointers, raw quotes or embeddings here.
     userIds.length
-      ? supabase.from("companions").select("user_id, live_state").in("user_id", userIds)
+      ? supabase.rpc("voice_memory_counts", { p_users:userIds })
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -136,19 +137,10 @@ export async function GET() {
     }
   }
   if (!companionsResult.error && Array.isArray(companionsResult.data)) {
-    const voicePointerCounts = new Map<string, number>();
-    for (const row of companionsResult.data as Array<{ user_id: string; live_state?: Record<string, any> | null }>) {
-      const refs = row.live_state?.amara_v1?.refs;
-      if (Array.isArray(refs) && refs.length > 0) {
-        voicePointerCounts.set(row.user_id, (voicePointerCounts.get(row.user_id) || 0) + refs.length);
-      }
+    for (const row of companionsResult.data as Array<{user_id:string;total:number}>) {
+      const metric = signals.get(row.user_id);
+      if (metric) metric.memoryExtracts = Math.max(metric.memoryExtracts, Number(row.total));
     }
-    voicePointerCounts.forEach((pointerCount, userId) => {
-      const metric = signals.get(userId);
-      if (metric && pointerCount > metric.memoryExtracts) {
-        metric.memoryExtracts = pointerCount;
-      }
-    });
   }
   chatDays.forEach((days, userId) => {
     const metric = signals.get(userId);
@@ -186,5 +178,5 @@ export async function GET() {
       metadata: safeMetadata(event.metadata),
       created_at: event.created_at,
     })),
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

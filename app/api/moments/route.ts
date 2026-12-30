@@ -219,6 +219,7 @@ export async function GET(req: Request) {
       id: `voice:${entry.id}`,
       companion_id: companionId,
       description: entry.quote,
+      voice_speaker: entry.speaker,
       event_type: "shared_moment",
       occurred_at: entry.at,
       importance: 4,

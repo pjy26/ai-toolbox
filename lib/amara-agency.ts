@@ -1,6 +1,7 @@
 import { innerState, type InnerState } from "./amara-inner";
 import { pressure } from "./amara-judgment";
 import type { Entry } from "./amara-lab";
+import type { NarrativeKind } from "./amara-narrative";
 
 // These are ingredients for an experiment, never canned replies or past events.
 // Each direction has both an enduring concern and several ways to test it.
@@ -28,7 +29,7 @@ const pursuits = {
 };
 type Strand = keyof typeof pursuits;
 const strands = Object.keys(pursuits) as Strand[];
-export type Move = "listen" | "respond" | "develop" | "create" | "explore" | "reconsider" | "stand" | "connect" | "stop";
+export type Move = "listen" | "respond" | "develop" | "create" | "explore" | "reconsider" | "stand" | "connect" | "reflect" | "stop";
 // The production journal contains only small enums, numeric variant IDs and
 // opaque pointers. Reconstruct it from eligible messages on every request.
 export type Action = {
@@ -37,6 +38,8 @@ export type Action = {
   variant?: number;
   phase?: "notice" | "try" | "challenge";
   ref?: string;
+  monologue?: number;
+  narrative?: NarrativeKind;
   project?: number;
   page?: number;
   offered?: boolean;
@@ -44,7 +47,7 @@ export type Action = {
 export type Activity = Action & { at: string };
 export type Decision = {
   action: Action;
-  cause: "project" | "holding" | "sharing" | "distress" | "invitation" | "return" | "continuation" | "topic" | "boundary" | "pause" | "pressure" | "affection";
+  cause: "narrative" | "monologue" | "project" | "holding" | "sharing" | "distress" | "invitation" | "return" | "continuation" | "topic" | "boundary" | "pause" | "pressure" | "affection";
 };
 
 type Choice = { action: Action; weight: number };

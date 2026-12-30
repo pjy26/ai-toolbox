@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { createServerAdminClient } from "@/lib/supabase";
 import { getAuthUser } from "@/lib/auth";
+import { eligibleWebNotes } from "@/lib/amara-recall";
+import { webChatSessionId } from "@/lib/chat-session";
+import { isMemoryEnabled } from "@/lib/user-settings";
+import { readProjects } from "@/lib/amara-project-store";
+import { publicArc } from "@/lib/amara-narrative";
 import { listMemoryRecords } from "@/lib/memory-records";
 import { listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
 import { getActiveCompanionId } from "@/lib/companions";
@@ -56,16 +61,28 @@ export async function GET(req: Request) {
 
   try {
     const admin = createServerAdminClient();
-    const [memories, voiceMemories] = await Promise.all([
+    const [memories, voiceMemories, shelf, memoryEnabled] = await Promise.all([
       listMemoryRecords(supabase, companionIds),
       resolved.id
-        ? listCompanionVoiceEntries(admin, { userId: user.id, companionId: resolved.id }).catch(
-            (): VoiceMemoryItem[] => [],
-          )
+        ? listCompanionVoiceEntries(admin, { userId: user.id, companionId: resolved.id })
         : Promise.resolve<VoiceMemoryItem[]>([]),
+      readProjects(admin),
+      isMemoryEnabled(supabase, user.id),
     ]);
+    const session = resolved.id && webChatSessionId(user.id, resolved.id);
+    const usable = new Set((resolved.id && memoryEnabled
+      ? await eligibleWebNotes(memories, admin, {userId: user.id, companionId: resolved.id},
+          new Date(), AbortSignal.timeout(1800)).catch(() => [])
+      : []).map(item => item.id));
     return NextResponse.json(
-      { memories, voiceMemories },
+      {
+        memories: memories.map(item => ({...item, webRecall: usable.has(item.id)})),
+        voiceMemories: voiceMemories.map(item => ({...item, webRecall: memoryEnabled && item.session === session})),
+        monologues: shelf?.monologues ?? [],
+        narratives: shelf?.narratives ?? [],
+        publicArc: shelf ? publicArc(shelf) : null,
+        memoryEnabled,
+      },
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch {
