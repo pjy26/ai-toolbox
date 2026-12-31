@@ -220,7 +220,14 @@ export default function SettingsPage() {
             </div>
             <p className="mt-3 text-xs leading-6 text-[#817a70]">{copy.exportBody}</p>
             {exportError && <p role="alert" className="mt-3 text-sm text-[#923f30]">{exportError}</p>}
-            <p className="mt-6 text-xs leading-6 text-[#817a70]">{copy.renewal} <Link href="/privacy" className="font-semibold text-[#6e685f] underline underline-offset-4">{copy.privacy}</Link>.</p>
+            <p className="mt-6 text-xs leading-6 text-[#817a70]">
+              {copy.renewal}{" "}
+              <Link href="/privacy" className="font-semibold text-[#6e685f] underline underline-offset-4">{copy.privacy}</Link>
+              {" · "}
+              <Link href="/refund-policy" className="font-semibold text-[#6e685f] underline underline-offset-4">{locale === "zh" ? "退款政策" : "Refund Policy"}</Link>
+              {" · "}
+              <Link href="/content-policy" className="font-semibold text-[#6e685f] underline underline-offset-4">{locale === "zh" ? "内容政策" : "Content Policy"}</Link>.
+            </p>
           </section>
 
           <section className="border-t border-[#ded7cc] py-8">

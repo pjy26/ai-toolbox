@@ -27,7 +27,7 @@ try {
   check("Amavey voice v4 is deployed and configured", false, "No deployment status available");
 }
 
-const publicPages = ["/", "/login", "/pricing", "/privacy", "/terms", "/content-policy", "/cancellation", "/contact", "/reset-password"];
+const publicPages = ["/", "/login", "/pricing", "/privacy", "/terms", "/refund-policy", "/content-policy", "/cancellation", "/contact", "/reset-password"];
 for (const path of publicPages) {
   try {
     const response = await request(path);

@@ -14,6 +14,8 @@ const copy = {
     footer: "Questions or privacy requests? Email",
     footerAfter: "Include your account email, but never your password.",
     terms: "Terms of Service",
+    refundPolicy: "Refund Policy",
+    contentPolicy: "Content Policy",
     sections: [
       {
         title: "Information we process",
@@ -63,6 +65,8 @@ const copy = {
     footer: "有疑问或隐私请求？请发送邮件至",
     footerAfter: "请附上账号邮箱，但切勿提供密码。",
     terms: "服务条款",
+    refundPolicy: "退款政策",
+    contentPolicy: "内容政策",
     sections: [
       {
         title: "我们处理的信息",
@@ -138,6 +142,10 @@ export default function PrivacyContent() {
         <footer className="mt-6 border border-[#d8cfc2] bg-[#fffdf8] p-5 text-sm leading-7 text-[#6e685f] shadow-[6px_6px_0_#e9e1d6]">
           {c.footer} <a href={`mailto:${SUPPORT_EMAIL}`} className="break-all text-[#923f30] underline underline-offset-4">{SUPPORT_EMAIL}</a>. {c.footerAfter}{" "}
           <Link href="/terms" className="text-[#923f30] underline underline-offset-4">{c.terms}</Link>
+          {" · "}
+          <Link href="/refund-policy" className="text-[#923f30] underline underline-offset-4">{c.refundPolicy}</Link>
+          {" · "}
+          <Link href="/content-policy" className="text-[#923f30] underline underline-offset-4">{c.contentPolicy}</Link>
         </footer>
       </main>
     </div>

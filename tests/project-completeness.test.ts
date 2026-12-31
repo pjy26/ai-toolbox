@@ -26,6 +26,42 @@ test("Content Policy matches light parchment theme and provides bilingual copy",
   assert.match(content, /LocaleToggle/);
   assert.match(content, /内容政策/);
   assert.match(content, /Content Policy/);
+  assert.match(content, /pornography, sexually explicit content/i);
+  assert.match(content, /sexual chat/i);
+  assert.match(content, /色情、露骨性内容/);
+  assert.match(content, /性聊天/);
+  assert.match(content, /Pre-generation input interception/i);
+  assert.match(content, /Post-generation output interception/i);
+  assert.match(content, /永久封禁/);
+});
+
+test("Refund Policy, Terms, and Cancellation explicitly document refund rules and pre-checkout disclosure", () => {
+  const refundPage = read("app/refund-policy/page.tsx");
+  const refundContent = read("app/refund-policy/RefundPolicyContent.tsx");
+  const termsContent = read("app/terms/TermsContent.tsx");
+  const cancelContent = read("app/cancellation/CancellationContent.tsx");
+  const pricingView = read("app/pricing/pricing-view.tsx");
+
+  assert.match(refundPage, /export const metadata/);
+  assert.match(refundContent, /LocaleToggle/);
+  assert.match(refundContent, /non-refundable/i);
+  assert.match(refundContent, /14 calendar days/i);
+  assert.match(refundContent, /3 business days/i);
+  assert.match(refundContent, /5 to 10 business days/i);
+  assert.match(refundContent, /一律不予退款/);
+  assert.match(refundContent, /14 个自然日/);
+  assert.match(refundContent, /3 个工作日/);
+  assert.match(refundContent, /5–10 个工作日/);
+
+  for (const doc of [termsContent, cancelContent]) {
+    assert.doesNotMatch(doc, /depends on the purchase terms and applicable law/i);
+    assert.match(doc, /\/refund-policy/);
+    assert.match(doc, /non-refundable/i);
+    assert.match(doc, /14 calendar days/i);
+    assert.match(doc, /3 business days/i);
+    assert.match(doc, /一律不予退款/);
+  }
+  assert.match(pricingView, /\/refund-policy/);
 });
 
 test("Public pages export metadata and private/admin layouts declare noindex", () => {
@@ -34,6 +70,7 @@ test("Public pages export metadata and private/admin layouts declare noindex", (
     "app/contact/page.tsx",
     "app/privacy/page.tsx",
     "app/terms/page.tsx",
+    "app/refund-policy/page.tsx",
     "app/cancellation/page.tsx",
     "app/content-policy/page.tsx",
     "app/pricing/page.tsx",

@@ -19,7 +19,7 @@ test("public discovery includes only public pages and excludes account surfaces"
 
   const entries = sitemap();
   const urls = entries.map((entry) => new URL(entry.url).pathname);
-  assert.deepEqual(new Set(urls), new Set(["/", "/pricing", "/contact", "/privacy", "/terms", "/cancellation", "/content-policy"]));
+  assert.deepEqual(new Set(urls), new Set(["/", "/pricing", "/contact", "/privacy", "/terms", "/refund-policy", "/cancellation", "/content-policy"]));
   assert.equal(urls.length, new Set(urls).size);
   for (const entry of entries) {
     assert.equal(new URL(entry.url).protocol, "https:");

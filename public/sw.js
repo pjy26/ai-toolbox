@@ -20,6 +20,7 @@ const PUBLIC_OFFLINE_NAVIGATIONS = new Set([
   "/offline.html",
   "/privacy",
   "/terms",
+  "/refund-policy",
   "/cancellation",
   "/contact",
   "/content-policy",

@@ -6,6 +6,7 @@ const publicPages = [
   { path: "/contact", priority: 0.6 },
   { path: "/privacy", priority: 0.4 },
   { path: "/terms", priority: 0.4 },
+  { path: "/refund-policy", priority: 0.4 },
   { path: "/cancellation", priority: 0.4 },
   { path: "/content-policy", priority: 0.4 },
 ] as const;

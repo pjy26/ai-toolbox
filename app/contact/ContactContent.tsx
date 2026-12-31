@@ -75,8 +75,10 @@ export default function ContactContent() {
         <p className="mt-8 border-y border-[#ded7cc] bg-[#f1ece4] p-5 text-xs leading-6 text-[#6e685f]">
           {t.contact.privacyNote} <Link href="/privacy" className="font-medium text-[#923f30] underline underline-offset-4">{t.pricing.privacy}</Link>
         </p>
-        <p className="mt-4 text-center text-xs">
+        <p className="mt-4 text-center text-xs text-[#6e685f]">
           <Link href="/cancellation" className="inline-flex min-h-11 items-center font-medium text-[#923f30] underline underline-offset-4">{t.pricing.cancelMembership}</Link>
+          {" · "}
+          <Link href="/refund-policy" className="inline-flex min-h-11 items-center font-medium text-[#923f30] underline underline-offset-4">{t.pricing.refundPolicy}</Link>
         </p>
         <p className="mt-4 text-center text-xs leading-6 text-[#817a70]">{t.contact.responseTime}</p>
       </div>

@@ -25,8 +25,8 @@ const copy = {
     perMonth: "/ 月", perYear: "/ 年", free: "永久免费", save: "省",
     freeNote: "日常聊天与记忆", plusNote: "在 Free 基础上新增四项功能", premiumNote: "以下功能正在筹备中",
     freeCta: "免费开始聊天", plusCta: "选择 Plus", upcoming: "暂未开放", manage: "管理会员",
-    renewal: "以美元计价。Plus 按所选周期自动续费，可随时取消。取消后仍可使用至当前付费周期结束。",
-    monthlyRenewal: "以美元按月自动续费，可随时取消。", yearlyRenewal: "以美元按年自动续费，可随时取消。",
+    renewal: "以美元计价。Plus 按所选周期自动续费，可随时取消；取消后仍可使用至当前付费周期结束。已支付费用原则上不予退款（经核实的重复扣款、计费错误、未经授权扣款或适用法律另有强制规定除外）。",
+    monthlyRenewal: "以美元按月自动续费，可随时取消，已支付费用原则上不予退款。", yearlyRenewal: "以美元按年自动续费，可随时取消，已支付费用原则上不予退款。",
     preview: "看看 Plus 里的手记、信件和梦境", plans: "会员方案对比",
     checkoutError: "暂时无法打开收银台，请稍后重试或联系客服。",
   },
@@ -35,8 +35,8 @@ const copy = {
     perMonth: "/ month", perYear: "/ year", free: "Forever free", save: "Save ",
     freeNote: "Everyday chats and memories", plusNote: "Includes Free and four more features", premiumNote: "Planned features",
     freeCta: "Start chatting for free", plusCta: "Choose Plus", upcoming: "Coming soon", manage: "Manage membership",
-    renewal: "Prices in USD. Plus renews automatically each month or year. Cancel anytime and keep access through your paid period.",
-    monthlyRenewal: "Renews monthly in USD. Cancel anytime.", yearlyRenewal: "Renews yearly in USD. Cancel anytime.",
+    renewal: "Prices in USD. Plus renews automatically each month or year. Cancel anytime and keep access through your paid period. Paid fees are non-refundable except for verified duplicate/unauthorized charges, billing errors, or mandatory law.",
+    monthlyRenewal: "Renews monthly in USD. Cancel anytime; fees are non-refundable.", yearlyRenewal: "Renews yearly in USD. Cancel anytime; fees are non-refundable.",
     preview: "Preview Chronicles, Letters and Dreams", plans: "Compare plans",
     checkoutError: "Checkout is unavailable. Try again later or contact support.",
   },
@@ -118,6 +118,7 @@ export function PricingView({ plans, initialPlan }: {
         </section>
         <div className={s.note}>
           <p>{c.renewal}</p>
+          <Link href="/refund-policy">{t.pricing.refundPolicy}</Link>
           <Link href="/cancellation">{t.pricing.cancelMembership}</Link>
         </div>
         <Link className={s.preview} href="/#dreams">
@@ -128,6 +129,7 @@ export function PricingView({ plans, initialPlan }: {
         <Link href="/contact">{t.pricing.contact}</Link>
         <Link href="/terms">{t.login.terms}</Link>
         <Link href="/privacy">{t.pricing.privacy}</Link>
+        <Link href="/refund-policy">{t.pricing.refundPolicy}</Link>
         <Link href="/cancellation">{homeCopy[locale].policies[2]}</Link>
         <Link href="/content-policy">{t.login.contentPolicy}</Link>
       </footer>
@@ -219,7 +221,13 @@ function Checkout({ plan, period, onDismiss }: {
         </button>
         {error && <p role="alert">{error}</p>}
         <p>{t.pricing.activationNote}</p>
-        <Link href="/cancellation">{t.pricing.cancelMembership}</Link>
+        <p>
+          <Link href="/refund-policy">{t.pricing.refundPolicy}</Link>
+          {" · "}
+          <Link href="/cancellation">{t.pricing.cancelMembership}</Link>
+          {" · "}
+          <Link href="/terms">{t.login.terms}</Link>
+        </p>
         <div className={s.support}>
           <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
           <button type="button" onClick={async () => {

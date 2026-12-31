@@ -64,7 +64,7 @@ export const homeCopy = {
     ],
     adult: "Amavey 是 AI 伴侣，仅限年满 18 岁者使用，不能替代现实中的关怀和人际关系。",
     privacy: "记忆与隐私", backTop: "回到开头", plans: "查看会员方案",
-    policies: ["隐私政策", "服务条款", "退订说明", "内容与年龄政策", "联系我们"],
+    policies: ["隐私政策", "服务条款", "退订说明", "退款政策", "内容与年龄政策", "联系我们"],
   },
   en: {
     nav: "Main navigation", menu: "Menu", home: "Amavey home", meet: "Home", talk: "Conversations", memories: "Memories",
@@ -129,7 +129,7 @@ export const homeCopy = {
     ],
     adult: "Amavey is an AI companion for adults 18+ only. She cannot replace real-world care or relationships.",
     privacy: "Memory & privacy", backTop: "Back to top", plans: "Compare plans",
-    policies: ["Privacy", "Terms", "Cancellation", "Content & age policy", "Contact"],
+    policies: ["Privacy", "Terms", "Cancellation", "Refund Policy", "Content & age policy", "Contact"],
   },
 } as const satisfies Record<Locale, Record<string, unknown>>;
 export type HomeCopy = (typeof homeCopy)[Locale];

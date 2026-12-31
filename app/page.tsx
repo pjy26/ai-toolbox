@@ -16,7 +16,7 @@ import s from "./home.module.css";
 
 const moments = [times[2], times[0], times[1]];
 const chapterIcons = [BookOpen, Mail, Moon];
-const policyLinks = ["/privacy", "/terms", "/cancellation", "/content-policy", "/contact"];
+const policyLinks = ["/privacy", "/terms", "/cancellation", "/refund-policy", "/content-policy", "/contact"];
 
 function useMotion() {
   const [paused, setPaused] = useState(true);
