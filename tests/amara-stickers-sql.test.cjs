@@ -39,7 +39,7 @@ test("amara_reply_stickers.sql persists reply_sticker atomically across classic 
       [t1, u, c, l1],
     );
     await db.query(
-      "select finish_companion_turn_with_meta($1,$2,'被你看穿了 😌','（差点没绷住）','smirk')",
+      "select finish_companion_turn_with_meta($1,$2,'被你看穿了 😌','（差点没绷住）','mamo_hello')",
       [t1, l1],
     );
     const row1 = await one(
@@ -48,7 +48,7 @@ test("amara_reply_stickers.sql persists reply_sticker atomically across classic 
     );
     assert.equal(row1.content, "被你看穿了 😌");
     assert.equal(row1.reply_cue, "（差点没绷住）");
-    assert.equal(row1.reply_sticker, "smirk");
+    assert.equal(row1.reply_sticker, "mamo_hello");
 
     // 2) Durable voice path: finish_voice_turn_with_sticker stores reply, cue, sticker, and outbox job atomically.
     const t2 = randomUUID();
@@ -59,7 +59,7 @@ test("amara_reply_stickers.sql persists reply_sticker atomically across classic 
     );
     await db.query("update chat_turns set allow_memory=false where id=$1", [t2]);
     await db.query(
-      "select finish_voice_turn_with_sticker($1,$2,'晚安，早点歇。',null,'goodnight',$3::jsonb)",
+      "select finish_voice_turn_with_sticker($1,$2,'晚安，早点歇。',null,'mamo_nap',$3::jsonb)",
       [t2, l2, JSON.stringify({ mode: "normal", used: [], closed: [] })],
     );
     const row2 = await one(
@@ -68,7 +68,7 @@ test("amara_reply_stickers.sql persists reply_sticker atomically across classic 
     );
     assert.equal(row2.content, "晚安，早点歇。");
     assert.equal(row2.reply_cue, null);
-    assert.equal(row2.reply_sticker, "goodnight");
+    assert.equal(row2.reply_sticker, "mamo_nap");
     assert.equal(row2.jobs, 1);
 
     // 3) CHECK constraint rejects invalid sticker IDs.

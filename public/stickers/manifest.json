@@ -1,76 +1,48 @@
 {
-  "version": 1,
-  "pack": "amara-watercolor-v1",
+  "version": 2,
+  "pack": "mamo-v1",
   "stickers": [
     {
-      "id": "smirk",
-      "file": "smirk.png",
-      "label": { "zh": "看穿你了", "en": "Wry smirk" },
-      "hint": { "zh": "打趣、看穿、小得意", "en": "wry tease, caught you" },
-      "fallbackEmoji": "😏"
+      "id": "mamo_hello",
+      "file": "mamo_hello.png",
+      "label": { "zh": "打招呼", "en": "Hello" },
+      "hint": { "zh": "小象挥鼻子、嗨", "en": "elephant waving hello" },
+      "fallbackEmoji": "🐘👋"
     },
     {
-      "id": "laugh",
-      "file": "laugh.png",
-      "label": { "zh": "没绷住笑", "en": "Amused laugh" },
-      "hint": { "zh": "哈哈、被逗乐", "en": "amused, genuine laugh" },
-      "fallbackEmoji": "😄"
+      "id": "mamo_pat",
+      "file": "mamo_pat.png",
+      "label": { "zh": "蹭蹭", "en": "Nuzzle" },
+      "hint": { "zh": "摸摸头、蹭蹭", "en": "pats, nuzzling" },
+      "fallbackEmoji": "🐘🥰"
     },
     {
-      "id": "soft_heart",
-      "file": "soft_heart.png",
-      "label": { "zh": "有点心软", "en": "Soft warmth" },
-      "hint": { "zh": "心软、偏爱、暖暖的", "en": "warmth, affection, soft spot" },
-      "fallbackEmoji": "🤍"
+      "id": "mamo_heart",
+      "file": "mamo_heart.png",
+      "label": { "zh": "比心", "en": "Love" },
+      "hint": { "zh": "比心、想你", "en": "sending love, miss you" },
+      "fallbackEmoji": "🐘💕"
     },
     {
-      "id": "listen",
-      "file": "listen.png",
-      "label": { "zh": "认真听着", "en": "Listening quietly" },
-      "hint": { "zh": "安静倾听、陪着你", "en": "listening quietly, here with you" },
-      "fallbackEmoji": "🫶"
+      "id": "mamo_cheer",
+      "file": "mamo_cheer.png",
+      "label": { "zh": "好耶", "en": "Hooray" },
+      "hint": { "zh": "跳起来庆祝、加油", "en": "jumping for joy, cheering" },
+      "fallbackEmoji": "🐘🎉"
     },
     {
-      "id": "hug",
-      "file": "hug.png",
-      "label": { "zh": "抱抱", "en": "Warm hug" },
-      "hint": { "zh": "安慰、辛苦了、抱抱", "en": "gentle comfort, hug" },
-      "fallbackEmoji": "🫂"
+      "id": "mamo_letter",
+      "file": "mamo_letter.png",
+      "label": { "zh": "送信", "en": "A letter" },
+      "hint": { "zh": "递纸条、小秘密", "en": "a note, a little secret" },
+      "fallbackEmoji": "🐘💌"
     },
     {
-      "id": "think",
-      "file": "think.png",
-      "label": { "zh": "琢磨一下", "en": "Pondering" },
-      "hint": { "zh": "认真想想、换个角度", "en": "pondering, another angle" },
-      "fallbackEmoji": "🤔"
-    },
-    {
-      "id": "deadpan",
-      "file": "deadpan.png",
-      "label": { "zh": "认真的吗", "en": "Deadpan" },
-      "hint": { "zh": "无语、冷幽默、拆台", "en": "deadpan, dry humor, really?" },
-      "fallbackEmoji": "😑"
-    },
-    {
-      "id": "hmm",
-      "file": "hmm.png",
-      "label": { "zh": "有点好奇", "en": "Curious" },
-      "hint": { "zh": "嗯？、展开说说、好奇", "en": "curious, wait a second?" },
-      "fallbackEmoji": "👀"
-    },
-    {
-      "id": "cheer",
-      "file": "cheer.png",
-      "label": { "zh": "替你高兴", "en": "Cheering for you" },
-      "hint": { "zh": "好耶、厉害、恭喜", "en": "celebrate, proud of you" },
-      "fallbackEmoji": "✨"
-    },
-    {
-      "id": "goodnight",
-      "file": "goodnight.png",
-      "label": { "zh": "晚安", "en": "Goodnight" },
-      "hint": { "zh": "晚安、早点休息、慢慢来", "en": "goodnight, winding down" },
-      "fallbackEmoji": "🌙"
+      "id": "mamo_nap",
+      "file": "mamo_nap.png",
+      "label": { "zh": "晚安", "en": "Sweet dreams" },
+      "hint": { "zh": "打盹、困了、晚安", "en": "napping, sleepy, goodnight" },
+      "fallbackEmoji": "🐘💤"
     }
   ]
 }

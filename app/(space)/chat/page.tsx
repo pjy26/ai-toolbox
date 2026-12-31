@@ -10,7 +10,10 @@ import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { useMembership } from "@/components/membership-provider";
 import { readChatReply } from "@/lib/chat-reply";
 import { recoverPersistedReply } from "@/lib/chat-recovery";
-import { getAmaraSticker, stickerPublicPath } from "@/lib/amara-stickers";
+import { getAmaraSticker, stickerPublicPath, type AmaraSticker } from "@/lib/amara-stickers";
+import { composeUserMessage, readUserMessage } from "@/lib/chat-expressions";
+import { MAX_CHAT_MESSAGE_LENGTH } from "@/lib/chat-input";
+import { ChatExpressions, StickerPreview } from "@/components/chat-expressions";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
 import { AmaraSymbol } from "@/components/amara-brand";
 import { OutreachSwitch, useChatOutreach } from "@/components/chat-outreach";
@@ -76,7 +79,11 @@ function ChatInner() {
 
   const [companion, setCompanion] = useState<Companion | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState("");
+  const [draft, setDraft] = useState<{ text: string; sticker?: AmaraSticker }>({ text: "" });
+  const input = draft.text;
+  const outgoing = composeUserMessage(input, draft.sticker, locale);
+  const overLimit = outgoing.length > MAX_CHAT_MESSAGE_LENGTH;
+  const setInput = (text: string) => setDraft(current => ({ ...current, text }));
   const [writeInParts, setWriteInParts] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -165,7 +172,7 @@ function ChatInner() {
     sessionIdRef.current = null;
     setInitLoading(true);
     setCompanion(null);
-    setInput("");
+    setDraft({ text: "" });
     setEphemeralMode(false);
     setMessages([]);
     setSessionId(null);
@@ -324,17 +331,17 @@ function ChatInner() {
   }
 
   async function handleSend() {
-    const text = input;
+    const text = outgoing;
     const companionId = companionRef.current?.id;
     const activeSessionId = sessionIdRef.current;
-    if (!text.trim() || !companionId || !activeSessionId || sendingRef.current) return;
+    if (overLimit || !text.trim() || !companionId || !activeSessionId || sendingRef.current) return;
 
     const runId = initRunRef.current;
     const requestLocale = localeRef.current;
     followBottomRef.current = true;
     sendingRef.current = true;
     setLoading(true);
-    setInput("");
+    setDraft({ text: "" });
     setSendError("");
     const activeEphemeral = ephemeralMode;
     const key = `amara_pending:${companionId}`;
@@ -494,7 +501,7 @@ function ChatInner() {
       }
       if (!isCurrentCompanion(runId, companionId)) return;
       setMessages((current) => current.filter((message) => message.localId !== userKey && message.localId !== replyKey));
-      setInput((current) => current || text);
+      setDraft(current => current.text || current.sticker ? current : draft);
       setSendError(error instanceof Error && error.name !== "AbortError"
         ? error.message
         : chatCopy[requestLocale].networkError);
@@ -511,6 +518,7 @@ function ChatInner() {
   }
 
   const timelineEntries = buildChatTimeline(messages, { locale, timeZone });
+  const canSend = !loading && !overLimit && !!outgoing.trim() && !!companion && !!sessionId;
   if (sessionLoading) return <ChatLoading />;
   if (!session) {
     return (
@@ -613,7 +621,9 @@ function ChatInner() {
             const msg = entry.message;
             const isUser = msg.role === "user";
             const showTyping = !isUser && Boolean(msg.typing);
-            const replySticker = !isUser && !showTyping ? getAmaraSticker(msg.sticker) : undefined;
+            const { text, sticker } = isUser ? readUserMessage(msg.content) : {
+              text: msg.content, sticker: showTyping ? undefined : getAmaraSticker(msg.sticker),
+            };
             const prevEntry = entryIndex > 0 ? timelineEntries[entryIndex - 1] : null;
             const afterDate = prevEntry?.type === "date";
             const topGapClass = entryIndex === 0 || afterDate
@@ -645,7 +655,7 @@ function ChatInner() {
                     className={`flex min-w-0 flex-col space-y-1.5 ${isUser ? "max-w-[84%] items-end sm:max-w-[520px]" : "max-w-[82%] items-start sm:max-w-[520px]"}`}
                     style={{ overflowWrap: "anywhere" }}
                   >
-                    {!showTyping && (
+                    {!showTyping && text && (
                       <div
                         data-chat-bubble={isUser ? "user" : "assistant"}
                         className={`w-fit max-w-full px-3.5 py-2.5 motion-reduce:!animate-none sm:px-4 ${isUser ? "rounded-[18px] rounded-br-[5px]" : "rounded-[18px] rounded-bl-[5px]"} ${
@@ -660,22 +670,23 @@ function ChatInner() {
                         <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.68] [text-wrap:pretty]" style={{ letterSpacing: 0.12 }}>
                           {!isUser && msg.cue && (
                             <span data-reply-cue className="mr-1 text-[13px] text-[#88604D]">{msg.cue}</span>
-                          )}{msg.content}
+                          )}{text}
                         </p>
                       </div>
                     )}
-                    {replySticker && (
+                    {sticker && (
                       <div
-                        data-reply-sticker={replySticker.id}
+                        data-reply-sticker={isUser ? undefined : sticker.id}
+                        data-user-sticker={isUser ? sticker.id : undefined}
                         className="pt-0.5 motion-reduce:!animate-none"
                         style={{
                           animation: msg.animate ? "bubblePop 0.26s cubic-bezier(0.22, 1, 0.36, 1)" : "none",
                         }}
                       >
                         <img
-                          src={stickerPublicPath(replySticker)}
-                          alt={replySticker.label[locale]}
-                          title={replySticker.label[locale]}
+                          src={stickerPublicPath(sticker)}
+                          alt={sticker.label[locale]}
+                          title={sticker.label[locale]}
                           width={136}
                           height={136}
                           loading="lazy"
@@ -729,7 +740,12 @@ function ChatInner() {
             </button>
           </div>
         )}
-        <div className="mx-auto flex w-full max-w-[720px] items-center rounded-[22px] border border-[#D8CFC2] bg-[#FFFDF8] shadow-[0_4px_20px_rgba(91,65,47,0.05)] transition duration-200 focus-within:border-[#B87964] focus-within:ring-4 focus-within:ring-[#A34F3D]/10">
+        {draft.sticker && <StickerPreview sticker={draft.sticker} locale={locale}
+          onRemove={() => setDraft(current => ({ text: current.text }))} />}
+        {overLimit && <p role="alert" className="mb-2 text-center text-xs text-red-800">
+          {locale === "zh" ? "消息太长，请缩短文字或移除贴纸。" : "Shorten the message or remove the sticker."}
+        </p>}
+        <div className="relative mx-auto flex w-full max-w-[720px] items-center rounded-[22px] border border-[#D8CFC2] bg-[#FFFDF8] shadow-[0_4px_20px_rgba(91,65,47,0.05)] transition duration-200 focus-within:border-[#B87964] focus-within:ring-4 focus-within:ring-[#A34F3D]/10">
           <button
             type="button"
             onClick={() => setEphemeralMode((current) => !current)}
@@ -750,7 +766,7 @@ function ChatInner() {
             rows={1}
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            maxLength={4000}
+            maxLength={MAX_CHAT_MESSAGE_LENGTH}
             onKeyDown={(event) => {
               if (!writeInParts && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
@@ -761,6 +777,8 @@ function ChatInner() {
             aria-label={copy.inputPlaceholder}
             className="min-h-12 max-h-[28dvh] min-w-0 flex-1 resize-none bg-transparent px-2 py-3 text-base font-light leading-6 text-[#282621] outline-none placeholder:text-[#91887D] sm:px-4"
           />
+          <ChatExpressions locale={locale} composer={composer} selected={draft.sticker?.id}
+            onInput={setInput} onSticker={sticker => setDraft(current => ({ ...current, sticker }))} />
           <button
             type="button"
             aria-pressed={writeInParts}
@@ -772,10 +790,10 @@ function ChatInner() {
           <button
             type="button"
             onClick={handleSend}
-            disabled={loading || !input.trim() || !companion || !sessionId}
+            disabled={!canSend}
             aria-label={copy.send}
             className="mr-1 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#A34F3D] bg-[#A34F3D] text-[#FFFDF8] transition duration-200 hover:-translate-y-px hover:bg-[#893F31] hover:shadow-[0_5px_16px_rgba(163,79,61,0.18)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:bg-[#A34F3D] disabled:hover:shadow-none disabled:active:scale-100 motion-reduce:transform-none"
-            style={{ opacity: loading || !input.trim() || !companion || !sessionId ? 0.4 : 1 }}
+            style={{ opacity: canSend ? 1 : 0.4 }}
           >
             <Send className="h-[18px] w-[18px]" />
           </button>

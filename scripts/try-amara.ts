@@ -11,6 +11,7 @@ import { createLab, LabError, labFile, localProjects } from "./amara-lab";
 import { dirname, join } from "node:path";
 import { startInnerClock } from "../lib/amara-inner";
 import { getAmaraStickerByFile, stickerClientCatalog } from "../lib/amara-stickers";
+import { CHAT_EMOJI, MAMO_STICKERS, mamoCaption } from "../lib/chat-expressions";
 
 const HOST = "127.0.0.1";
 const DEEPSEEK = "https://api.deepseek.com";
@@ -70,6 +71,8 @@ export function previewServer(defaultKey = "", createClient = clientForKey, save
             limit: HISTORY_TURNS,
             lab: 1,
             stickers: stickerClientCatalog(),
+            emoji: CHAT_EMOJI,
+            mamo: MAMO_STICKERS.map(item => ({ id: item.id, caption: mamoCaption(item, "zh") })),
           });
         }
         if (req.url?.startsWith("/stickers/")) {

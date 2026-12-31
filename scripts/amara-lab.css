@@ -53,7 +53,17 @@ h1{font:500 clamp(26px,3vw,36px)/1.5 "Songti SC",SimSun,serif;letter-spacing:.03
 #connect p{margin-top:8px;font-size:12px;color:#665d53}
 #connect .row+.row{margin-top:4px}
 #notice{background:#f8e7db;color:#823316;padding:9px 14px;font-size:14px;border-radius:12px;margin-bottom:10px}
-#composer{background:var(--white);border:1px solid #ded5c8;border-radius:22px;padding:15px;box-shadow:0 9px 36px -14px #67422526}
+#composer{position:relative;background:var(--white);border:1px solid #ded5c8;border-radius:22px;padding:15px;box-shadow:0 9px 36px -14px #67422526}
+#pickExpression{padding:7px}
+#pickExpression[aria-expanded=true],#removeSticker{background:var(--light);color:var(--accent)}
+#expressions{position:absolute;bottom:calc(100% + 8px);left:0;z-index:1;background:var(--white);border:1px solid var(--line);border-radius:20px;width:min(364px,100%);padding:8px;box-shadow:0 8px 32px #67422524;max-height:44dvh;overflow:auto;overscroll-behavior:contain}
+#expressions button{padding:4px;min-width:0}
+#mamoOptions{display:grid;grid-template-columns:repeat(6,1fr);padding-bottom:6px;border-bottom:1px solid var(--line);position:sticky;top:-8px;padding-top:8px;margin-top:-8px;background:var(--white)}
+#mamoOptions img{width:100%}
+#emojiOptions{display:grid;grid-template-columns:repeat(8,1fr);font-size:23px}
+#removeSticker{font-size:13px;padding:4px 10px;margin-bottom:5px}
+#removeSticker img{width:44px}
+.mine-sticker{margin:6px 0 0 auto}
 #composer:focus-within{border-color:#bf8a6b}
 #message{outline:0;width:100%;display:block;padding:2px 5px;resize:none;border:none;font-size:16px;background:none;line-height:1.6;max-height:min(25vh,220px)}
 #composer .row{justify-content:start;gap:10px;margin-top:9px;font-size:12px;color:var(--muted)}
@@ -80,6 +90,7 @@ h1{font:500 clamp(26px,3vw,36px)/1.5 "Songti SC",SimSun,serif;letter-spacing:.03
 #rehearsal small{color:var(--muted)}
 #previewResult{margin:4px 0;overflow-wrap:anywhere}
 @media(max-width:510px){#memoryState:not(:has(button)){display:none}#composer .row{flex-wrap:wrap;gap:4px}}
+@media(max-width:365px){#badge,#parts,#inspect{padding-inline:4px}}
 #send{border-radius:50%;width:39px;height:39px;padding:0;flex-shrink:0}
 #send svg{width:22px;height:22px;stroke-width:2}
 footer{justify-content:center;font-size:12px;gap:7px;padding:11px 0 max(15px,env(safe-area-inset-bottom));color:var(--muted)}

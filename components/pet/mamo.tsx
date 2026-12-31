@@ -1,11 +1,8 @@
 import { useId } from "react";
-import { amaraClosedEye, amaraOutline } from "@/lib/amara-symbol";
+import { amaraClosedEye, amaraOutline, mamoEar, mamoFoot as foot, mamoRaisedTrunk as raisedTrunk } from "@/lib/amara-symbol";
 import styles from "./mamo.module.css";
 
 export type Pose = "invite" | "idle" | "pat" | "letter" | "nap";
-
-const raisedTrunk = "V65C99 76 103 80 110 80C123 80 126 69 128 57C129 50.5 137 50.5 139 57C143 80 127 97 108 97C96 97 87 94 83.1 84.6";
-const foot = "M-7 3Q-6 -1 0 -1Q6 -1 7 3L8.3 17Q8.6 21.5 4 21.5H-4Q-8.6 21.5 -8.3 17Z";
 
 export function Mamo({ pose, className }: { pose: Pose; className?: string }) {
   const carrying = pose === "letter" || pose === "invite";
@@ -18,7 +15,7 @@ export function Mamo({ pose, className }: { pose: Pose; className?: string }) {
           <circle cx="49.5" cy="50" r="41" fill={pose === "nap" ? "#292e43" : "#fff8ec"} />
           <path d={foot} transform="translate(24 88) rotate(10)" />
           <path d={foot} transform="translate(75 88) rotate(-10)" />
-          <path className={styles.ear} d="M20 7C9 1 -13 11 -26 32C-38 54 -32 72 -17 72C-9 72 -3 66 -3 59C-6 37 2 19 20 7Z" />
+          <path className={styles.ear} d={mamoEar} />
           <path d={amaraOutline(carrying ? raisedTrunk : undefined)} fillRule="evenodd" />
           <g transform={carrying ? "translate(58 44)" : "translate(53 50)"}>
             {closed ? <path d={amaraClosedEye} /> : <circle className={styles.eye} r="11.6" />}

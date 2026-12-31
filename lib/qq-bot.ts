@@ -138,15 +138,27 @@ export function parseAllowedQQOpenIds(value: string | undefined): Set<string> {
 
 export function splitQQReply(text: string, maxChunks = 4, chunkLength = 1500): string[] {
   const normalized = text.trim();
-  if (!normalized) return [];
-  const characters = Array.from(normalized);
+  if (!normalized || maxChunks < 1 || chunkLength < 1) return [];
+  if (normalized.length <= chunkLength) return [normalized];
+  // Keep QQ's code-point budget, but split only between complete emoji / graphemes.
   const chunks: string[] = [];
-  for (let offset = 0; offset < characters.length && chunks.length < maxChunks; offset += chunkLength) {
-    chunks.push(characters.slice(offset, offset + chunkLength).join(""));
+  const current: string[] = [];
+  let used = 0;
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(normalized)) {
+    const size = Array.from(segment).length;
+    if (used + size > chunkLength) {
+      if (chunks.length + 1 === maxChunks || size > chunkLength) {
+        if (used === chunkLength) current.pop();
+        return [...chunks, current.join("") + "…"];
+      }
+      chunks.push(current.join(""));
+      current.length = 0;
+      used = 0;
+    }
+    current.push(segment);
+    used += size;
   }
-  if (chunks.length === maxChunks && characters.length > maxChunks * chunkLength) {
-    chunks[maxChunks - 1] = `${chunks[maxChunks - 1].slice(0, Math.max(0, chunkLength - 1))}…`;
-  }
+  if (current.length) chunks.push(current.join(""));
   return chunks;
 }
 

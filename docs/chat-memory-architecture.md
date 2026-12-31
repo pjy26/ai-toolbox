@@ -98,10 +98,13 @@
 
 ## 表情与表情包（Sticker + Emoji）
 
-网页、QQ 和本机 `/lab` 共享 `lib/amara-stickers.ts` 与可扩展素材清单 `public/stickers/manifest.json`（首批内置 10 张贴合 Amara 暖纸/灰蓝/陶土风格的原创透明底表情包 PNG，存放在 `public/stickers/`；后续增补只需放入图片并在清单新增一项，无需改业务链路）。设 `AMARA_STICKER_ENABLED=0` 可关闭表情包提示与渲染。
+网页、QQ 和本机 `/lab` 共享 `lib/amara-stickers.ts` 和 `public/stickers/manifest.json`。清单包含 6 张 Mamo 小象贴纸（打招呼、蹭蹭、比心、好耶、送信、晚安）。小象和宠物页共用 `lib/amara-symbol.ts` 中的轮廓，运行 `node --import tsx scripts/render-mamo-stickers.ts` 可重新导出 PNG。使用贴纸无需领养，也不会修改宠物或发出领养邀请。设置 `AMARA_STICKER_ENABLED=0` 可关闭新回复的贴纸提示和选择，已保存的记录和用户输入仍可查看。
+
+- **用户发送**。网页和本机试聊的笑脸按钮提供 64 个 Emoji 和 6 张 Mamo 贴纸。Emoji 在光标处插入或替换选区。每条消息可以附一张贴纸，选择后可预览、替换、移除或直接发送。发送前按完整消息校验 4000 字符上限。
+- **用户消息的保存和回放**。`lib/chat-expressions.ts` 用一行可读的描述（如 `🐘 Mamo · 蹭蹭`）保存用户选中的贴纸。模型、导出和消息重试读取同一份文字。聊天界面只将用户消息末行完整匹配清单的描述还原为图片。中英文标签用于回放，改名时需保留旧标签映射。助手贴纸仍走独立的 `reply_sticker` 字段。
 
 - **主表达自主决定 + 程序分离解析**：普通对话向第六路 Pro 提供 1 条简短语感提示与 1 行可用表情包清单（遵守 `<= 30` 指令上限）。Pro 可在正文里自然使用少量文本 Emoji，并在气氛刚好到位时于回复末尾附一个 `[sticker:<id>]` 标记（平时默认留白）。程序在输出安全审核、括号生成、落库和长期记忆提取**之前**统一调用 `parseReplySticker` 剥离全部 `[sticker:...]` 标记并校验最多一个合法清单 ID，确保原始标记永远不进入可见正文、15 轮历史或记忆原文区间。若出现仅含表情标记的极端输出，程序自动回退为该表情的 `fallbackEmoji` 保证正文非空。
-- **安全与边界门控**：安全优先模式、翻译/代码等直接任务、内容交付回合、用户明确要求「不要发表情包/只回文字」或 `AMARA_STICKER_ENABLED=0` 时，不提供清单且强制丢弃解析出的表情 ID（仍剥离标记文本）；输出审核未通过时整轮丢弃，绝不外发。
+- **回复限制**。安全优先模式、叫停、分段未讲完、识别到明显低落、翻译或代码等直接任务、内容交付回合、用户明确要求「不要发表情包/只回文字」或 `AMARA_STICKER_ENABLED=0` 时，不提供清单且丢弃解析出的贴纸 ID，仍剥离标记文本。输出审核未通过时整轮丢弃。
 - **三端展示与存储**：
   - **数据库**：发布前应用 `migrations/amara_reply_stickers.sql`（已加入安装和升级计划）。在 `chat_turns` 新增可空列 `reply_sticker`（正则校验 ID 格式）及原子写入 RPC `finish_companion_turn_with_meta` / `finish_voice_turn_with_sticker`；旧库尚未迁移时自动回退旧 RPC，仍可即时展示，刷新后仅保留正文。
   - **网页端**：SSE 首帧携带独立字段 `sticker`（`readChatReply`、`recoverPersistedReply` 与 `GET /api/companion/thread` 同步透传），在 Amara 文字气泡下方作为独立贴纸渲染；`next.config.js` 为 `/stickers/:path*` 配置静态缓存。

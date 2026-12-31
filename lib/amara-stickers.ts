@@ -82,27 +82,30 @@ export function stickerPromptLines(
   if (locale === "en") {
     const items = AMARA_STICKERS.map((s) => `${s.id}(${s.hint.en})`).join(", ");
     return [
-      "You may use an occasional natural text emoji when it fits, and when a visual beat really lands you can append one sticker tag at the very end (like [sticker:smirk])—leave most plain or serious turns without one.",
+      "In casual chat, let emoji carry the tone (😂 for a laugh, 🙈 for a tease, 🫶 for warmth, 🌙 for goodnight), or finish with one little-elephant Mamo sticker like [sticker:mamo_hello] or [sticker:mamo_nap]—keep serious moments plain.",
       `[Stickers] ${items}`,
     ];
   }
   const items = AMARA_STICKERS.map((s) => `${s.id}(${s.hint.zh})`).join("、");
   return [
-    "聊得合拍时可以按心情偶尔带一两个自然的小 emoji，情绪刚好到位时也可以在回复末尾附一个表情包标记（如 [sticker:smirk]，最多一个，平时多留白，认真难过或聊正事时不发）。",
+    "闲聊时可以用 emoji 传语气，像「没绷住 😂」「被你发现了 🙈」「接住了 🫶」「好梦 🌙」，也可以在末尾放一张小象 Mamo 贴纸（如 [sticker:mamo_hello] 或 [sticker:mamo_nap]），认真难过或聊正事时用文字就好。",
     `【可用表情包】${items}`,
   ];
 }
 
 export function canHaveReplySticker(
-  turn: Pick<LabTurn, "mode" | "user" | "dialogue" | "thinking">,
+  turn: Pick<LabTurn, "mode" | "user" | "dialogue" | "thinking" | "decision" | "listening">,
   locale: "zh" | "en",
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   if (!isStickersEnabled(env) || !AMARA_STICKERS.length) return false;
   if (locale !== "zh" && locale !== "en") return false;
   if (turn.mode === "safety" || turn.dialogue?.style === "content" || isContentDeliveryRequest(turn.user)) return false;
+  if (turn.mode === "stop" || turn.listening === "holding" || turn.decision?.cause === "distress") return false;
   if (turn.thinking?.planReason === "utility_task" || isUtilityTask(turn.user)) return false;
-  if (NO_STICKER_USER_PATTERN.test(spoken(turn.user))) return false;
+  const visible = spoken(turn.user);
+  if (NO_STICKER_USER_PATTERN.test(visible) ||
+      /(?:不要|不用|(?<!特)别|不想看)\s*(?:再|给我|发|用|看|提|\s){0,6}(?:mamo|小象)|\b(?:no|skip|don['’]t send|do not send) (?:a |the )?(?:mamo|elephant|stickers?|emojis?)\b/i.test(visible)) return false;
   return true;
 }
 

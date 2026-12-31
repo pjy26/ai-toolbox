@@ -82,4 +82,7 @@ test("QQ allowlists and bounded reply chunks preserve authorization and platform
   assert.equal(splitQQReply("x".repeat(3200)).length, 3);
   assert.equal(splitQQReply("x".repeat(9000)).length, 4);
   assert.ok(splitQQReply("x".repeat(9000)).every((chunk) => chunk.length <= 1500));
+  assert.deepEqual(splitQQReply("ab❤️‍🔥cd", 3, 4), ["ab", "❤️‍🔥", "cd"]);
+  assert.deepEqual(splitQQReply("😊😊😊😊😊", 1, 4), ["😊😊😊…"]);
+  assert.deepEqual(splitQQReply("hi👍🏽!", 1, 4), ["hi…"]);
 });

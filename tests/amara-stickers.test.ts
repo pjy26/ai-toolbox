@@ -17,6 +17,7 @@ import {
   stickerPromptLines,
 } from "../lib/amara-stickers";
 import { prepareVoiceTurn } from "../lib/amara-lab";
+import { CHAT_EMOJI, MAMO_STICKERS, composeUserMessage, readUserMessage } from "../lib/chat-expressions";
 import { readChatReply, readSavedReply } from "../lib/chat-reply";
 import { recoverPersistedReply } from "../lib/chat-recovery";
 import { createCompanionStream } from "../lib/companion-stream";
@@ -27,8 +28,14 @@ import { previewServer } from "../scripts/try-amara";
 const now = new Date("2026-12-30T04:00:00Z");
 const emptyMemory = { entries: [], invited: [], focus: [] };
 
-test("Sticker manifest entries are well-formed and every PNG asset exists on disk", () => {
-  assert.ok(AMARA_STICKERS.length >= 8 && AMARA_STICKERS.length <= 16);
+test("Sticker manifest contains only the 6 Mamo stickers and every PNG asset exists on disk", () => {
+  assert.deepEqual(
+    AMARA_STICKERS.map((s) => s.id),
+    ["mamo_hello", "mamo_pat", "mamo_heart", "mamo_cheer", "mamo_letter", "mamo_nap"],
+  );
+  for (const removed of ["smirk", "laugh", "soft_heart", "listen", "hug", "think", "deadpan", "hmm", "cheer", "goodnight"]) {
+    assert.equal(getAmaraSticker(removed), undefined, `${removed} should be removed`);
+  }
   const seenIds = new Set<string>();
   const seenFiles = new Set<string>();
   const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -51,7 +58,48 @@ test("Sticker manifest entries are well-formed and every PNG asset exists on dis
 
   const catalog = stickerClientCatalog();
   assert.equal(Object.keys(catalog).length, AMARA_STICKERS.length);
-  assert.equal(catalog.smirk.url, "/stickers/smirk.png");
+  assert.equal(catalog.mamo_hello.url, "/stickers/mamo_hello.png");
+});
+
+test("Emoji are whole graphemes and Mamo can be sent alone or with a caption in either locale", () => {
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  assert.equal(new Set(CHAT_EMOJI).size, CHAT_EMOJI.length);
+  assert.ok(CHAT_EMOJI.length >= 64);
+  for (const emoji of CHAT_EMOJI) assert.equal(Array.from(segmenter.segment(emoji)).length, 1);
+  assert.deepEqual(MAMO_STICKERS.map(s => s.id), ["mamo_hello", "mamo_pat", "mamo_heart", "mamo_cheer", "mamo_letter", "mamo_nap"]);
+  for (const item of MAMO_STICKERS) {
+    for (const locale of ["zh", "en"] as const) {
+      for (const text of ["", "  早安 👋\n\n❤️‍🔥  "]) {
+        const message = composeUserMessage(text, item, locale);
+        assert.ok(!message.includes("[sticker:"));
+        assert.deepEqual(readUserMessage(message), { text, sticker: item });
+      }
+    }
+  }
+  for (const text of ["🐘", "🐘 Mamo · 其他", "🐘 Mamo · 晚安\n说明", "[sticker:mamo_nap]", "😂🙈"]) {
+    assert.equal(composeUserMessage(text, undefined, "zh"), text);
+    assert.deepEqual(readUserMessage(text), { text });
+  }
+});
+
+test("Voice offers emoji and Mamo stickers in both languages and skips sensitive turns", () => {
+  for (const locale of ["zh", "en"] as const) {
+    const user = locale === "zh" ? "发个 Mamo 的晚安表情" : "Send me a goodnight Mamo sticker";
+    const voice = prepareVoiceTurn({ user, locale, memory: emptyMemory, history: [], now });
+    const prompt = voice.messages[0].content;
+    assert.match(prompt, /😂/);
+    assert.equal(prompt.includes("smirk"), false);
+    for (const item of MAMO_STICKERS) {
+      assert.ok(prompt.includes(item.id));
+      assert.deepEqual(voice.parseSticker("[sticker:" + item.id + "]"), { text: item.fallbackEmoji, sticker: item.id });
+    }
+    assert.deepEqual(voice.parseSticker("🌙\n[sticker:mamo_nap]"), { text: "🌙", sticker: "mamo_nap" });
+  }
+  for (const user of ["我还没说完", "我今天特别难过", "别发 Mamo", "no Mamo please", "只回文字", "翻译这句话", "我不能保证安全"]) {
+    const voice = prepareVoiceTurn({ user, locale: "zh", memory: emptyMemory, history: [], now });
+    assert.ok(!voice.messages[0].content.includes("mamo_nap"), user);
+    assert.deepEqual(voice.parseSticker("嗯。[sticker:mamo_nap]"), { text: "嗯。" });
+  }
 });
 
 test("parseReplySticker strips tags cleanly, validates manifest IDs, preserves verbatim non-tagged text, and enforces guardrails", () => {
@@ -59,40 +107,44 @@ test("parseReplySticker strips tags cleanly, validates manifest IDs, preserves v
   assert.deepEqual(parseReplySticker(untouched), { text: untouched });
 
   assert.deepEqual(
-    parseReplySticker("被你看穿了 😌\n[sticker:smirk]"),
-    { text: "被你看穿了 😌", sticker: "smirk" },
+    parseReplySticker("被你看穿了 😌\n[sticker:mamo_hello]"),
+    { text: "被你看穿了 😌", sticker: "mamo_hello" },
   );
 
   assert.deepEqual(
-    parseReplySticker("第一段。\n\n第二段。\n【sticker：LAUGH】\n[sticker:cheer]"),
-    { text: "第一段。\n\n第二段。", sticker: "laugh" },
+    parseReplySticker("第一段。\n\n第二段。\n【sticker：MAMO_CHEER】\n[sticker:mamo_heart]"),
+    { text: "第一段。\n\n第二段。", sticker: "mamo_cheer" },
   );
 
-  // Unknown sticker tags are stripped cleanly without leaking raw markup.
+  // Unknown or removed sticker tags are stripped cleanly without leaking raw markup.
   assert.deepEqual(
     parseReplySticker("先收着这个点子。[sticker:not_a_real_sticker]"),
+    { text: "先收着这个点子。" },
+  );
+  assert.deepEqual(
+    parseReplySticker("先收着这个点子。[sticker:smirk]"),
     { text: "先收着这个点子。" },
   );
 
   // Inline tag does not leave broken spacing before punctuation or leading spaces at line start.
   assert.deepEqual(
-    parseReplySticker("被逗乐了 [sticker:laugh] ，今天算你赢。"),
-    { text: "被逗乐了，今天算你赢。", sticker: "laugh" },
+    parseReplySticker("被逗乐了 [sticker:mamo_cheer] ，今天算你赢。"),
+    { text: "被逗乐了，今天算你赢。", sticker: "mamo_cheer" },
   );
   assert.deepEqual(
-    parseReplySticker("[sticker:smirk] 被你看穿了。"),
-    { text: "被你看穿了。", sticker: "smirk" },
+    parseReplySticker("[sticker:mamo_hello] 被你看穿了。"),
+    { text: "被你看穿了。", sticker: "mamo_hello" },
   );
 
   // Sticker-only reply falls back to fallbackEmoji so persisted message text is never empty.
   assert.deepEqual(
-    parseReplySticker("  [sticker:goodnight]  "),
-    { text: "🌙", sticker: "goodnight" },
+    parseReplySticker("  [sticker:mamo_nap]  "),
+    { text: "🐘💤", sticker: "mamo_nap" },
   );
 
   // Disallowed turn still strips the tag cleanly and drops the sticker.
   assert.deepEqual(
-    parseReplySticker("翻译结果如下。[sticker:smirk]", { allowSticker: false }),
+    parseReplySticker("翻译结果如下。[sticker:mamo_hello]", { allowSticker: false }),
     { text: "翻译结果如下。" },
   );
 
@@ -116,7 +168,7 @@ test("parseReplySticker strips tags cleanly, validates manifest IDs, preserves v
     assert.equal(canHaveReplySticker(prepared.turn, "zh"), false, user);
     assert.equal(prepared.messages[0].content.includes("[sticker:"), false, `${user} should not inject sticker prompt`);
     assert.equal(prepared.messages[0].content.includes("【可用表情包】"), false, `${user} should not inject sticker catalog`);
-    assert.deepEqual(prepared.parseSticker("好的。[sticker:smirk]"), { text: "好的。" });
+    assert.deepEqual(prepared.parseSticker("好的。[sticker:mamo_hello]"), { text: "好的。" });
   }
 
   // Ordinary sentences containing 只说/只回/只发 must not falsely suppress stickers.
@@ -130,17 +182,17 @@ test("parseReplySticker strips tags cleanly, validates manifest IDs, preserves v
 
   const normalTurn = prepareVoiceTurn({ user: "承认吧你刚才故意逗我", history: [], locale: "zh", memory: emptyMemory, now });
   assert.equal(canHaveReplySticker(normalTurn.turn, "zh"), true);
-  assert.ok(normalTurn.messages[0].content.includes("[sticker:smirk]"));
-  assert.deepEqual(normalTurn.parseSticker("被你看穿了。\n[sticker:smirk]"), {
+  assert.ok(normalTurn.messages[0].content.includes("[sticker:mamo_hello]"));
+  assert.deepEqual(normalTurn.parseSticker("被你看穿了。\n[sticker:mamo_hello]"), {
     text: "被你看穿了。",
-    sticker: "smirk",
+    sticker: "mamo_hello",
   });
 });
 
 test("Stream, replay, recovery, and DB storage carry stickers cleanly and degrade on rolling upgrades", async () => {
   const reply = "被你看穿了 😌";
   const cue = "（挑了个没那么客气的说法）";
-  const sticker = "smirk";
+  const sticker = "mamo_hello";
 
   const makeStream = (blocked = false) =>
     new Response(
@@ -162,8 +214,8 @@ test("Stream, replay, recovery, and DB storage carry stickers cleanly and degrad
     );
 
   const rawSse = await makeStream().text();
-  assert.equal(rawSse.split('"sticker":"smirk"').length, 2, "sticker should be emitted only on the first SSE chunk");
-  assert.equal((await makeStream(true).text()).includes("smirk"), false, "blocked output must not emit sticker");
+  assert.equal(rawSse.split('"sticker":"mamo_hello"').length, 2, "sticker should be emitted only on the first SSE chunk");
+  assert.equal((await makeStream(true).text()).includes("mamo_hello"), false, "blocked output must not emit sticker");
   assert.equal(await readSavedReply(makeStream(), "err"), reply);
   assert.deepEqual(await readChatReply(makeStream(), "err"), { reply, cue, sticker });
 
@@ -248,9 +300,9 @@ test("Stream, replay, recovery, and DB storage carry stickers cleanly and degrad
 
 test("QQ bot sends rich-media sticker after text, caches file_info, falls back to base64, and degrades gracefully", async () => {
   clearQQStickerMediaCache();
-  const smirk = getAmaraSticker("smirk")!;
-  assert.equal(resolveQQStickerPublicUrl(smirk, "https://amavey.com/"), "https://amavey.com/stickers/smirk.png");
-  assert.equal(resolveQQStickerPublicUrl(smirk, "http://localhost:3000"), null);
+  const hello = getAmaraSticker("mamo_hello")!;
+  assert.equal(resolveQQStickerPublicUrl(hello, "https://amavey.com/"), "https://amavey.com/stickers/mamo_hello.png");
+  assert.equal(resolveQQStickerPublicUrl(hello, "http://localhost:3000"), null);
 
   const msg: QQIncomingMessage = {
     eventId: "ev-1",
@@ -267,12 +319,12 @@ test("QQ bot sends rich-media sticker after text, caches file_info, falls back t
     const body = JSON.parse(String(init?.body));
     requests.push({ path: url.pathname, body });
     if (url.pathname.endsWith("/files")) {
-      return Response.json({ file_info: "FI_SMIRK_1", ttl: 300 });
+      return Response.json({ file_info: "FI_MAMO_HELLO_1", ttl: 300 });
     }
     return Response.json({ id: "sent-ok" });
   };
 
-  const first = await sendQQReply(msg, "被你看穿了 😌", "smirk", {
+  const first = await sendQQReply(msg, "被你看穿了 😌", "mamo_hello", {
     fetchImpl: fakeFetch,
     token: "test-token",
     siteUrl: "https://amavey.com",
@@ -285,15 +337,15 @@ test("QQ bot sends rich-media sticker after text, caches file_info, falls back t
   assert.equal(requests[1].path, "/v2/users/user-open-1/files");
   assert.equal(requests[1].body.file_type, 1);
   assert.equal(requests[1].body.srv_send_msg, false);
-  assert.equal(requests[1].body.url, "https://amavey.com/stickers/smirk.png");
+  assert.equal(requests[1].body.url, "https://amavey.com/stickers/mamo_hello.png");
   assert.equal(requests[2].path, "/v2/users/user-open-1/messages");
   assert.equal(requests[2].body.msg_type, 7);
-  assert.equal(requests[2].body.media.file_info, "FI_SMIRK_1");
+  assert.equal(requests[2].body.media.file_info, "FI_MAMO_HELLO_1");
   assert.equal(requests[2].body.msg_seq, 2);
 
   // Second turn reuses cached file_info without calling /files again.
   requests.length = 0;
-  const second = await sendQQReply(msg, "又被抓到了。", "smirk", {
+  const second = await sendQQReply(msg, "又被抓到了。", "mamo_hello", {
     fetchImpl: fakeFetch,
     token: "test-token",
     siteUrl: "https://amavey.com",
@@ -310,15 +362,15 @@ test("QQ bot sends rich-media sticker after text, caches file_info, falls back t
     const body = JSON.parse(String(init?.body));
     requests.push({ path: url.pathname, body });
     if (url.pathname.endsWith("/files")) {
-      return Response.json({ file_info: "FI_SMIRK_REFRESHED", ttl: 300 });
+      return Response.json({ file_info: "FI_MAMO_HELLO_REFRESHED", ttl: 300 });
     }
-    if (body.msg_type === 7 && body.media?.file_info === "FI_SMIRK_1" && !staleRejected) {
+    if (body.msg_type === 7 && body.media?.file_info === "FI_MAMO_HELLO_1" && !staleRejected) {
       staleRejected = true;
       return Response.json({ message: "expired file_info" }, { status: 400 });
     }
     return Response.json({ id: "sent-ok" });
   };
-  const refreshed = await sendQQReply(msg, "缓存过期也能自愈。", "smirk", {
+  const refreshed = await sendQQReply(msg, "缓存过期也能自愈。", "mamo_hello", {
     fetchImpl: staleCacheFetch,
     token: "test-token",
     siteUrl: "https://amavey.com",
@@ -326,7 +378,7 @@ test("QQ bot sends rich-media sticker after text, caches file_info, falls back t
   assert.deepEqual(refreshed, { textChunks: 1, stickerSent: true });
   assert.equal(staleRejected, true);
   assert.equal(requests.filter((r) => r.path.endsWith("/files")).length, 1);
-  assert.equal(requests.at(-1)?.body.media?.file_info, "FI_SMIRK_REFRESHED");
+  assert.equal(requests.at(-1)?.body.media?.file_info, "FI_MAMO_HELLO_REFRESHED");
 
   // Fallback to base64 file_data when URL upload fails.
   clearQQStickerMediaCache();
@@ -343,16 +395,16 @@ test("QQ bot sends rich-media sticker after text, caches file_info, falls back t
     }
     return Response.json({ id: "sent-ok" });
   };
-  const third = await sendQQReply(msg, "试试发图。", "laugh", {
+  const third = await sendQQReply(msg, "试试发图。", "mamo_cheer", {
     fetchImpl: fallbackFetch,
     token: "test-token",
     siteUrl: "https://amavey.com",
     readBase64: () => "iVBORw0KGgo=",
   });
   assert.deepEqual(third, { textChunks: 1, stickerSent: true });
-  assert.equal(requests[1].body.url, "https://amavey.com/stickers/laugh.png");
+  assert.equal(requests[1].body.url, "https://amavey.com/stickers/mamo_cheer.png");
   assert.equal(requests[2].body.file_data, "iVBORw0KGgo=");
-  assert.equal(requests[2].body.file_name, "laugh.png");
+  assert.equal(requests[2].body.file_name, "mamo_cheer.png");
 
   // Graceful degradation when sticker media upload fails after text succeeded.
   clearQQStickerMediaCache();
@@ -361,7 +413,7 @@ test("QQ bot sends rich-media sticker after text, caches file_info, falls back t
     if (url.pathname.endsWith("/files")) return Response.json({ message: "quota" }, { status: 500 });
     return Response.json({ id: "sent-text" });
   };
-  const degraded = await sendQQReply(msg, "正文照常发出去。", "hug", {
+  const degraded = await sendQQReply(msg, "正文照常发出去。", "mamo_pat", {
     fetchImpl: failingMediaFetch,
     token: "test-token",
     siteUrl: "",
@@ -400,10 +452,10 @@ test("Local /lab server serves manifest stickers safely and separates sticker ta
               }
               if (req.stream) {
                 return (async function* () {
-                  yield { choices: [{ delta: { content: "被你看穿了 😌\n[sticker:smirk]" }, finish_reason: "stop" }] };
+                  yield { choices: [{ delta: { content: "被你看穿了 😌\n[sticker:mamo_hello]" }, finish_reason: "stop" }] };
                 })();
               }
-              return { choices: [{ message: { content: "被你看穿了 😌\n[sticker:smirk]" }, finish_reason: "stop" }] };
+              return { choices: [{ message: { content: "被你看穿了 😌\n[sticker:mamo_hello]" }, finish_reason: "stop" }] };
             },
           },
         },
@@ -419,11 +471,21 @@ test("Local /lab server serves manifest stickers safely and separates sticker ta
 
   const configRes = await fetch(`${base}/config`);
   const cfg = await configRes.json() as any;
-  assert.equal(cfg.stickers.smirk.url, "/stickers/smirk.png");
+  assert.equal(cfg.stickers.mamo_hello.url, "/stickers/mamo_hello.png");
+  assert.equal(cfg.stickers.smirk, undefined);
+  assert.deepEqual(cfg.emoji, CHAT_EMOJI);
+  assert.equal(cfg.mamo.length, MAMO_STICKERS.length);
+  for (const item of cfg.mamo) {
+    assert.equal(readUserMessage(item.caption).sticker?.id, item.id);
+    assert.equal((await fetch(base + cfg.stickers[item.id].url)).status, 200);
+  }
 
-  const validImg = await fetch(`${base}/stickers/smirk.png`);
+  const validImg = await fetch(`${base}/stickers/mamo_hello.png`);
   assert.equal(validImg.status, 200);
   assert.equal(validImg.headers.get("content-type"), "image/png");
+
+  const removedImg = await fetch(`${base}/stickers/smirk.png`);
+  assert.equal(removedImg.status, 404);
 
   const badImg = await fetch(`${base}/stickers/nonexistent.png`);
   assert.equal(badImg.status, 404);
@@ -451,9 +513,9 @@ test("Local /lab server serves manifest stickers safely and separates sticker ta
   assert.equal(sendRes.status, 200);
   const lines = (await sendRes.text()).trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(lines[0].reply, "被你看穿了 😌");
-  assert.equal(lines[0].sticker, "smirk");
+  assert.equal(lines[0].sticker, "mamo_hello");
   const finalTurn = lines.at(-1).data.turns.at(-1);
   assert.equal(finalTurn.reply, "被你看穿了 😌");
-  assert.equal(finalTurn.sticker, "smirk");
+  assert.equal(finalTurn.sticker, "mamo_hello");
   assert.equal(extractedReply, "被你看穿了 😌", "memory extractor must receive clean reply without sticker tag");
 });

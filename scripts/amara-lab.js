@@ -104,6 +104,8 @@ function switchTab(next) {
 }
 function lock(value) {
   busy = value;
+  if (busy) showExpressions(false);
+  $("pickExpression").disabled = $("removeSticker").disabled = value;
   $("parts").disabled = $("inspect").disabled = $("advance").disabled = value;
   for (const node of document.querySelectorAll("#writeNarrative,#writeMonologue,#new,#retry,#send,#edit,#cancelEdit,#save,#versions button,#enable,#entries button,#reset,#quickTune,#suggest button,#fields textarea,#fields select")) {
     node.disabled = value;
@@ -151,6 +153,7 @@ async function action(data, success) {
       comparison = null;
       selectedTurn = null;
       message.value = "";
+      pickMamo(null);
       resize();
     }
     if (!state.enabled || !state.active.some(item => item.id === pinned)) pinned = null;
@@ -168,7 +171,7 @@ async function action(data, success) {
 function stickerMeta(id) {
   return id && config?.stickers ? config.stickers[id] : null;
 }
-function appendSticker(parent, sticker) {
+function appendSticker(parent, sticker, mine = false) {
   const meta = stickerMeta(sticker);
   if (!meta) return;
   const img = add(parent, "img", undefined, "reply-sticker");
@@ -179,7 +182,76 @@ function appendSticker(parent, sticker) {
   img.loading = "lazy";
   img.decoding = "async";
   img.draggable = false;
-  img.dataset.replySticker = sticker;
+  if (mine) {
+    img.classList.add("mine-sticker");
+    img.dataset.userSticker = sticker;
+  } else img.dataset.replySticker = sticker;
+}
+let selectedMamo = null;
+function draftText() {
+  return [message.value.trim(), selectedMamo?.caption].filter(Boolean).join("\n");
+}
+function showMine(parent, text) {
+  const last = text.slice(text.lastIndexOf("\n") + 1);
+  const item = config.mamo.find(m => m.caption === last);
+  if (!item) return add(parent, "p", text, "mine");
+  const body = text.slice(0, -last.length).trimEnd();
+  if (body) add(parent, "p", body, "mine");
+  appendSticker(parent, item.id, true);
+}
+function showExpressions(open) {
+  $("expressions").hidden = !open;
+  $("pickExpression").setAttribute("aria-expanded", String(open));
+}
+function pickMamo(item) {
+  selectedMamo = item;
+  const preview = $("removeSticker");
+  preview.hidden = !item;
+  preview.replaceChildren();
+  if (item) {
+    const meta = stickerMeta(item.id);
+    const image = add(preview, "img");
+    image.src = meta.url;
+    image.alt = "";
+    preview.append("Mamo · " + meta.label.zh + "　×");
+  }
+  $("rehearsal").hidden = true;
+  showExpressions(false);
+}
+function setupExpressions() {
+  const toggle = $("pickExpression");
+  toggle.onclick = () => {
+    showExpressions($("expressions").hidden);
+    if (!$("expressions").hidden) $("expressions").querySelector("button")?.focus({ preventScroll: true });
+  };
+  $("removeSticker").onclick = () => pickMamo(null);
+  for (const item of config.mamo) {
+    const node = button($("mamoOptions"), "", () => { pickMamo(item); toggle.focus(); });
+    const img = add(node, "img");
+    const meta = stickerMeta(item.id);
+    img.src = meta.url;
+    img.alt = node.title = "Mamo · " + meta.label.zh;
+  }
+  for (const emoji of config.emoji) {
+    button($("emojiOptions"), emoji, event => {
+      const { selectionStart: start, selectionEnd: end } = message;
+      if (message.value.length - (end - start) + emoji.length > message.maxLength) return toast("剩余字数不足");
+      message.setRangeText(emoji, start, end, "end");
+      message.dispatchEvent(new Event("input"));
+      if (event.detail && matchMedia("(pointer: fine)").matches) message.focus({ preventScroll: true });
+    });
+  }
+  const outside = e => {
+    if (e.type === "focusin" && e.target === message) return;
+    if (!toggle.contains(e.target) && !$("expressions").contains(e.target)) showExpressions(false);
+  };
+  document.addEventListener("pointerdown", outside);
+  document.addEventListener("focusin", outside);
+  document.addEventListener("keydown", e => {
+    if ($("expressions").hidden) return;
+    if (e.key === "Escape") { showExpressions(false); toggle.focus(); }
+    else if (e.target === message) showExpressions(false);
+  });
 }
 function fillReply(node, text, cue) {
   node.replaceChildren();
@@ -209,7 +281,7 @@ function renderChat(pending, retry = false) {
   chat.replaceChildren();
   for (const turn of (retry ? turns.slice(0,-1) : turns)) {
     const box = add(chat, "article", undefined, "exchange");
-    add(box, "p", turn.user, "mine");
+    showMine(box, turn.user);
     showReply(box, turn.reply, turn.cue, false, turn.sticker);
     const changes = turn.skipped ? "记忆整理失败" : turn.changes.length ? turn.changes.length + " 处变化" : "查看本轮";
     const version = turn.mode === "safety" ? "安全优先" : "v" + turn.version;
@@ -227,7 +299,7 @@ function renderChat(pending, retry = false) {
     }
   }
   if (pending) {
-    add(chat, "p", pending, "mine");
+    showMine(chat, pending);
     showReply(chat, "正在回复…", undefined, true);
     button(chat, "取消发送", () => requestController?.abort(), "meta").id = "stopSending";
   }
@@ -669,8 +741,9 @@ async function send(retry = false) {
   if (!state || busy) return;
   $("rehearsal").hidden = true;
   const last = current().at(-1);
-  const user = retry ? last?.user : message.value.trim();
+  const user = retry ? last?.user : draftText();
   if (!user) return message.focus();
+  if (user.length > message.maxLength) return notice("消息太长，请缩短文字或移除贴纸。");
   if (!config.configured && !key.value.trim()) {
     connecting(true);
     return notice("先在这里填写 DeepSeek API Key，消息会留在输入框。");
@@ -685,7 +758,8 @@ async function send(retry = false) {
   requestController = new AbortController();
   renderChat(user, retry);
   const draft = message.value;
-  if (!retry) { message.value = ""; resize(); }
+  const sticker = selectedMamo;
+  if (!retry) { message.value = ""; pickMamo(null); resize(); }
   try {
     state = await post({
       action:"send", key:key.value.trim(), message:user, retry,
@@ -709,6 +783,7 @@ async function send(retry = false) {
     notice(describe(err));
     if (/密钥|API Key/.test(err.message)) connecting(true);
     message.value = draft;
+    pickMamo(sticker);
     resize();
     renderChat();
   } finally {
@@ -821,7 +896,7 @@ $("save").onclick = async () => {
 };
 $("enable").onchange = () => action({action:"enable",enabled:$("enable").checked});
 $("new").onclick = async () => {
-  if (message.value.trim() && !confirm("新开一段对话会清空输入框，继续吗？")) return;
+  if (draftText() && !confirm("新开一段对话会清空输入框，继续吗？")) return;
   pinned = null;
   if (await action({action:"new"}, "已打开新对话，历史仍保存在本机")) message.focus();
 };
@@ -839,13 +914,14 @@ $("send").onclick = () => send();
 $("retry").onclick = () => send(true);
 async function inspect() {
   if (!state || busy) return;
-  if (!message.value.trim()) { message.focus(); return notice("输入一句话就能预演，无需密钥。"); }
+  if (!draftText()) { message.focus(); return notice("输入一句话就能预演，无需密钥。"); }
+  if (draftText().length > message.maxLength) return notice("消息太长，请缩短文字或移除贴纸。");
   if (editing) return toast("先保存或取消正在编辑的人格。");
   notice();
   lock(true);
   try {
     const offset = $("advance").value;
-    const data = await post({ action:"inspect", message:message.value.trim(), pinned,
+    const data = await post({ action:"inspect", message:draftText(), pinned,
       ...(offset.endsWith("h") ? { hours:parseInt(offset, 10) } : { days:Number(offset) }) });
     const { action:choice, cause } = data.decision ?? {};
     const result = $("previewResult");
@@ -896,6 +972,7 @@ lock(true);
 Promise.all([fetch("/config").then(r => r.json()),post({action:"read"})]).then(([settings,data]) => {
   state = data;
   config = settings;
+  setupExpressions();
   const flashLabel = config.model === "deepseek-flash" ? "DeepSeek Flash" : config.model;
   const proLabel = config.expressionModel === "deepseek-v4-pro" ? "DeepSeek Pro" : config.expressionModel;
   $("provider").textContent = proLabel ? `${flashLabel} ×5 → ${proLabel}` : flashLabel;
