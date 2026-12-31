@@ -10,6 +10,7 @@ import { classifyWithModel, contentSafetyMessage, contentSafetyUnavailableMessag
 import { createLab, LabError, labFile, localProjects } from "./amara-lab";
 import { dirname, join } from "node:path";
 import { startInnerClock } from "../lib/amara-inner";
+import { getAmaraStickerByFile, stickerClientCatalog } from "../lib/amara-stickers";
 
 const HOST = "127.0.0.1";
 const DEEPSEEK = "https://api.deepseek.com";
@@ -61,7 +62,27 @@ export function previewServer(defaultKey = "", createClient = clientForKey, save
     if (req.headers.host !== host) return fail(403, "仅允许本机访问");
     try {
       if (req.method === "GET") {
-        if (req.url === "/config") return send(200, { model, expressionModel, configured: !!defaultKey, limit: HISTORY_TURNS, lab: 1 });
+        if (req.url === "/config") {
+          return send(200, {
+            model,
+            expressionModel,
+            configured: !!defaultKey,
+            limit: HISTORY_TURNS,
+            lab: 1,
+            stickers: stickerClientCatalog(),
+          });
+        }
+        if (req.url?.startsWith("/stickers/")) {
+          const fileName = req.url.slice("/stickers/".length).split("?")[0];
+          const sticker = getAmaraStickerByFile(fileName);
+          if (!sticker) return fail(404, "表情不存在");
+          const ext = sticker.file.split(".").pop()?.toLowerCase();
+          const mime = ext === "webp" ? "image/webp" : ext === "gif" ? "image/gif" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "image/png";
+          res.setHeader("Content-Type", mime);
+          res.setHeader("Cache-Control", "public, max-age=3600");
+          res.end(readFileSync(join("public", "stickers", sticker.file)));
+          return;
+        }
         const asset = req.url === "/" ? ["text/html", "scripts/try-amara.html"]
           : req.url === "/lab" || req.url === "/lab/" ? ["text/html", "scripts/amara-lab.html"]
           : req.url === "/lab.js" ? ["text/javascript", "scripts/amara-lab.js"]
@@ -83,9 +104,9 @@ export function previewServer(defaultKey = "", createClient = clientForKey, save
         // Let the user read a reviewed answer while the memory index is being
         // extracted. Only the final event acknowledges a durable turn.
         const stream = req.headers.accept === "application/x-ndjson";
-        const data = await lab(input, controller.signal, stream ? (reply, cue) => {
+        const data = await lab(input, controller.signal, stream ? (reply, cue, sticker) => {
           res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
-          res.write(JSON.stringify({ reply, cue }) + "\n");
+          res.write(JSON.stringify({ reply, cue, ...(sticker ? { sticker } : {}) }) + "\n");
         } : undefined);
         if (res.headersSent) { res.end(JSON.stringify({ data }) + "\n"); return; }
         return send(200, data);

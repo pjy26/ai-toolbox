@@ -3,7 +3,7 @@ import { getAuthUser } from "@/lib/auth";
 import { ensureWebChatSession, webChatSessionId } from "@/lib/chat-session";
 import { createRouteHandlerClient } from "@/lib/supabase-server";
 import { createServerAdminClient } from "@/lib/supabase";
-import { readReplyCues } from "@/lib/reply-cue-store";
+import { readReplyMeta } from "@/lib/reply-cue-store";
 import { decodeThreadCursor, encodeThreadCursor, normalizeThreadLimit } from "@/lib/thread-cursor";
 
 export const dynamic = "force-dynamic";
@@ -51,15 +51,23 @@ export async function GET(req: Request) {
     const rows = result.data.slice(0, limit).reverse();
     // A current message joined to the owned session proves the session already exists.
     // Only an empty first page needs the idempotent insert before the first send.
-    const [cues, previous] = await Promise.all([
-      readReplyCues(admin, user.id, companion.id,
+    const [meta, previous] = await Promise.all([
+      readReplyMeta(admin, user.id, companion.id,
         rows.filter(row => row.role === "assistant").map(row => row.id)),
       !archive && result.data.length <= limit ? page(true).limit(1) : null,
       !raw && rows.length === 0 ? ensureWebChatSession(admin, user.id, companion.id) : null,
     ]);
-    const messages = rows.map(({ id, role, content, created_at }) => ({
-      id, role, content, created_at, cue: role === "assistant" ? cues.get(id) : undefined,
-    }));
+    const messages = rows.map(({ id, role, content, created_at }) => {
+      const turnMeta = role === "assistant" ? meta.get(id) : undefined;
+      return {
+        id,
+        role,
+        content,
+        created_at,
+        cue: turnMeta?.cue,
+        ...(turnMeta?.sticker ? { sticker: turnMeta.sticker } : {}),
+      };
+    });
     let next: string | null = null;
     if (result.data.length > limit) {
       next = (archive ? "archive:" : "") + encodeThreadCursor(messages[0]);

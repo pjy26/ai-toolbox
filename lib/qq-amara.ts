@@ -3,9 +3,12 @@ import { createServerAdminClient } from "@/lib/supabase";
 import { getActiveCompanionId } from "@/lib/companions";
 import { runCompanionTurn } from "@/lib/companion-turn";
 import { readChatReply } from "@/lib/chat-reply";
+import { subscribeOutreach } from "@/lib/chat-outreach-store";
 import {
   parseAllowedQQOpenIds,
+  qqOutreachKey,
   qqEventTurnId,
+  sendQQReply,
   sendQQText,
   type QQIncomingMessage,
 } from "@/lib/qq-bot";
@@ -28,6 +31,25 @@ async function resolveCompanionId(admin: any, userId: string): Promise<string | 
   return data?.id || null;
 }
 
+async function findLatestSessionId(
+  admin: any,
+  userId: string,
+  companionId: string,
+  baseTitle: string,
+): Promise<string | null> {
+  const { data, error } = await admin
+    .from("chat_sessions")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("companion_id", companionId)
+    .like("title", `${baseTitle}*`)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error("Could not load the QQ conversation");
+  return data?.id || null;
+}
+
 async function resolveSessionId(
   admin: any,
   userId: string,
@@ -36,17 +58,8 @@ async function resolveSessionId(
   forceNew = false,
 ): Promise<string> {
   if (!forceNew) {
-    const { data, error } = await admin
-      .from("chat_sessions")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("companion_id", companionId)
-      .like("title", `${baseTitle}*`)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) throw new Error("Could not load the QQ conversation");
-    if (data?.id) return data.id;
+    const existing = await findLatestSessionId(admin, userId, companionId, baseTitle);
+    if (existing) return existing;
   }
   const title = forceNew ? `${baseTitle} · ${Date.now()}` : baseTitle;
   const { data, error } = await admin
@@ -67,7 +80,7 @@ async function sendConversationError(message: QQIncomingMessage, response: Respo
     status: response.status,
     code: body?.code,
   });
-  const text = body?.code === "CONTENT_REVIEW_REQUIRED" && typeof body?.error === "string"
+  const text = (body?.code === "CONTENT_REVIEW_REQUIRED" || body?.code === "OUTREACH_OPT_OUT_FAILED") && typeof body?.error === "string"
     ? body.error
     : "我这次没能顺利回应你，稍后再发一次好吗？";
   await sendQQText(message, text);
@@ -100,14 +113,42 @@ export async function handleQQAmaraMessage(message: QQIncomingMessage): Promise<
     return;
   }
   const baseTitle = sessionBaseTitle(message);
+  const command = /^\/proactive\s+(on|off)$/i.exec(message.content);
+  if (command) {
+    if (message.kind !== "c2c") {
+      await sendQQText(message, "主动消息只在私聊里开启和接收。");
+      return;
+    }
+    const enable = command[1].toLowerCase() === "on";
+    try {
+      const session = await resolveSessionId(admin, userId, companionId, baseTitle);
+      await subscribeOutreach(admin, session, enable, qqOutreachKey(message.authorOpenId));
+    } catch {
+      await sendQQText(message, "这次设置没保存成功，请稍后再试。");
+      return;
+    }
+    await sendQQText(message, enable
+      ? "已开启这段私聊的主动消息。安静一天后，我偶尔会在白天留句话。没接话就不再发。发 /proactive off 可关闭。"
+      : "已关闭这段私聊的主动消息。");
+    return;
+  }
 
   if (message.content.toLowerCase() === "/new") {
+    if (message.kind === "c2c") {
+      try {
+        const previous = await findLatestSessionId(admin, userId, companionId, baseTitle);
+        if (previous) await subscribeOutreach(admin, previous, false);
+      } catch {
+        await sendQQText(message, "未能确认原对话的主动消息已关闭，暂未开始新对话。请稍后重试 /new。");
+        return;
+      }
+    }
     await resolveSessionId(admin, userId, companionId, baseTitle, true);
     await sendQQText(message, "已开始新对话。");
     return;
   }
   if (message.content.toLowerCase() === "/help") {
-    await sendQQText(message, "直接发消息就能继续聊。\n/new：开始新对话\n/whoami：查看用于授权的 OpenID\n/help：查看这些指令");
+    await sendQQText(message, "直接发消息就能继续聊。\n/new 开始新对话\n/proactive on 允许我偶尔在这段私聊里主动留言\n/proactive off 关闭主动留言\n/whoami 查看用于授权的 OpenID\n/help 查看这些指令");
     return;
   }
   if (!message.content) {
@@ -137,6 +178,6 @@ export async function handleQQAmaraMessage(message: QQIncomingMessage): Promise<
     await sendConversationError(message, response);
     return;
   }
-  const { reply, cue } = await readChatReply(response, "QQ reply unavailable");
-  await sendQQText(message, cue ? cue + reply : reply);
+  const { reply, cue, sticker } = await readChatReply(response, "QQ reply unavailable");
+  await sendQQReply(message, cue ? cue + reply : reply, sticker);
 }

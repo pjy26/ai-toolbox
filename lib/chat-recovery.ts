@@ -3,6 +3,7 @@ import { readChatReply } from "./chat-reply";
 export interface RecoveredReply {
   reply: string;
   cue?: string;
+  sticker?: string;
   sessionId: string | null;
   userMessageId?: string;
   replyId?: string;
@@ -72,12 +73,13 @@ export async function recoverPersistedReply({
     }
 
     if (isCancelled() || !response.ok || !response.body) return null;
-    const { reply, cue } = await readChatReply(response, networkError);
+    const { reply, cue, sticker } = await readChatReply(response, networkError);
     if (isCancelled() || !reply.trim()) return null;
 
     return {
       reply,
       cue,
+      ...(sticker ? { sticker } : {}),
       sessionId: response.headers.get("x-session-id"),
       userMessageId: response.headers.get("x-user-message-id") || undefined,
       replyId: response.headers.get("x-reply-message-id") || undefined,

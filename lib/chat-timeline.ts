@@ -6,6 +6,7 @@ export type ChatTimelineMessage = {
   role: "user" | "assistant";
   content: string;
   cue?: string;
+  sticker?: string;
   created_at?: string;
   animate?: boolean;
   archived?: boolean;

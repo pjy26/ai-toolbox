@@ -19,10 +19,10 @@ const KNOWN_MODEL_ERROR_CODES = new Set([
 interface CompanionStreamOptions {
   locale: "en" | "zh";
   requestId: string;
-  generate: () => Promise<Pick<CompanionGenerationResult, "text">>;
+  generate: () => Promise<Pick<CompanionGenerationResult, "text"> & { sticker?: string }>;
   review: (text: string) => Promise<ContentReview>;
   generateCue?: (text: string, signal: AbortSignal) => Promise<string | undefined>;
-  onPersist: (text: string, cue?: string) => Promise<void | { cue?: string }>;
+  onPersist: (text: string, cue?: string, sticker?: string) => Promise<void | { cue?: string; sticker?: string }>;
   onError?: (reason: string) => Promise<void>;
   heartbeatIntervalMs?: number;
 }
@@ -102,7 +102,7 @@ export function createCompanionStream({
 
       let phase: "generate" | "review" | "persist" = "generate";
       try {
-        const { text: assistantFull } = await generate();
+        const { text: assistantFull, sticker: generatedSticker } = await generate();
         if (!assistantFull.trim()) {
           await onError?.("EMPTY_MODEL_RESPONSE");
           send({
@@ -139,12 +139,14 @@ export function createCompanionStream({
 
         const generatedCue = await cuePromise;
         phase = "persist";
-        const saved = await onPersist(assistantFull, generatedCue);
+        const saved = await onPersist(assistantFull, generatedCue, generatedSticker);
         const finalCue = saved && "cue" in saved ? saved.cue : generatedCue;
+        const finalSticker = saved && "sticker" in saved ? saved.sticker : generatedSticker;
         stopHeartbeat();
         for (let offset = 0; offset < assistantFull.length; offset += 24) {
           if (!send({
             cue: offset === 0 ? finalCue : undefined,
+            ...(offset === 0 && finalSticker ? { sticker: finalSticker } : {}),
             choices: [{ delta: { content: assistantFull.slice(offset, offset + 24) } }],
           })) break;
         }

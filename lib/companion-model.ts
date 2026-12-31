@@ -192,12 +192,30 @@ export async function generateCompanionText({
   const runAttempt = async (opts: {
     forceDisableThinking?: boolean;
     stripExtendedParams?: boolean;
+    foldLeadingAssistant?: boolean;
   } = {}): Promise<AttemptResult> => {
     attempts += 1;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let requestMessages = messages;
+    if (
+      opts.foldLeadingAssistant &&
+      messages.length >= 3 &&
+      messages[0]?.role === "system" &&
+      typeof messages[0].content === "string" &&
+      messages[1]?.role === "assistant" &&
+      typeof messages[1].content === "string"
+    ) {
+      requestMessages = [
+        {
+          ...messages[0],
+          content: messages[0].content + "\n" + JSON.stringify({ 我此前主动留过的消息: messages[1].content }),
+        },
+        ...messages.slice(2),
+      ];
+    }
     const request: Record<string, unknown> = {
       model: effectiveModel,
-      messages,
+      messages: requestMessages,
       max_tokens: opts.forceDisableThinking ? Math.min(effectiveMaxTokens, 1000) : effectiveMaxTokens,
     };
     if (!opts.stripExtendedParams) {
@@ -284,7 +302,7 @@ export async function generateCompanionText({
         status,
       });
       fallbackUsed = true;
-      attempt = await runAttempt({ stripExtendedParams: true });
+      attempt = await runAttempt({ stripExtendedParams: true, foldLeadingAssistant: true });
     }
 
     if (!attempt.text.trim() && !fallbackUsed) {

@@ -4,6 +4,7 @@ import { withGenerationGuard } from "@/lib/generation-guard";
 import { createServerAdminClient } from "@/lib/supabase";
 import { normalizeConversationLocale } from "@/lib/conversation-context";
 import { loadSessionHistory } from "@/lib/companion-context";
+import { requestOutreachOff, subscribeOutreach } from "@/lib/chat-outreach-store";
 import { voiceCompanion, voiceJobContext } from "@/lib/voice-store";
 import { prepareCompanionVoice, processVoiceJob, saveCompanionVoice } from "@/lib/companion-voice";
 import { getExpressionBrainConfig, getThinkingModuleConfig } from "@/lib/amara-config";
@@ -18,7 +19,7 @@ import {
 import { createCompanionClient, generateCompanionText, getCompanionModel } from "@/lib/companion-model";
 import { createPromptDebugRecorder, isPromptDebugEnabled } from "@/lib/prompt-debug";
 import { createCompanionStream } from "@/lib/companion-stream";
-import { persistChatReply, readReplyCues } from "@/lib/reply-cue-store";
+import { persistChatReply, persistVoiceReply, readReplyMeta } from "@/lib/reply-cue-store";
 import { recordProductEvent } from "@/lib/product-events";
 import { isValidTimeZone, resolveEffectiveTimeZone } from "@/lib/timezone";
 
@@ -176,8 +177,13 @@ export async function runCompanionTurn({
       ...(ephemeralMode ? { "x-ephemeral-turn": "1" } : {}),
     };
     if (turn.state === "complete") {
-      const cues = await readReplyCues(admin, userId, companion_id, [turn.reply_id]);
-      const chunk = JSON.stringify({ cue: cues.get(turn.reply_id), choices: [{ delta: { content: turn.reply } }] });
+      const meta = await readReplyMeta(admin, userId, companion_id, [turn.reply_id]);
+      const turnMeta = meta.get(turn.reply_id);
+      const chunk = JSON.stringify({
+        cue: turnMeta?.cue,
+        ...(turnMeta?.sticker ? { sticker: turnMeta.sticker } : {}),
+        choices: [{ delta: { content: turn.reply } }],
+      });
       return new Response("data: " + chunk + "\n\ndata: [DONE]\n\n", {
         headers: { ...headers, "x-reply-message-id": turn.reply_id },
       });
@@ -192,13 +198,28 @@ export async function runCompanionTurn({
         .is("assistant_message_id", null);
     }
 
+    // Don't let the model acknowledge an opt-out that wasn't saved.
+    if (!ephemeralMode && requestOutreachOff(message)) {
+      try {
+        await subscribeOutreach(admin, sessionId, false);
+      } catch {
+        await releaseTurn();
+        return NextResponse.json({
+          code: "OUTREACH_OPT_OUT_FAILED",
+          error: locale === "zh"
+            ? "未能确认主动消息已关闭，请稍后重试。"
+            : "Couldn't confirm that proactive messages are off. Please try again.",
+        }, { status: 503 });
+      }
+    }
+
     try {
       const scope = { userId, companionId: companion.data.id, sessionId, turnId, messageId: turn.message_id };
-      const history = await loadSessionHistory(admin, { ...scope, lease, ephemeral: ephemeralMode, legacy });
+      const history = await loadSessionHistory(admin, { ...scope, lease, ephemeral: ephemeralMode, legacy, includeOutreach: true });
       const durable = companion.data.voice_memory_version >= 2;
       const voice = await prepareCompanionVoice(admin, scope, {
         durable,
-        history, message, locale, ephemeral: ephemeralMode, liveState: companion.data.live_state,
+        history, message, locale, timezone, ephemeral: ephemeralMode, liveState: companion.data.live_state,
         webDb: channel === "web" ? supabase : undefined,
         enabled: !legacy && !tzRes.error && tzRes.data?.memory_enabled !== false,
       });
@@ -214,7 +235,7 @@ export async function runCompanionTurn({
           model: exprCfg.model, messages: voice.messages,
           meta: {
             locale,
-            history_messages: history.length,
+            history_messages: voice.activeHistory.length,
             memory_enabled: !!voice.memory,
             analysis_model: thinkingCfg.model,
             expression_model: exprCfg.model,
@@ -266,7 +287,12 @@ export async function runCompanionTurn({
               signal,
             });
             promptDebug.recordAttempt({ kind: "primary", temperature: null, result });
-            return result;
+            const parsed = voice.parseSticker(result.text);
+            if (parsed.sticker) {
+              voice.turn.sticker = parsed.sticker;
+              promptDebug.setMeta({ sticker: parsed.sticker });
+            }
+            return { text: parsed.text, sticker: parsed.sticker };
           } catch (error) {
             promptDebug.recordAttempt({ kind: "primary", temperature: null, error });
             throw error;
@@ -289,15 +315,19 @@ export async function runCompanionTurn({
             details: { reason },
           });
         },
-        onPersist: async (assistantFull, cue) => {
+        onPersist: async (assistantFull, cue, sticker) => {
           if (durable && voice.memory) {
-            const {error} = await admin.rpc("finish_voice_turn", {
-              p_id:turnId, p_lease:lease, p_reply:assistantFull, p_cue:cue || null,
-              p_context:voiceJobContext(voice.turn,assistantFull,history),
-            });
-            if (error) throw Error("Reply persistence failed");
+            await persistVoiceReply(
+              admin,
+              turnId,
+              lease,
+              assistantFull,
+              voiceJobContext(voice.turn, assistantFull, voice.activeHistory),
+              cue,
+              sticker,
+            );
           } else {
-            await persistChatReply(admin, turnId, lease, assistantFull, cue);
+            await persistChatReply(admin, turnId, lease, assistantFull, cue, sticker);
           }
           persistedReply = assistantFull;
           await supabase.from("companions").update({ last_active_at: new Date().toISOString() })
@@ -307,7 +337,7 @@ export async function runCompanionTurn({
             locale,
           });
           await promptDebug.finish("completed", assistantFull);
-          return { cue };
+          return { cue, ...(sticker ? { sticker } : {}) };
         },
       });
 

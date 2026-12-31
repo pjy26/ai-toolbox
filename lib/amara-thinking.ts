@@ -5,6 +5,7 @@ import type { Entry, Profile } from "./amara-lab";
 import { asksMemory } from "./amara-recall";
 import { spoken } from "./amara-questions";
 import { HISTORY_TURNS, type ChatMessage } from "./companion-context";
+import { memoryLocalDate, type ConversationClock } from "./conversation-time";
 import { checkExternalOutputGuardrail, isAcuteCrisisMessage } from "./safety-policy";
 
 export type ThinkingModuleId = "memory" | "psychology" | "emotion" | "persona" | "association";
@@ -90,6 +91,7 @@ export interface RunThinkingModulesInput extends Omit<ThinkingPlanInput, "candid
   profile: Profile;
   /** Only the records already selected for Pro, in their original order. */
   candidateMemories: readonly Entry[];
+  clock?: ConversationClock;
   inner?: InnerState;
 }
 
@@ -401,11 +403,12 @@ function sharedContext(input: RunThinkingModulesInput) {
   const { anchor, identity, temperament, values, interests, closeness, voice, notes } = input.profile;
   return JSON.stringify({
     amara_persona: { anchor, identity, temperament, values, interests, closeness, voice, notes },
+    ...(input.clock && { conversation_time: input.clock }),
     ...(remember && input.inner && { current_rhythm: { tone: input.inner.tone, mood: input.inner.mood } }),
     memories: remember ? input.candidateMemories.map((e, index) => ({
       ref: index + 1, kind: e.kind, speaker: e.speaker ?? "amara",
       ...(e.note ? { source: e.note } : { topic: e.topic }),
-      ...(e.at && { date: e.at.slice(0, 10) }),
+      ...(e.at && { date: memoryLocalDate(e.at,input.clock?.时区) }),
       content: e.quote,
       ...(e.kind === "view" && e.reason && { revised_because: e.reason, by: e.by }),
     })) : [],

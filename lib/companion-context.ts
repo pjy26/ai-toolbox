@@ -1,4 +1,5 @@
 import { CHAT_PERSONA } from "./chat-persona";
+import { latestOutreach, withOutreach } from "./chat-outreach-store";
 import {
   buildActiveSafetyTurnDirective,
   buildIndependentSafetyGuardPrompt,
@@ -8,7 +9,7 @@ import {
   resolveCrisisState,
 } from "./safety-policy";
 
-export type ChatMessage = { role: "user" | "assistant"; content: string; created_at?: string; id?: string; cue?: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string; created_at?: string; id?: string; cue?: string; proactive?: boolean };
 type SavedMessage = ChatMessage & { session_id: string };
 type TurnPair = { question: SavedMessage | null; answer: SavedMessage | null; reply_cue?: string | null };
 
@@ -24,6 +25,7 @@ export async function loadSessionHistory(admin: any, scope: {
   lease: string;
   ephemeral: boolean;
   legacy?: boolean;
+  includeOutreach?: boolean;
 }): Promise<ChatMessage[]> {
   const { userId, companionId, sessionId, turnId, lease, ephemeral } = scope;
   if (scope.legacy && ephemeral) throw Error("No private mode on legacy storage");
@@ -54,34 +56,38 @@ export async function loadSessionHistory(admin: any, scope: {
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(HISTORY_TURNS);
+  const delivery = scope.includeOutreach && !ephemeral && !scope.legacy
+    ? latestOutreach(admin, scope, turn.created_at) : null;
   let result = await pairs(true);
   // Rolling upgrades can still serve the same isolated history without cues.
   if (result.error?.code === "42703" || result.error?.code === "PGRST204") result = await pairs(false);
   const { data, error } = result;
   if (error || !Array.isArray(data)) throw Error("History unavailable");
 
-  return (data as TurnPair[]).reverse().flatMap(({ question, answer, reply_cue }) => {
+  const history = (data as TurnPair[]).reverse().flatMap(({ question, answer, reply_cue }) => {
     if (question?.session_id !== sessionId || answer?.session_id !== sessionId ||
         question.role !== "user" || answer.role !== "assistant" ||
         !question.content?.trim() || !answer.content?.trim()) return [];
     return [question, reply_cue ? { ...answer, cue: reply_cue } : answer];
   });
+  return withOutreach(history, await delivery);
 }
 
 type ContextInput = {
   message: string;
   history: ChatMessage[];
+  safetyHistory?: ChatMessage[];
   locale: "zh" | "en";
   now?: Date;
   /** Server-selected personality. The request body never supplies this. */
   persona?: () => string;
 };
 
-export function safetyDirective({ message, history, locale, now = new Date() }: ContextInput) {
+export function safetyDirective({ message, history, safetyHistory, locale, now = new Date() }: ContextInput) {
   const recent = history.slice(-HISTORY_TURNS * 2).filter(
     (item) => (item.role === "user" || item.role === "assistant") && item.content.trim(),
   );
-  const crisis = resolveCrisisState(message, recent, now);
+  const crisis = resolveCrisisState(message, safetyHistory ?? recent, now);
   const urgent = buildActiveSafetyTurnDirective({
     locale,
     crisisMode: crisis.active,

@@ -12,6 +12,7 @@ import { narrativeRequest, type RevisionStep } from "./amara-narrative";
 import { projectRequest } from "./amara-project-talk";
 import { readProjects } from "./amara-project-store";
 import { safetyDirective, type ChatMessage } from "./companion-context";
+import { conversationTime } from "./conversation-time";
 import { createCompanionClient, getCompanionModel } from "./companion-model";
 import { cosineSimilarity, embedTexts } from "./embedding";
 import { isMemoryEnabled } from "./user-settings";
@@ -244,6 +245,7 @@ async function resolveMemory(
   index: Index,
   history: ChatMessage[],
   includeTrail = false,
+  activityHistory = history,
 ): Promise<VoiceMemory> {
   const refs = index.refs.filter(p => p.session === scope.sessionId);
   const entries: Entry[] = [];
@@ -265,12 +267,15 @@ async function resolveMemory(
     }
   }
   // Reuse only decisions tied to visible messages in this isolated history.
-  const ids = history.filter(t => t.role === "user" && t.id).map(t => t.id).reverse();
+  const ids = activityHistory.filter(t => t.role === "user" && t.id).map(t => t.id).reverse();
   const focus = index.focus.filter(f => f.session === scope.sessionId && ids.includes(f.messageId));
   const usable = new Set(entries.map(e => e.id));
   const activity = (f?: Focus): Activity | undefined => f?.action && (!f.action.ref || usable.has(f.action.ref))
     ? { ...f.action, at: f.at } : undefined;
-  const last = focus.find(f => f.messageId === ids[0]);
+  // Keep prior stop/cooldown events even when their wording has aged out.
+  // Only a user message still in the active exchange may supply a topic.
+  const current = history.findLast(t => t.role === "user")?.id;
+  const last = current ? focus.find(f => f.messageId === current) : undefined;
   return {
     entries, focus: last?.used || [], previous: activity(last),
     events: focus.flatMap(f => activity(f) ?? []),
@@ -297,15 +302,18 @@ export function buildVoiceSemanticQuery(message: string, history: readonly ChatM
 export async function prepareCompanionVoice(db: any, scope: VoiceScope, options: {
   history: ChatMessage[]; message: string; locale: "zh" | "en"; enabled: boolean; ephemeral: boolean;
   liveState: unknown;
+  now?: Date;
+  timezone?: string;
   durable?: boolean;
   webDb?: any;
   embedBatch?: (texts: string[], timeoutMs?: number) => Promise<Array<number[] | null>>;
 }) {
-  const { history, message, locale, enabled, ephemeral, liveState, embedBatch = embedTexts } = options;
-  const now = new Date();
+  const { message, locale, enabled, ephemeral, liveState, embedBatch = embedTexts, now = new Date(), timezone } = options;
+  const timing = conversationTime(options.history, message, now, timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const { history } = timing;
   let memory: VoiceMemory | null = null;
   let projects;
-  if (enabled && !ephemeral && !safetyDirective({ history, message, locale, now }).urgent) {
+  if (enabled && !ephemeral && !safetyDirective({ history: options.history, message, locale, now }).urgent) {
     try {
       const listening = listeningMode(message, history, now.getTime());
       const holding = listening === "holding";
@@ -330,7 +338,7 @@ export async function prepareCompanionVoice(db: any, scope: VoiceScope, options:
           vector = await vectorPromise;
           index = await recallVoiceIndex(db,scope,message,vector);
         }
-        return resolveMemory(db, scope, index, history, wantsNarrativeDirect);
+        return resolveMemory(db, scope, index, history, wantsNarrativeDirect, options.history);
       };
       const [resolved, notes, precomputedVector] = await Promise.all([
         lookup().catch(() => null),
@@ -349,7 +357,7 @@ export async function prepareCompanionVoice(db: any, scope: VoiceScope, options:
       const wantsNarrative = !holding && !declined && Boolean(narrativeRequest(message, memory.previous));
       if (!holding && !declined && (projectRequest(message, memory.previous) || monologueRequest(message, memory.previous) || wantsNarrative)) {
         if (wantsNarrative && !wantsNarrativeDirect && resolved) {
-          const enriched = await resolveMemory(db, scope, index, history, true).catch(() => null);
+          const enriched = await resolveMemory(db, scope, index, history, true, options.history).catch(() => null);
           if (enriched) {
             const noteEntries = memory.entries.filter(e => e.note);
             memory = { ...enriched, entries: [...enriched.entries, ...noteEntries] };
@@ -389,7 +397,7 @@ export async function prepareCompanionVoice(db: any, scope: VoiceScope, options:
       console.warn("[companion voice] index unavailable for this turn");
     }
   }
-  return { ...prepareVoiceTurn({ history, user: message, memory, locale, now, seed: scope.messageId, projects }), memory };
+  return { ...prepareVoiceTurn({ history: options.history, timing, user: message, memory, locale, now, seed: scope.messageId, projects }), memory };
 }
 
 function makePointer(e: Entry, row: Source, session: string, old?: Pointer): Pointer | null {

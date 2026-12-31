@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "schedules": {
+    "amavey-chat-outreach": {
+      "schedule": "8,23,38,53 * * * *",
+      "path": "/api/jobs/outreach",
+      "requestMethod": "POST"
+    },
     "amara-projects": {
       "schedule": "*/15 * * * *",
       "path": "/api/jobs/projects",

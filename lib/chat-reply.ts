@@ -11,10 +11,13 @@ export async function readChatReply(
   response: Response,
   fallback: string,
   onChunk?: (delta: string, fullText: string) => void,
-): Promise<{ reply: string; cue?: string }> {
+): Promise<{ reply: string; cue?: string; sticker?: string }> {
   let text = "";
   let cue: string | undefined;
+  let sticker: string | undefined;
   let sawDone = false;
+
+  const result = () => (sticker ? { reply: text, cue, sticker } : { reply: text, cue });
 
   const parseLine = (line: string) => {
     if (!line.startsWith("data: ")) return;
@@ -28,6 +31,7 @@ export async function readChatReply(
     const delta = event.choices?.[0]?.delta?.content || "";
     if (delta) {
       if (!text && typeof event.cue === "string") cue = event.cue;
+      if (!text && typeof event.sticker === "string" && event.sticker) sticker = event.sticker;
       text += delta;
       onChunk?.(delta, text);
     }
@@ -47,14 +51,14 @@ export async function readChatReply(
         buffer = lines.pop() ?? "";
         for (const line of lines) {
           parseLine(line);
-          if (sawDone && text) return { reply: text, cue };
+          if (sawDone && text) return result();
         }
       }
       buffer += decoder.decode();
       if (buffer) {
         for (const line of buffer.split(/\r?\n/)) {
           parseLine(line);
-          if (sawDone && text) return { reply: text, cue };
+          if (sawDone && text) return result();
         }
       }
     } finally {
@@ -64,10 +68,10 @@ export async function readChatReply(
     const body = await response.text();
     for (const line of body.split(/\r?\n/)) {
       parseLine(line);
-      if (sawDone && text) return { reply: text, cue };
+      if (sawDone && text) return result();
     }
   }
 
-  if (sawDone && text) return { reply: text, cue };
+  if (sawDone && text) return result();
   throw Error(fallback);
 }

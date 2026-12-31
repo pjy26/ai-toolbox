@@ -10,8 +10,10 @@ import { LocaleToggle, useLocale } from "@/components/locale-provider";
 import { useMembership } from "@/components/membership-provider";
 import { readChatReply } from "@/lib/chat-reply";
 import { recoverPersistedReply } from "@/lib/chat-recovery";
+import { getAmaraSticker, stickerPublicPath } from "@/lib/amara-stickers";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
 import { AmaraSymbol } from "@/components/amara-brand";
+import { OutreachSwitch, useChatOutreach } from "@/components/chat-outreach";
 import { MembershipBenefits, plusBenefits } from "@/components/membership-benefits";
 import { formatUsd, isCheckoutPlanId, SUPPORT_EMAIL, type MembershipPlan } from "@/lib/membership-plans";
 import { openWaffoCheckout } from "@/lib/waffo-browser";
@@ -19,6 +21,7 @@ import { useCompanionSpace } from "@/components/companion-space";
 import { trackProductEvent } from "@/lib/product-events";
 import {
   buildChatTimeline,
+  appendUniqueMessage,
   isNearChatBottom,
   prependUniqueMessages,
   scrollTopAfterPrepend,
@@ -26,7 +29,7 @@ import {
 } from "@/lib/chat-timeline";
 
 type Message = ChatTimelineMessage;
-type StoredMessage = Pick<Message, "role" | "content" | "created_at" | "cue"> & { id: string };
+type StoredMessage = Pick<Message, "role" | "content" | "created_at" | "cue" | "sticker"> & { id: string };
 type PendingTurn = {
   fingerprint: string;
   id: string;
@@ -108,6 +111,16 @@ function ChatInner() {
   const activeSendAbortRef = useRef<AbortController | null>(null);
   companionRef.current = companion;
   sessionIdRef.current = sessionId;
+
+  const receiveOutreach = useCallback((message: Message) => {
+    if (sendingRef.current || !message.created_at) return;
+    setMessages(current => {
+      const last = current.at(-1);
+      if (last?.typing || (last?.created_at && Date.parse(last.created_at) >= Date.parse(message.created_at!))) return current;
+      return appendUniqueMessage(current, message);
+    });
+  }, []);
+  const outreach = useChatOutreach(sessionId && companion ? companion.id : null, !ephemeralMode, showMyDrawer, receiveOutreach);
 
   useEffect(() => {
     const zone = browserTimeZone();
@@ -342,13 +355,18 @@ function ChatInner() {
 
     const deliverSavedReply = (
       savedReply: string,
-      meta: { userMessageId?: string; replyId?: string; cue?: string },
+      meta: { userMessageId?: string; replyId?: string; cue?: string; sticker?: string },
     ) => {
       setMessages((current) => current.map((message) => {
         if (message.localId === userKey) return { ...message, id: meta.userMessageId };
         if (message.localId === replyKey) {
           return {
-            ...message, id: meta.replyId, content: savedReply, cue: meta.cue, typing: false,
+            ...message,
+            id: meta.replyId,
+            content: savedReply,
+            cue: meta.cue,
+            sticker: meta.sticker,
+            typing: false,
             created_at: new Date().toISOString(),
           };
         }
@@ -398,6 +416,7 @@ function ChatInner() {
         if (problem.code === "RATE_LIMITED" || status === 429) return c.rateLimitedError;
         if (problem.code === "busy") return c.replyInProgressError;
         if (problem.code === "conflict") return c.conflictError;
+        if (problem.code === "OUTREACH_OPT_OUT_FAILED" && problem.error) return problem.error;
         if (
           problem.code === "PROTECTION_UNAVAILABLE" ||
           problem.code === "TURN_BEGIN_FAILED" ||
@@ -443,10 +462,11 @@ function ChatInner() {
         const problem = await response.json().catch(() => ({})) as { code?: string; error?: string };
         throw Error(localizeServerError(problem, response.status));
       }
-      const { reply: savedReply, cue } = await readChatReply(response, chatCopy[requestLocale].networkError);
+      const { reply: savedReply, cue, sticker } = await readChatReply(response, chatCopy[requestLocale].networkError);
       if (!isCurrentCompanion(runId, companionId)) return;
       deliverSavedReply(savedReply, {
         cue,
+        sticker,
         userMessageId: response.headers.get("x-user-message-id") || undefined,
         replyId: response.headers.get("x-reply-message-id") || undefined,
       });
@@ -593,6 +613,7 @@ function ChatInner() {
             const msg = entry.message;
             const isUser = msg.role === "user";
             const showTyping = !isUser && Boolean(msg.typing);
+            const replySticker = !isUser && !showTyping ? getAmaraSticker(msg.sticker) : undefined;
             const prevEntry = entryIndex > 0 ? timelineEntries[entryIndex - 1] : null;
             const afterDate = prevEntry?.type === "date";
             const topGapClass = entryIndex === 0 || afterDate
@@ -641,6 +662,27 @@ function ChatInner() {
                             <span data-reply-cue className="mr-1 text-[13px] text-[#88604D]">{msg.cue}</span>
                           )}{msg.content}
                         </p>
+                      </div>
+                    )}
+                    {replySticker && (
+                      <div
+                        data-reply-sticker={replySticker.id}
+                        className="pt-0.5 motion-reduce:!animate-none"
+                        style={{
+                          animation: msg.animate ? "bubblePop 0.26s cubic-bezier(0.22, 1, 0.36, 1)" : "none",
+                        }}
+                      >
+                        <img
+                          src={stickerPublicPath(replySticker)}
+                          alt={replySticker.label[locale]}
+                          title={replySticker.label[locale]}
+                          width={136}
+                          height={136}
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
+                          className="h-[124px] w-[124px] select-none object-contain sm:h-[136px] sm:w-[136px]"
+                        />
                       </div>
                     )}
                     {showTyping && (
@@ -752,6 +794,7 @@ function ChatInner() {
       {/* "我的" 抽屉 */}
       {showMyDrawer && (
         <MyDrawer
+          outreach={outreach}
           quota={membership.loading || membership.error ? null : membership}
           companion={companion}
           onNicknameSaved={(nick) => setCompanion((prev) => (prev ? { ...prev, user_nickname: nick } : prev))}
@@ -764,7 +807,8 @@ function ChatInner() {
 }
 
 /* ── "我的" 抽屉 ── */
-function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }: {
+function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall, outreach }: {
+  outreach: ReturnType<typeof useChatOutreach>;
   quota: Quota | null;
   companion: Companion | null;
   onNicknameSaved: (nick: string) => void;
@@ -889,6 +933,7 @@ function MyDrawer({ quota, companion, onNicknameSaved, onClose, onShowPaywall }:
           )}
         </div>
 
+        <OutreachSwitch control={outreach} locale={locale} />
         {/* 昵称卡片 */}
         <div className="mx-4 mb-4 rounded-2xl p-4" style={{ background: "#FFFDF8", border: "1px solid #E0D7CB" }}>
           <div className="mb-2 text-xs" style={{ letterSpacing: 2, color: "#817A70" }}>{copy.nicknameLabel}</div>

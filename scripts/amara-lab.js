@@ -128,7 +128,7 @@ async function post(data, signal, onReviewed) {
         const event = JSON.parse(line);
         if (event.error) throw Error(event.error);
         if (event.data) return event.data;
-        if (event.reply) onReviewed(event.reply, event.cue);
+        if (event.reply) onReviewed(event.reply, event.cue, event.sticker);
       }
     }
   }
@@ -165,18 +165,36 @@ async function action(data, success) {
   } finally { lock(false); }
 }
 
+function stickerMeta(id) {
+  return id && config?.stickers ? config.stickers[id] : null;
+}
+function appendSticker(parent, sticker) {
+  const meta = stickerMeta(sticker);
+  if (!meta) return;
+  const img = add(parent, "img", undefined, "reply-sticker");
+  img.src = meta.url;
+  img.alt = meta.label?.zh || sticker;
+  img.title = meta.label?.zh || sticker;
+  img.width = img.height = 124;
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.draggable = false;
+  img.dataset.replySticker = sticker;
+}
 function fillReply(node, text, cue) {
   node.replaceChildren();
   if (cue) add(node, "span", cue, "reply-cue");
   node.append(text);
 }
-function showReply(parent, text, cue, pending = false) {
+function showReply(parent, text, cue, pending = false, sticker = undefined) {
   const row = add(parent, "div", undefined, "speech");
   const icon = add(row, "img");
   icon.src = "/logo.svg";
   icon.width = icon.height = 25;
   icon.alt = "Amavey";
-  fillReply(add(row, "p", undefined, pending ? "pending" : ""), text, cue);
+  const body = add(row, "div", undefined, "speech-body");
+  fillReply(add(body, "p", undefined, pending ? "pending" : ""), text, cue);
+  if (!pending && sticker) appendSticker(body, sticker);
 }
 function renderChat(pending, retry = false) {
   const turns = current();
@@ -192,7 +210,7 @@ function renderChat(pending, retry = false) {
   for (const turn of (retry ? turns.slice(0,-1) : turns)) {
     const box = add(chat, "article", undefined, "exchange");
     add(box, "p", turn.user, "mine");
-    showReply(box, turn.reply, turn.cue);
+    showReply(box, turn.reply, turn.cue, false, turn.sticker);
     const changes = turn.skipped ? "记忆整理失败" : turn.changes.length ? turn.changes.length + " 处变化" : "查看本轮";
     const version = turn.mode === "safety" ? "安全优先" : "v" + turn.version;
     button(box, version + "  ·  " + changes + "  ›", () => {
@@ -204,6 +222,7 @@ function renderChat(pending, retry = false) {
       const details = add(box, "details", undefined, "compare");
       add(details, "summary", "对照重答前的回复 · v" + comparison.version);
       fillReply(add(details, "p"), comparison.reply, comparison.cue);
+      if (comparison.sticker) appendSticker(details, comparison.sticker);
       add(details, "small", "仅本页对照，不参与后续对话。");
     }
   }
@@ -559,6 +578,10 @@ function renderTrace() {
   add(trace,"h3","第 " + (n+1) + " 轮 · 人格 v" + turn.version);
   add(trace,"p",turn.user,"tracequote");
   add(trace,"p",modes[turn.mode] + " · 本段历史 " + turn.recent + " 轮","subtle");
+  if (turn.sticker) {
+    const meta = stickerMeta(turn.sticker);
+    add(trace, "p", "本轮表情包 · " + (meta?.label?.zh ? meta.label.zh + " (" + turn.sticker + ")" : turn.sticker), "subtle");
+  }
   if (turn.dialogue) add(trace,"p",dialogueNote(turn.dialogue),"subtle");
   if (turn.thinking) {
     const tBox = add(trace, "div", undefined, "divider");
@@ -667,15 +690,16 @@ async function send(retry = false) {
     state = await post({
       action:"send", key:key.value.trim(), message:user, retry,
       pinned:retry ? undefined : pinned,
-    }, requestController.signal, (reply, cue) => {
+    }, requestController.signal, (reply, cue, sticker) => {
       const text = $("chat").querySelector(".pending");
       fillReply(text, reply, cue);
       text.classList.remove("pending");
+      if (sticker && text.parentElement) appendSticker(text.parentElement, sticker);
       $("stopSending").textContent = "正在整理记忆，尚未保存…";
       $("stopSending").disabled = true;
       $("scroll").scrollTop = $("scroll").scrollHeight;
     });
-    if (retry) comparison = { id:state.turns.at(-1).id, version:last.version, reply:last.reply, cue:last.cue };
+    if (retry) comparison = { id:state.turns.at(-1).id, version:last.version, reply:last.reply, cue:last.cue, sticker:last.sticker };
     pinned = null;
     selectedTurn = null;
     paint();
@@ -708,7 +732,8 @@ $("history").onclick = () => {
     add(details,"summary","第 "+n+" 段 · "+turns.length+" 轮 · "+turns[0].user.slice(0,32));
     for (const t of turns) {
       add(details,"p","你　"+t.user);
-      add(details,"p","Amavey v"+t.version+"　"+t.reply);
+      const stickerNote = t.sticker ? " [表情：" + (stickerMeta(t.sticker)?.label?.zh || t.sticker) + "]" : "";
+      add(details,"p","Amavey v"+t.version+"　"+t.reply+stickerNote);
     }
   }
   $("past").showModal();
@@ -833,6 +858,13 @@ async function inspect() {
         ? "将并行运行：" + active.join("、")
         : "全部跳过，直接由 Pro 表达";
       add(result, "p", (thinkingReasons[data.thinkingPlan.reason] ?? data.thinkingPlan.reason) + " · " + summary, "subtle");
+    }
+    if (data.clock) {
+      const minutes = data.clock.相隔分钟;
+      const gap = minutes == null ? "" : minutes >= 1440 ? "间隔 " + Math.floor(minutes / 1440) + " 天"
+        : minutes >= 60 ? "间隔 " + Math.floor(minutes / 60) + " 小时" : "间隔 " + minutes + " 分钟";
+      const flow = data.clock.对话 ? "另起话题" : data.clock.接续 ? "接回之前的对话" : "";
+      add(result, "p", [data.clock.当前当地时间, gap, flow, "带入 " + data.recent + " 轮原话"].filter(Boolean).join(" · "), "subtle");
     }
     if (data.dialogue) add(result,"p",dialogueNote(data.dialogue),"subtle");
     if (data.idea) add(result,"p",data.idea);

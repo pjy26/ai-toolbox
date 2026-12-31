@@ -18,6 +18,7 @@ const nextConfig = {
     return [
       { source: "/(.*)", headers: securityHeaders },
       { source: "/brand/:path*", headers: assetHeaders },
+      { source: "/stickers/:path*", headers: assetHeaders },
       { source: "/fonts/:path*", headers: assetHeaders },
     ];
   },

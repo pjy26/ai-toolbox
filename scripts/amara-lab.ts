@@ -120,7 +120,7 @@ export function localProjects(file: string) {
 
 type ClientForKey = (apiKey: string) => OpenAI;
 async function converse(state: LabState, input: any, client: OpenAI, flashModel: string, expressionModel: string, signal: AbortSignal,
-  projects?: Shelf, onReviewed?: (text: string, cue?: string) => void) {
+  projects?: Shelf, onReviewed?: (text: string, cue?: string, sticker?: string) => void) {
   // Work on a private snapshot. The current turn and all its effects survive a failed retry.
   const previous = state.turns.at(-1);
   if (input.retry === true && (!previous || previous.session !== state.session)) throw new LabError(400, "当前没有可重答的消息。");
@@ -172,8 +172,10 @@ async function converse(state: LabState, input: any, client: OpenAI, flashModel:
     mode: "stream",
     signal,
   });
-  if (!text.trim()) throw new LabError(502, "没有收到完整回复，请再发一次。");
-  turn.reply = text.trim();
+  const parsed = prepared.parseSticker(text);
+  if (!parsed.text.trim()) throw new LabError(502, "没有收到完整回复，请再发一次。");
+  turn.reply = parsed.text.trim();
+  if (parsed.sticker) turn.sticker = parsed.sticker;
   const cueAbort = new AbortController();
   const cuePromise = isLlmCueEnabled()
     ? generateCue(turn.reply, {
@@ -190,7 +192,7 @@ async function converse(state: LabState, input: any, client: OpenAI, flashModel:
   }
   turn.cue = await cuePromise;
   if (turn.mode !== "safety" && turn.mode !== "paused" && turn.mode !== "stop") {
-    onReviewed?.(turn.reply, turn.cue);
+    onReviewed?.(turn.reply, turn.cue, turn.sticker);
     try {
       turn.changes = await extractVoiceChanges(
         client,
@@ -217,7 +219,7 @@ export function createLab(file: string, defaultKey: string, createClient: Client
   // A single local user per OS account. No page key is retained in the state.
   let current: LabState | undefined;
   let busy = false;
-  return async (input: any, signal: AbortSignal, onReviewed?: (text: string, cue?: string) => void) => {
+  return async (input: any, signal: AbortSignal, onReviewed?: (text: string, cue?: string, sticker?: string) => void) => {
     current ??= load(file);
     const result = () => ({ ...current!, active: activeEntries(current!).map(e => ({
       ...e, recollection: firstPersonMemory(e, "zh"),
@@ -272,7 +274,7 @@ export function createLab(file: string, defaultKey: string, createClient: Client
         ?? (turn.narrative?.private?.revisions[0] && `想法演变：${turn.narrative.private.revisions[0].topic}`)
         ?? (turn.narrative && "按清醒的 AI 自我认知与现有脉络回答");
       return { mode: turn.mode, decision: turn.decision, topics: used.map(e => e.topic), inner: turn.inner, listening: turn.listening, dialogue: turn.dialogue,
-        narrative: turn.narrative, thinkingPlan,
+        narrative: turn.narrative, thinkingPlan, clock: thinkingContext.clock, recent: turn.recent,
         idea: turn.monologue?.reply ?? turn.project ?? narrativeIdea ?? (turn.decision && experiment(turn.decision.action)) };
     }
     busy = true;
