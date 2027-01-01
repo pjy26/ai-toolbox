@@ -76,7 +76,7 @@ export async function archivedPointers(db: any, scope: Pick<VoiceScope,"userId"|
   for (let offset = 0;; offset += pageSize) {
     let query = db.from("voice_memory_entries").select("pointer,fact_key")
       .eq("user_id", scope.userId).eq("companion_id", scope.companionId);
-    if (scope.sessionId) query = query.eq("session_id", scope.sessionId);
+    if (scope.sessionId && !priorIds) query = query.eq("session_id", scope.sessionId);
     if (since) query = query.gte("occurred_at", since);
     // A correction can name a now-superseded prior. Only the worker is
     // allowed to resolve that ID. The inspector and chat see current rows.

@@ -5,6 +5,7 @@ export interface PersonUpdate {
   text: string;
   at?: string | null;
   source_message_id?: string | null;
+  voice_turn_id?: string | null;
 }
 
 export interface ImportantPerson {
@@ -14,6 +15,8 @@ export interface ImportantPerson {
   updates: PersonUpdate[];
   updated_at: string | null;
   extraDetails: Array<[string, string]>;
+  keepPerson?: boolean;
+  voiceRelationTurnId?: string;
 }
 
 export interface RawStoredPerson {
@@ -71,6 +74,8 @@ const RESERVED_KEYS = new Set([
   "描述",
   "updates",
   "source_message_id",
+  "keep_person",
+  "voice_relation_turn_id",
   "updated_at",
   "created_at",
 ]);
@@ -88,6 +93,7 @@ function dedupeUpdates(updates: PersonUpdate[]): PersonUpdate[] {
       text: clean,
       at: item.at || null,
       source_message_id: item.source_message_id || null,
+      ...(item.voice_turn_id ? { voice_turn_id: item.voice_turn_id } : {}),
     });
   }
   return kept;
@@ -137,6 +143,9 @@ export function normalizePeopleList(value: unknown): ImportantPerson[] {
               text,
               at: asText(item.at ?? item.created_at) || updatedAt,
               source_message_id: typeof item.source_message_id === "string" ? item.source_message_id : null,
+              ...(typeof item.voice_turn_id === "string" && item.voice_turn_id
+                ? { voice_turn_id: item.voice_turn_id }
+                : {}),
             });
           }
         }
@@ -173,6 +182,8 @@ export function normalizePeopleList(value: unknown): ImportantPerson[] {
         id: stablePersonId(record.id, name, index),
         name,
         relation,
+        ...(record.keep_person === true && { keepPerson: true }),
+        ...(typeof record.voice_relation_turn_id === "string" && { voiceRelationTurnId: record.voice_relation_turn_id }),
         updates: dedupeUpdates(rawUpdates),
         updated_at: updatedAt,
         extraDetails,
@@ -190,6 +201,8 @@ export function serializePeopleList(people: ImportantPerson[]): RawStoredPerson[
     const obj: RawStoredPerson = {
       id: person.id,
       name: person.name,
+      ...(person.keepPerson && { keep_person: true }),
+      ...(person.voiceRelationTurnId && { voice_relation_turn_id: person.voiceRelationTurnId }),
       ...(person.relation ? { relation: person.relation } : {}),
       ...(latest ? { notes: latest.text } : {}),
       ...(person.updates.length > 0 ? { updates: person.updates.slice(0, 20) } : {}),
@@ -219,6 +232,7 @@ export function mergeExtractedPeople(
   extracted: ExtractedPersonInput[],
   options: {
     sourceMessageId: string | null;
+    voiceTurnId?: string | null;
     nowIso: string;
     maxPeople: number | null;
   },
@@ -235,14 +249,21 @@ export function mergeExtractedPeople(
     const key = normalizePersonKey(name);
     const existing = list.find((person) => normalizePersonKey(person.name) === key);
     if (existing) {
+      if (options.voiceTurnId && !existing.updates.length) existing.keepPerson = true;
       if (relation && !existing.relation) {
+        if (options.voiceTurnId) existing.voiceRelationTurnId = options.voiceTurnId;
         existing.relation = relation;
         changed = true;
       }
       const alreadyHasQuote = existing.updates.some((item) => item.text.trim() === quote);
       if (!alreadyHasQuote) {
         existing.updates = dedupeUpdates([
-          { text: quote, at: options.nowIso, source_message_id: options.sourceMessageId },
+          {
+            text: quote,
+            at: options.nowIso,
+            source_message_id: options.sourceMessageId,
+            ...(options.voiceTurnId ? { voice_turn_id: options.voiceTurnId } : {}),
+          },
           ...existing.updates,
         ]).slice(0, 20);
         existing.updated_at = options.nowIso;
@@ -253,7 +274,15 @@ export function mergeExtractedPeople(
         id: stablePersonId(null, name, list.length),
         name,
         relation,
-        updates: [{ text: quote, at: options.nowIso, source_message_id: options.sourceMessageId }],
+        ...(relation && options.voiceTurnId && { voiceRelationTurnId: options.voiceTurnId }),
+        updates: [
+          {
+            text: quote,
+            at: options.nowIso,
+            source_message_id: options.sourceMessageId,
+            ...(options.voiceTurnId ? { voice_turn_id: options.voiceTurnId } : {}),
+          },
+        ],
         updated_at: options.nowIso,
         extraDetails: [],
       });

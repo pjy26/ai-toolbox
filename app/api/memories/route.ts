@@ -8,7 +8,7 @@ import { isMemoryEnabled } from "@/lib/user-settings";
 import { readProjects } from "@/lib/amara-project-store";
 import { publicArc } from "@/lib/amara-narrative";
 import { listMemoryRecords } from "@/lib/memory-records";
-import { listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
+import { clearCompanionMemories, listCompanionVoiceEntries, type VoiceMemoryItem } from "@/lib/companion-voice";
 import { getActiveCompanionId } from "@/lib/companions";
 import {
   buildManualMemoryKey,
@@ -155,8 +155,48 @@ export async function POST(req: Request) {
         category,
         profile_section: null,
         record_type: "summary",
+        webRecall: true,
       },
     },
     { status: 201 },
   );
+}
+
+export async function DELETE(req: Request) {
+  const user = await getAuthUser();
+  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+
+  const body = await req.json().catch(() => null);
+  const requestedCompanionId =
+    new URL(req.url).searchParams.get("companion_id") ||
+    (typeof body?.companion_id === "string" ? body.companion_id : null);
+  const excludeHistory = Boolean(
+    new URL(req.url).searchParams.get("exclude_history") === "1" || body?.exclude_history,
+  );
+
+  const supabase = await createRouteHandlerClient();
+  const resolved = await resolveCompanionId(supabase, user.id, requestedCompanionId);
+  if (resolved.error) {
+    return NextResponse.json({ error: resolved.error }, { status: resolved.status || 500 });
+  }
+  if (!resolved.id) {
+    return NextResponse.json({ ok: true, voiceCleared: 0, notesCleared: 0 });
+  }
+
+  const admin = createServerAdminClient();
+  const outcome = await clearCompanionMemories(admin, {
+    userId: user.id,
+    companionId: resolved.id,
+    excludeHistory,
+  });
+  if (!outcome.ok) {
+    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+  }
+  await invalidateCompanionSuggestionCache(admin, user.id, resolved.id).catch(() => undefined);
+
+  return NextResponse.json({
+    ok: true,
+    voiceCleared: outcome.voiceCleared,
+    notesCleared: outcome.notesCleared,
+  });
 }

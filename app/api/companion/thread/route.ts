@@ -66,6 +66,9 @@ export async function GET(req: Request) {
         created_at,
         cue: turnMeta?.cue,
         ...(turnMeta?.sticker ? { sticker: turnMeta.sticker } : {}),
+        ...(turnMeta?.turnId ? { turnId: turnMeta.turnId } : {}),
+        ...(turnMeta?.excluded ? { excluded: true } : {}),
+        ...(turnMeta?.ephemeral ? { ephemeral: true } : {}),
       };
     });
     let next: string | null = null;

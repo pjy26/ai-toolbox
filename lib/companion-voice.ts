@@ -16,6 +16,7 @@ import { conversationTime } from "./conversation-time";
 import { createCompanionClient, getCompanionModel } from "./companion-model";
 import { cosineSimilarity, embedTexts } from "./embedding";
 import { isMemoryEnabled } from "./user-settings";
+import { commitVoiceTurnWithEffects } from "./voice-sidecar";
 
 // The archive and pre-migration live_state contain pointers. Every quote is read
 // again from its original, still-eligible turn. No copied chat text survives
@@ -26,6 +27,7 @@ export type VoiceScope = {
 export type VoiceMemoryItem = {
   webRecall?: boolean;
   id: string;
+  sourceTurnId?: string;
   kind: Exclude<Entry["kind"], "done">;
   topic: string;
   quote: string;
@@ -37,8 +39,8 @@ export type VoiceMemoryItem = {
   session: string;
 };
 type PointerStep = {
-  source: string; start: number; length: number; at?: string;
-  evidence?: { source: string; start: number; length: number; user: boolean; basis?: Basis };
+  source: string; session?: string; start: number; length: number; at?: string;
+  evidence?: { source: string; session?: string; start: number; length: number; user: boolean; basis?: Basis };
 };
 type Pointer = {
   factKey?: string; score?: number;
@@ -47,9 +49,9 @@ type Pointer = {
   userQuote?: boolean;
   evidence?: { start: number; length: number; user: boolean; basis?: Basis; criterion?: Criterion };
   principle?: { start: number; length: number };
-  previous?: { source: string; start: number; length: number };
+  previous?: { source: string; session?: string; start: number; length: number };
   trail?: PointerStep[];
-  originalTopic?: { source: string; start: number; length: number; user: boolean };
+  originalTopic?: { source: string; session?: string; start: number; length: number; user: boolean };
   at: string;
 };
 type Focus = { action?: Action; messageId: string; used: string[]; invited: boolean; at: string; session: string };
@@ -145,22 +147,38 @@ function eligible(row: Source, session: string) {
 async function readSources(db: any, scope: { userId:string; companionId:string; sessionId?:string },
   refs: Pointer[], inspect = false) {
   const ids = new Set<string>();
+  let crossSession = false;
+  const checkSession = (sid?: string) => {
+    if (scope.sessionId && sid && sid !== scope.sessionId) crossSession = true;
+  };
   for (const ref of refs) {
     ids.add(ref.source);
-    if (ref.originalTopic) ids.add(ref.originalTopic.source);
-    if (inspect && ref.previous) ids.add(ref.previous.source);
+    checkSession(ref.session);
+    if (ref.originalTopic) {
+      ids.add(ref.originalTopic.source);
+      checkSession(ref.originalTopic.session);
+    }
+    if (inspect && ref.previous) {
+      ids.add(ref.previous.source);
+      checkSession(ref.previous.session);
+    }
     if (inspect && ref.trail?.length) {
       for (const step of ref.trail.slice(0, 4)) {
         ids.add(step.source);
-        if (step.evidence?.source) ids.add(step.evidence.source);
+        checkSession(step.session);
+        if (step.evidence?.source) {
+          ids.add(step.evidence.source);
+          checkSession(step.evidence.session);
+        }
       }
     }
   }
+  const queryScope = crossSession ? { userId: scope.userId, companionId: scope.companionId } : scope;
   const keys = [...ids];
   const pairs = new Map<string, Source>();
   for (let i=0; i<keys.length; i+=SOURCE_BATCH_SIZE) {
     const signal = AbortSignal.timeout(inspect ? 2500 : 2200);
-    const {data,error} = await sources(db,scope).in("id",keys.slice(i,i+SOURCE_BATCH_SIZE)).abortSignal(signal);
+    const {data,error} = await sources(db,queryScope).in("id",keys.slice(i,i+SOURCE_BATCH_SIZE)).abortSignal(signal);
     if (error || !Array.isArray(data)) throw Error("Voice sources unavailable");
     for (const row of data) pairs.set(row.id,row);
   }
@@ -188,17 +206,18 @@ function resolvePointer(ref: Pointer, pairs: Map<string,Source>, inspect = false
   const principle = basis && ref.principle && span(row.answer.content,ref.principle,6,100);
   const origin = (reason || ref.kind === "shared") && ref.originalTopic;
   const original = origin && pairs.get(origin.source);
-  const topic = original && eligible(original,ref.session) &&
+  const topic = original && eligible(original,origin.session || ref.session) &&
     span((origin.user ? original.question : original.answer).content,origin,2,18);
   const old = inspect && reason && ref.previous;
   const prior = old && pairs.get(old.source);
-  const previous = prior && eligible(prior,ref.session) && span(prior.answer.content,old,3,180);
+  const previous = prior && eligible(prior,old.session || ref.session) && span(prior.answer.content,old,3,180);
   const resolvedTrail: RevisionStep[] = [];
   if (inspect && reason) {
     const rawSteps: PointerStep[] = ref.trail?.length ? ref.trail : ref.previous ? [ref.previous] : [];
     for (const step of rawSteps.slice(0, 4)) {
+      const stepSession = step.session || ref.session;
       const stepRow = pairs.get(step.source);
-      if (!stepRow || !eligible(stepRow, ref.session)) continue;
+      if (!stepRow || !eligible(stepRow, stepSession)) continue;
       const stepQuote = span(stepRow.answer.content, step, 3, 180);
       if (!stepQuote) continue;
       let stepReason: string | undefined;
@@ -206,7 +225,7 @@ function resolvePointer(ref: Pointer, pairs: Map<string,Source>, inspect = false
       let stepBasis: Basis | undefined;
       if (step.evidence) {
         const evRow = pairs.get(step.evidence.source);
-        if (evRow && eligible(evRow, ref.session)) {
+        if (evRow && eligible(evRow, step.evidence.session || stepSession)) {
           stepReason = span((step.evidence.user ? evRow.question : evRow.answer).content, step.evidence, 3, 120);
           if (stepReason) {
             stepBy = step.evidence.user ? "user" : "amara";
@@ -230,6 +249,7 @@ function resolvePointer(ref: Pointer, pairs: Map<string,Source>, inspect = false
     ...(previous && {previous}),
     ...(resolvedTrail.length > 0 && { trail: resolvedTrail }),
     id: ref.id,
+    sourceTurnId: ref.source,
     kind: ref.kind,
     topic: topic || ownTopic,
     quote,
@@ -246,8 +266,9 @@ async function resolveMemory(
   history: ChatMessage[],
   includeTrail = false,
   activityHistory = history,
+  trustedSessionRefs = false,
 ): Promise<VoiceMemory> {
-  const refs = index.refs.filter(p => p.session === scope.sessionId);
+  const refs = trustedSessionRefs ? index.refs : index.refs.filter(p => p.session === scope.sessionId);
   const entries: Entry[] = [];
   if (refs.length) {
     const pairs = await readSources(db, scope, refs, includeTrail);
@@ -338,7 +359,7 @@ export async function prepareCompanionVoice(db: any, scope: VoiceScope, options:
           vector = await vectorPromise;
           index = await recallVoiceIndex(db,scope,message,vector);
         }
-        return resolveMemory(db, scope, index, history, wantsNarrativeDirect, options.history);
+        return resolveMemory(db, scope, index, history, wantsNarrativeDirect, options.history, Boolean(options.durable));
       };
       const [resolved, notes, precomputedVector] = await Promise.all([
         lookup().catch(() => null),
@@ -357,7 +378,7 @@ export async function prepareCompanionVoice(db: any, scope: VoiceScope, options:
       const wantsNarrative = !holding && !declined && Boolean(narrativeRequest(message, memory.previous));
       if (!holding && !declined && (projectRequest(message, memory.previous) || monologueRequest(message, memory.previous) || wantsNarrative)) {
         if (wantsNarrative && !wantsNarrativeDirect && resolved) {
-          const enriched = await resolveMemory(db, scope, index, history, true, options.history).catch(() => null);
+          const enriched = await resolveMemory(db, scope, index, history, true, options.history, Boolean(options.durable)).catch(() => null);
           if (enriched) {
             const noteEntries = memory.entries.filter(e => e.note);
             memory = { ...enriched, entries: [...enriched.entries, ...noteEntries] };
@@ -429,11 +450,15 @@ function makePointer(e: Entry, row: Source, session: string, old?: Pointer): Poi
   const proof = reason && offset >= 0 && old?.kind === "view";
   const principleStart = e.principle ? answer.indexOf(e.principle) : -1;
   const trail = proof ? [{
-    source: old.source, start: old.start, length: old.length,
+    source: old.source,
+    ...(old.session !== session ? { session: old.session } : {}),
+    start: old.start, length: old.length,
     ...(old.at && { at: old.at }),
     ...(old.evidence && {
       evidence: {
-        source: old.source, start: old.evidence.start, length: old.evidence.length, user: old.evidence.user,
+        source: old.source,
+        ...(old.session !== session ? { session: old.session } : {}),
+        start: old.evidence.start, length: old.evidence.length, user: old.evidence.user,
         ...(isBasis(old.evidence.basis) && { basis: old.evidence.basis }),
       },
     }),
@@ -444,12 +469,18 @@ function makePointer(e: Entry, row: Source, session: string, old?: Pointer): Poi
       evidence: { start:offset, length:reason.length, user,
         ...(isBasis(e.basis) && {basis:e.basis}),
         ...(isCriterion(e.criterion) && {criterion:e.criterion}) },
-      previous: {source:old.source,start:old.start,length:old.length},
+      previous: {
+        source:old.source,
+        ...(old.session !== session ? { session: old.session } : {}),
+        start:old.start,length:old.length,
+      },
       ...(trail && { trail }),
       ...(e.principle && principleStart >= 0 && {principle:{start:principleStart,length:e.principle.length}}),
     }),
     ...(inherits && old && (proof || e.kind === "shared") && {originalTopic:old.originalTopic ?? {
-      source:old.source,start:old.topicStart,length:old.topicLength,user:old.userTopic,
+      source:old.source,
+      ...(old.session !== session ? { session: old.session } : {}),
+      start:old.topicStart,length:old.topicLength,user:old.userTopic,
     }}),
     topicStart, topicLength: topic.length, userTopic, ...(userQuote ? { userQuote: true } : {}),
   };
@@ -607,10 +638,56 @@ export async function deleteCompanionVoiceEntry(
   return { ok: false, status: 409, error: "记录刚刚发生更新，请刷新后重试" };
 }
 
+export async function excludeCompanionTurn(
+  db: any,
+  scope: { userId: string; companionId: string; turnId?: string | null; messageId?: string | null },
+): Promise<
+  | { ok: true; turnId: string; userMessageId: string | null; assistantMessageId: string | null }
+  | { ok: false; status: number; error: string }
+> {
+  const rpcRes = await db.rpc("exclude_companion_turn", {
+    p_user: scope.userId,
+    p_companion: scope.companionId,
+    p_turn: scope.turnId || null,
+    p_message: scope.messageId || null,
+  });
+  if (!rpcRes.error && rpcRes.data) {
+    if (!rpcRes.data.ok) return { ok: false, status: 404, error: "未找到对应的对话轮次" };
+    return {
+      ok: true,
+      turnId: String(rpcRes.data.turn_id),
+      userMessageId: rpcRes.data.user_message_id ? String(rpcRes.data.user_message_id) : null,
+      assistantMessageId: rpcRes.data.assistant_message_id ? String(rpcRes.data.assistant_message_id) : null,
+    };
+  }
+  return { ok: false, status: 503, error: "无法确认排除结果，请稍后重试" };
+}
+
+export async function clearCompanionMemories(
+  db: any,
+  scope: { userId: string; companionId: string; excludeHistory?: boolean },
+): Promise<{ ok: true; voiceCleared: number; notesCleared: number } | { ok: false; status: number; error: string }> {
+  const rpcRes = await db.rpc("clear_companion_memories", {
+    p_user: scope.userId,
+    p_companion: scope.companionId,
+    p_exclude_history: Boolean(scope.excludeHistory),
+  });
+  if (!rpcRes.error && rpcRes.data) {
+    if (!rpcRes.data.ok) return { ok: false, status: 404, error: "角色不存在" };
+    return {
+      ok: true,
+      voiceCleared: Number(rpcRes.data.voice_cleared) || 0,
+      notesCleared: Number(rpcRes.data.notes_cleared) || 0,
+    };
+  }
+  return { ok: false, status: 503, error: "无法确认清空结果，请稍后重试" };
+}
+
 // Immediate processing and scheduled recovery both claim the same durable
 // job. Replay reads the committed text and validates each old pointer again.
 export async function processVoiceJob(db: any, turnId: string | null, companionId: string | null,
-  extract = extractVoiceChanges, makeClient = createCompanionClient, embed = embedTexts) {
+  extract = extractVoiceChanges, makeClient = createCompanionClient, embed = embedTexts,
+  options?: { syncSideEffects?: boolean }) {
   const claimed = await db.rpc("claim_voice_job",{p_id:turnId,p_companion:companionId});
   if (claimed.error?.code === "PGRST202" && !turnId) return null; // Old installation.
   if (claimed.error) throw Error("Voice queue unavailable");
@@ -629,15 +706,22 @@ export async function processVoiceJob(db: any, turnId: string | null, companionI
     if (error) throw Error("Voice source unavailable");
     if (!row || !eligible(row,job.sessionId) || row.user_message_id !== job.messageId) return await commit([]);
     if (!await isMemoryEnabled(db,job.userId)) throw Error("Memory permission unavailable");
-    if (context.mode === "stop") return await commit(context.closed.map(prior => ({done:true,prior})));
-    if (context.skip) return await commit([]);
+    const save = (changes: unknown[], turn?: LabTurn) => options?.syncSideEffects
+      ? commitVoiceTurnWithEffects(db, {
+          userId: job.userId, companionId: job.companionId, turnId: job.turnId, lease, changes,
+          userText: row.question.content, createdAt: row.created_at,
+          people: turn?.extractedPeople, emotion: turn?.extractedEmotion,
+        })
+      : commit(changes);
+    if (context.mode === "stop") return await save(context.closed.map(prior => ({done:true,prior})));
+    if (context.skip) return await save([]);
     const canEmbed = embed !== embedTexts || !!process.env.EMBEDDING_API_KEY;
     const backfill = canEmbed ? job.unembedded ?? [] : [];
     const [old, recent]: [Pointer[],Pointer[]] = await Promise.all([
       archivedPointers(db,job,[...new Set([...context.used,...backfill])]), archivedPointers(db,job,undefined,MAX_ACTIVE),
     ]);
     const refs = new Map([...recent,...old].map(p => [p.id,p]));
-    const resolved = await resolveMemory(db,job,{refs:[...refs.values()], focus:[]},[]);
+    const resolved = await resolveMemory(db,job,{refs:[...refs.values()], focus:[]},[],false,[],true);
     const byId = new Map(resolved.entries.map(e => [e.id,e]));
     // Keep only surviving prior entries so deleting one old item never discards
     // brand-new facts extracted from this turn during a retry.
@@ -674,7 +758,7 @@ export async function processVoiceJob(db: any, turnId: string | null, companionI
       const embedding = usableVector(backfillEmbeddings[i]);
       if (embedding) writes.push({vectorFor:entry.id,embedding});
     });
-    return await commit(writes);
+    return await save(writes, turn);
   } catch {
     // A failed release is also recoverable when the claim lease expires.
     await db.rpc("fail_voice_job",args);

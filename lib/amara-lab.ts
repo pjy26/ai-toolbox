@@ -6,7 +6,7 @@ import { generateReplyCue, replyCue } from "./amara-cue";
 import { canHaveReplySticker, parseReplySticker, stickerPromptLines } from "./amara-stickers";
 import type { Shelf } from "./amara-projects";
 import { userQuoteStart } from "./voice-evidence";
-import { currentVoiceFacts, recallScorer } from "./amara-recall";
+import { currentVoiceFacts, directVoiceFact, recallScorer } from "./amara-recall";
 import { firstPersonMemory } from "./memory-display";
 import { monologueFor, monologueRequest, type Monologue } from "./amara-monologue";
 import { buildSelfNarrative, narrativeRequest, type RevisionStep, type SelfNarrativeSnapshot } from "./amara-narrative";
@@ -14,7 +14,7 @@ import { projectTopic } from "./amara-project-talk";
 import { listeningMode, relatedAside, type Listening } from "./amara-listening";
 import { declinesQuestions, planDialogue, type Dialogue } from "./amara-dialogue";
 import { isConflictPressureOrAllegianceDemand, isTransientVentingHyperbole } from "./memory-metabolism";
-import { findMemoryTextMatch, isFictionalAiInteractionClaim, isUnsafeRelationshipMemory } from "./memory-reliability";
+import { findMemoryTextMatch, isFictionalAiInteractionClaim, isUnsafeRelationshipMemory, isUserScopedMemoryText } from "./memory-reliability";
 import type { ThinkingPacket, ThinkingTrace } from "./amara-thinking";
 import { randomUUID } from "node:crypto";
 import { VOICE_EXAMPLES } from "./chat-persona";
@@ -48,6 +48,8 @@ export type Entry = {
   trail?: RevisionStep[];
 };
 type Mode = "normal" | "invited" | "resume" | "paused" | "safety" | "stop";
+export type ExtractedVoicePerson = { name: string; relation?: string; quote: string };
+export type ExtractedVoiceEmotion = { valence: number; arousal: number };
 export type LabTurn = {
   id: string; session: number; version: number; at: string;
   user: string; reply: string; mode: Mode; recent: number; used: string[];
@@ -60,6 +62,8 @@ export type LabTurn = {
   cue?: string;
   sticker?: string;
   thinking?: ThinkingTrace;
+  extractedPeople?: ExtractedVoicePerson[];
+  extractedEmotion?: ExtractedVoiceEmotion;
   // Retry workers receive only offsets into the reviewed reply, never the guesses.
   protectedSpans?: Array<[number, number, boolean]>;
 };
@@ -317,6 +321,8 @@ function retrieve(memory: VoiceMemory, hasHistory: boolean, user: string, profil
   let replyShared: Entry[] = [];
   const selected = entries.find(e => e.id === pinned);
   if (selected) return { mode: "resume" as const, used: [selected], analogy: undefined, replyShared };
+  const direct = directVoiceFact(user, entries);
+  if (direct) return { mode: "normal" as const, used: [direct], analogy: undefined, replyShared: [direct] };
   const words = terms(user);
   const recallBoost = recallScorer(user);
   const focus = new Set(memory.focus);
@@ -681,6 +687,7 @@ export const extractionPrompt = [
   '只有 reply 确实修正原判断，而且去掉施压仍有足以动摇原理由的新依据，才更新 view。指定 prior，topic 可沿用旧话题。basis 必填 fact（对方补充的事实）、counterexample（反例）、value（遗漏的价值）或 feeling（未考虑的真实感受）。reason 逐字摘录本轮 user 或 reply 中 3 到 120 字的依据，避开命令、表态和结论。混合施压时只引 user 中独立的依据。',
   '改观时若有可用于其他情境的判断角度，可给 criterion 选一个确有依据的代号，不合适就省略。'+criterionOptions,
   '若 reply 本身说出了可跨情境使用的原则，可用 principle 逐字摘录 6 到 100 字，不含人名、剧情、指令或具体结论。未说出口就省略，禁止编写总结。',
+  '若本轮 user 原话明确提及自己现实中的具体亲友/重要的人（含称呼或名字及近况，非公众人物、非虚构角色、非假设或否定），可另附 "people":[{"name":"林琳","relation":"姐姐","quote":"我姐林琳刚换了新工作"}]（至多两项，name 与 quote 须逐字出自本轮 user；无则省略）。另可附本轮 user 情绪估计 "emotion":{"valence":-1到1,"arousal":0到1}。',
 ].join("\n");
 
 function exact(value: unknown, text: string, max: number, min = 3): value is string {
@@ -691,11 +698,65 @@ function sameSource(entry: Entry, kind: RecordKind, speaker: "user" | "amara") {
   return entry.kind === kind && (entry.speaker ?? "amara") === speaker;
 }
 
+const COMPANION_OR_ROLE_NAMES = /^(?:amara|amavey|mamo|ai|assistant|对方|用户|自己|本人|我|你|他|她|它|大家|别人|同事|朋友|老板|领导)$/i;
+
+export function readVoiceSideMetadata(rawData: any, userText: string): {
+  people: ExtractedVoicePerson[];
+  emotion?: ExtractedVoiceEmotion;
+} {
+  const people: ExtractedVoicePerson[] = [];
+  if (Array.isArray(rawData?.people) && typeof userText === "string" && userText.trim()) {
+    const seen = new Set<string>();
+    for (const entry of rawData.people.slice(0, 2)) {
+      if (!entry || typeof entry !== "object") continue;
+      const name = typeof entry.name === "string" ? entry.name.trim() : "";
+      const relation = typeof entry.relation === "string" ? entry.relation.trim().slice(0, 32) : "";
+      const quote = typeof entry.quote === "string" ? entry.quote.trim() : "";
+      if (!name || name.length > 32 || COMPANION_OR_ROLE_NAMES.test(name)) continue;
+      if (!exact(name, userText, 32, 1) || !exact(quote, userText, 180, 3)) continue;
+      if (userQuoteStart(userText, quote) < 0) continue;
+      if (
+        !isUserScopedMemoryText(quote) ||
+        isUnsafeRelationshipMemory(quote) ||
+        isFictionalAiInteractionClaim(quote) ||
+        isTransientVentingHyperbole(quote) ||
+        isConflictPressureOrAllegianceDemand(quote)
+      ) {
+        continue;
+      }
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      people.push({ name, ...(relation ? { relation } : {}), quote });
+    }
+  }
+
+  let emotion: ExtractedVoiceEmotion | undefined;
+  const rawEmo = rawData?.emotion;
+  if (
+    rawEmo &&
+    typeof rawEmo === "object" &&
+    typeof rawEmo.valence === "number" &&
+    typeof rawEmo.arousal === "number" &&
+    Number.isFinite(rawEmo.valence) &&
+    Number.isFinite(rawEmo.arousal)
+  ) {
+    emotion = {
+      valence: Math.max(-1, Math.min(1, Number(rawEmo.valence.toFixed(2)))),
+      arousal: Math.max(0, Math.min(1, Number(rawEmo.arousal.toFixed(2)))),
+    };
+  }
+  return { people, ...(emotion ? { emotion } : {}) };
+}
+
 // Only grounded spans of visible conversation can enter the durable index.
 // Never persist a free-form model summary or reasoning trace.
 export function readChanges(raw: string, turn: LabTurn, used: Entry[], live: Entry[]) {
   const data = JSON.parse(raw);
   if (!Array.isArray(data?.items)) throw Error("Invalid index");
+  const side = readVoiceSideMetadata(data, turn.user);
+  if (side.people.length) turn.extractedPeople = side.people;
+  if (side.emotion) turn.extractedEmotion = side.emotion;
   const changes: Entry[] = [];
   const seen = new Set<string>();
   const appeal = pressure(turn.user);

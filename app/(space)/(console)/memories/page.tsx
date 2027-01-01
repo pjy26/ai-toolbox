@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { useSWRConfig } from "swr";
-import { useConsoleKey, useConsoleQuery } from "@/components/console-query";
+import { useConsoleKey, useConsoleQuery, useInvalidateMemoryViews } from "@/components/console-query";
 import { useCompanionSpace } from "@/components/companion-space";
 import { useMembership } from "@/components/membership-provider";
-import { Check, Coffee, Compass, Flame, HeartHandshake, MessageSquare, Pin, Plus, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { Check, Coffee, Compass, Flame, HeartHandshake, MessageSquare, Pin, Plus, Search, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import { apiRequest, ConfirmDialog, ErrorState, formatDate, Memory, PageLoader } from "@/components/amara-ui";
 import type { VoiceMemoryItem } from "@/lib/companion-voice";
 import { useLocale } from "@/components/locale-provider";
@@ -29,6 +29,7 @@ const categoryIcons: Record<MemoryCategoryId, typeof HeartHandshake> = {
 
 export default function MemoriesPage() {
   const { mutate } = useSWRConfig();
+  const invalidateMemoryViews = useInvalidateMemoryViews();
   const activeCompanionId = useCompanionSpace().profiles?.activeCompanionId || null;
   const { tier } = useMembership();
   const isPremium = tier === "premium";
@@ -45,26 +46,56 @@ export default function MemoriesPage() {
   }>("/api/memories");
   const memories = data?.memories || [];
   const voiceMemories = data?.voiceMemories || [];
-  const sharedVoiceMemories = useMemo(
-    () => voiceMemories.filter((item) => item.kind === "shared"),
-    [voiceMemories],
-  );
-  const amaraVoiceMemories = useMemo(
-    () => voiceMemories.filter((item) => item.kind !== "shared"),
-    [voiceMemories],
-  );
-  const revisedVoiceMemories = useMemo(
-    () => amaraVoiceMemories.filter((item) => item.kind === "view" && item.reason),
-    [amaraVoiceMemories],
-  );
 
   const [activeCategory, setActiveCategory] = useState<MemoryCategoryId | "all">("all");
+  const [voiceKindFilter, setVoiceKindFilter] = useState<"all" | VoiceMemoryItem["kind"]>("all");
+  const [voiceQuery, setVoiceQuery] = useState("");
+  const [selectedVoice, setSelectedVoice] = useState<Set<string>>(new Set());
+  const [bulkDeletingVoice, setBulkDeletingVoice] = useState(false);
+  const [excludeVoiceTurn, setExcludeVoiceTurn] = useState(false);
+  const [editingVoice, setEditingVoice] = useState<VoiceMemoryItem | null>(null);
+  const [voiceDraft, setVoiceDraft] = useState("");
+  const [voiceEditExcludeTurn, setVoiceEditExcludeTurn] = useState(false);
+  const [voiceSaving, setVoiceSaving] = useState(false);
+  const [pinningVoiceId, setPinningVoiceId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<Memory | null>(null);
   const [deletingVoice, setDeletingVoice] = useState<VoiceMemoryItem | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const filteredVoiceMemories = useMemo(() => {
+    const q = voiceQuery.trim().toLowerCase();
+    return voiceMemories.filter((item) => {
+      if (voiceKindFilter !== "all" && item.kind !== voiceKindFilter) return false;
+      if (!q) return true;
+      const rendered = firstPersonMemory(item, locale).toLowerCase();
+      return (
+        item.topic.toLowerCase().includes(q) ||
+        item.quote.toLowerCase().includes(q) ||
+        rendered.includes(q)
+      );
+    });
+  }, [voiceMemories, voiceKindFilter, voiceQuery, locale]);
+  const sharedVoiceMemories = useMemo(
+    () => filteredVoiceMemories.filter((item) => item.kind === "shared"),
+    [filteredVoiceMemories],
+  );
+  const amaraVoiceMemories = useMemo(
+    () => filteredVoiceMemories.filter((item) => item.kind !== "shared"),
+    [filteredVoiceMemories],
+  );
+  const revisedVoiceMemories = useMemo(
+    () => voiceMemories.filter((item) => item.kind === "view" && item.reason),
+    [voiceMemories],
+  );
+  const visibleVoiceIds = useMemo(
+    () => filteredVoiceMemories.map((item) => item.id),
+    [filteredVoiceMemories],
+  );
+  const allVisibleVoiceSelected =
+    visibleVoiceIds.length > 0 && visibleVoiceIds.every((id) => selectedVoice.has(id));
 
   // Quick-add state
   const [addOpen, setAddOpen] = useState(false);
@@ -255,30 +286,140 @@ export default function MemoriesPage() {
     setDeleteBusy(false);
   }
 
-  async function removeVoiceMemory(item: VoiceMemoryItem) {
-    if (deleteBusy) return;
+  function toggleVoiceSelect(id: string) {
+    setSelectedVoice((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAllVisibleVoice() {
+    setSelectedVoice((current) => {
+      const next = new Set(current);
+      if (allVisibleVoiceSelected) {
+        for (const id of visibleVoiceIds) next.delete(id);
+      } else {
+        for (const id of visibleVoiceIds) next.add(id);
+      }
+      return next;
+    });
+  }
+
+  async function removeVoiceMemories(ids: string[], shouldExcludeTurn = false) {
+    if (!ids.length || deleteBusy) return;
     setDeleteBusy(true);
     setActionError("");
+    const requested = new Set(ids);
     setDeletingVoice(null);
+    setBulkDeletingVoice(false);
+    setSelectedVoice(new Set());
     void load(
       (current) =>
         current && {
           ...current,
-          voiceMemories: (current.voiceMemories || []).filter((entry) => entry.id !== item.id),
+          voiceMemories: (current.voiceMemories || []).filter((entry) => !requested.has(entry.id)),
         },
       { revalidate: false },
     );
+    let failedCount = 0;
+    const excludedTurns = new Set<string>();
+    const sources = new Map(voiceMemories.map(item => [item.id, item.sourceTurnId]));
+    for (const id of ids) {
+      const source = sources.get(id);
+      if (source && excludedTurns.has(source)) continue;
+      try {
+        const params = new URLSearchParams();
+        if (activeCompanionId) params.set("companion_id", activeCompanionId);
+        if (shouldExcludeTurn) params.set("exclude_turn", "1");
+        const qs = params.toString() ? `?${params.toString()}` : "";
+        await apiRequest(`/api/memories/voice/${encodeURIComponent(id)}${qs}`, {
+          method: "DELETE",
+        });
+        if (shouldExcludeTurn && source) excludedTurns.add(source);
+      } catch {
+        failedCount += 1;
+      }
+    }
+    setExcludeVoiceTurn(false);
+    await Promise.all([load(), invalidateMemoryViews(false)]);
+    if (failedCount > 0) setActionError(copy.failed);
+    setDeleteBusy(false);
+  }
+
+  async function saveVoiceCorrection() {
+    if (!editingVoice || !voiceDraft.trim() || voiceSaving) return;
+    const target = editingVoice;
+    const clean = voiceDraft.trim();
+    const shouldExclude = voiceEditExcludeTurn;
+    setVoiceSaving(true);
+    setActionError("");
     try {
-      const qs = activeCompanionId ? `?companion_id=${encodeURIComponent(activeCompanionId)}` : "";
-      await apiRequest(`/api/memories/voice/${encodeURIComponent(item.id)}${qs}`, {
-        method: "DELETE",
-      });
-      await load();
+      const res = await apiRequest<{ memory: Memory }>(
+        `/api/memories/voice/${encodeURIComponent(target.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: clean,
+            companion_id: activeCompanionId,
+            locale,
+            exclude_turn: shouldExclude,
+          }),
+        },
+      );
+      setEditingVoice(null);
+      setVoiceDraft("");
+      setVoiceEditExcludeTurn(false);
+      void load(
+        (current) =>
+          current && {
+            ...current,
+            voiceMemories: (current.voiceMemories || []).filter((entry) => entry.id !== target.id),
+            memories: [res.memory, ...current.memories],
+          },
+        { revalidate: true },
+      );
+      await invalidateMemoryViews(false);
     } catch (cause) {
       setActionError(cause instanceof Error && cause.message ? cause.message : copy.failed);
-      await load();
     } finally {
-      setDeleteBusy(false);
+      setVoiceSaving(false);
+    }
+  }
+
+  async function pinVoiceMemory(item: VoiceMemoryItem) {
+    if (!isPremium || pinningVoiceId || item.kind !== "shared") return;
+    setPinningVoiceId(item.id);
+    setActionError("");
+    try {
+      const res = await apiRequest<{ memory: Memory }>(
+        `/api/memories/voice/${encodeURIComponent(item.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pinOnly: true,
+            companion_id: activeCompanionId,
+            locale,
+          }),
+        },
+      );
+      void load(
+        (current) =>
+          current && {
+            ...current,
+            voiceMemories: (current.voiceMemories || []).filter((entry) => entry.id !== item.id),
+            memories: [res.memory, ...current.memories],
+          },
+        { revalidate: true },
+      );
+      await invalidateMemoryViews(false);
+    } catch (cause) {
+      setActionError(cause instanceof Error && cause.message ? cause.message : copy.failed);
+    } finally {
+      setPinningVoiceId(null);
     }
   }
 
@@ -508,124 +649,287 @@ export default function MemoriesPage() {
           )}
           {voiceMemories.length > 0 && (
             <div className="space-y-6">
-              {[
-                {
-                  key: "shared",
-                  title: copy.voiceSharedTitle,
-                  subtitle: copy.voiceSharedSubtitle,
-                  items: sharedVoiceMemories,
-                  icon: HeartHandshake,
-                },
-                {
-                  key: "amara",
-                  title: copy.voiceAmaraTitle,
-                  subtitle: copy.voiceAmaraSubtitle,
-                  items: amaraVoiceMemories,
-                  icon: MessageSquare,
-                },
-              ]
-                .filter((section) => section.items.length > 0)
-                .map((section) => {
-                  const SectionIcon = section.icon;
-                  return (
-                    <section
-                      key={section.key}
-                      className="border border-[#d8c7b8] bg-[#fffdf8]"
-                      aria-labelledby={`voice-${section.key}`}
+              <div className="space-y-4 border border-[#dfd6ca] bg-[#fffdf8] p-4 sm:p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8d8479]" aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={voiceQuery}
+                      onChange={(event) => setVoiceQuery(event.target.value)}
+                      placeholder={copy.voiceSearchPlaceholder}
+                      aria-label={copy.voiceSearchPlaceholder}
+                      className="min-h-10 w-full border border-[#cfc5b7] bg-white pl-9 pr-3 text-sm text-[#282621] outline-none focus:border-[#a34f3d]"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(["all", "shared", "view", "interest", "plan"] as const).map((kindKey) => {
+                      const active = voiceKindFilter === kindKey;
+                      const label = kindKey === "all" ? copy.voiceFilterAll : copy.voiceKindLabels[kindKey];
+                      const count =
+                        kindKey === "all"
+                          ? voiceMemories.length
+                          : voiceMemories.filter((v) => v.kind === kindKey).length;
+                      return (
+                        <button
+                          key={kindKey}
+                          type="button"
+                          onClick={() => setVoiceKindFilter(kindKey)}
+                          className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                            active
+                              ? "border-[#9e4837] bg-[#9e4837] text-white"
+                              : "border-[#d8cfc2] bg-[#fffdf8] text-[#5c564e] hover:border-[#b9917f]"
+                          }`}
+                        >
+                          <span>{label}</span>
+                          <span className="opacity-75">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {filteredVoiceMemories.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#ebe3d8] pt-3">
+                    <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs text-[#625d55]">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleVoiceSelected}
+                        onChange={toggleSelectAllVisibleVoice}
+                        className="h-4 w-4 accent-[#9e4837]"
+                      />
+                      {copy.select} · {visibleVoiceIds.length} {copy.count}
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!selectedVoice.size}
+                      onClick={() => {
+                        setExcludeVoiceTurn(false);
+                        setBulkDeletingVoice(true);
+                      }}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border border-[#d8cfc2] px-3.5 text-xs font-medium text-[#9e4837] hover:bg-[#f6eae4] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#e8dfd4] bg-[#f6f0e8] px-5 py-4 sm:px-6">
-                        <div className="max-w-2xl">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <SectionIcon className="h-4 w-4 text-[#a34f3d]" strokeWidth={1.6} aria-hidden="true" />
-                            <h2 id={`voice-${section.key}`} className="font-serif text-2xl text-[#282621]">
-                              {section.title}
-                            </h2>
-                            <span className="text-xs text-[#817a70]">({section.items.length})</span>
-                            <span className="rounded-full border border-[#d4aa98] bg-[#faece5] px-2.5 py-0.5 text-[11px] font-medium text-[#8a3c2d]">
-                              {copy.voiceActiveBadge}
-                            </span>
-                          </div>
-                          <p className="mt-1.5 text-xs leading-6 text-[#6e685f]">{section.subtitle}</p>
-                        </div>
-                      </div>
-                      <ul className="divide-y divide-[#ebe3d8]">
-                        {section.items.map((item) => (
-                          <li key={item.id} className="px-5 py-5 sm:px-6">
-                            <div className="flex items-start justify-between gap-4">
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="rounded-full border border-[#d8cfc2] bg-[#f8f2ea] px-2.5 py-0.5 text-[11px] font-medium text-[#6e574d]">
-                                    {copy.voiceKindLabels[item.kind]}
-                                  </span>
-                                  <span className="text-sm font-semibold text-[#282621]">{item.topic}</span>
-                                </div>
-                                <p className="mt-2 break-words text-base leading-7 text-[#37332d]">{firstPersonMemory(item, locale)}</p>
-                                {item.kind === "view" && item.reason && (
-                                  <details className="mt-2 break-words text-sm leading-6 text-[#6e574d]">
-                                    <summary className="cursor-pointer">{copy.voiceChange}</summary>
-                                    <dl className="mt-2 space-y-2 border-l-2 border-[#ebe3d8] pl-3">
-                                      {item.trail && item.trail.length > 1 ? (
-                                        <div>
-                                          <dt className="text-xs">{copy.narrativeTrailHeading}</dt>
-                                          <dd>
-                                            <ol className="mt-1 space-y-1.5 text-xs leading-5 text-[#574f45]">
-                                              {[...item.trail].reverse().map((step, idx) => (
-                                                <li key={`${item.id}-step-${idx}`}>
-                                                  <span>“{step.quote}”</span>
-                                                  {step.at && <span className="ml-1.5 text-[#817a70]">({formatDate(step.at, false, locale)})</span>}
-                                                  {step.reason && (
-                                                    <span className="block text-[#756557]">
-                                                      {step.by === "user" ? copy.voiceEvidenceUser : copy.voiceEvidenceAmara}：“{step.reason}”
-                                                    </span>
-                                                  )}
-                                                </li>
-                                              ))}
-                                            </ol>
-                                          </dd>
-                                        </div>
-                                      ) : item.previous ? (
-                                        <div><dt className="text-xs">{copy.voicePrevious}</dt><dd>“{item.previous}”</dd></div>
-                                      ) : null}
-                                      <div>
-                                        <dt className="text-xs">{item.by === "user" ? copy.voiceEvidenceUser : copy.voiceEvidenceAmara}</dt>
-                                        <dd>“{item.reason}”</dd>
-                                      </div>
-                                      {(item.principle || item.criterion) && (
-                                        <div>
-                                          <dt className="text-xs">{copy.voicePrinciple}</dt>
-                                          <dd>{item.principle || (item.criterion && copy.voiceCriteria[item.criterion])}</dd>
-                                        </div>
-                                      )}
-                                    </dl>
-                                  </details>
-                                )}
-                                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-5 text-[#817a70]">
-                                  <details className="max-w-full break-words">
-                                    <summary className="cursor-pointer">{item.speaker === "user" ? copy.voiceSpeakerUser : copy.voiceSpeakerAmara}</summary>
-                                    <p className="mt-1 text-sm text-[#574f45]">“{item.quote}”</p>
-                                  </details>
-                                  {data?.memoryEnabled && <span>{item.webRecall
-                                    ? (locale === "zh" ? "网页聊天可用" : "Available in web chat")
-                                    : (locale === "zh" ? "仅原会话可用" : "Original conversation only")}</span>}
-                                  <span>{copy.updated} {formatDate(item.at, false, locale)}</span>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setDeletingVoice(item)}
-                                className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-2 text-sm font-medium text-[#9e4837] hover:bg-[#f6eae4]"
-                                aria-label={`${copy.delete}: ${item.topic}`}
-                              >
-                                <Trash2 className="h-4 w-4" />
-                                <span className="hidden sm:inline">{copy.delete}</span>
-                              </button>
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {copy.deleteSelected}
+                      {selectedVoice.size > 0 && ` (${selectedVoice.size})`}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {filteredVoiceMemories.length === 0 ? (
+                <p className="border border-[#dfd6ca] bg-[#fffdf8] px-5 py-6 text-sm text-[#6e685f]">
+                  {copy.voiceNoMatch}
+                </p>
+              ) : (
+                [
+                  {
+                    key: "shared",
+                    title: copy.voiceSharedTitle,
+                    subtitle: copy.voiceSharedSubtitle,
+                    items: sharedVoiceMemories,
+                    icon: HeartHandshake,
+                  },
+                  {
+                    key: "amara",
+                    title: copy.voiceAmaraTitle,
+                    subtitle: copy.voiceAmaraSubtitle,
+                    items: amaraVoiceMemories,
+                    icon: MessageSquare,
+                  },
+                ]
+                  .filter((section) => section.items.length > 0)
+                  .map((section) => {
+                    const SectionIcon = section.icon;
+                    return (
+                      <section
+                        key={section.key}
+                        className="border border-[#d8c7b8] bg-[#fffdf8]"
+                        aria-labelledby={`voice-${section.key}`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#e8dfd4] bg-[#f6f0e8] px-5 py-4 sm:px-6">
+                          <div className="max-w-2xl">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <SectionIcon className="h-4 w-4 text-[#a34f3d]" strokeWidth={1.6} aria-hidden="true" />
+                              <h2 id={`voice-${section.key}`} className="font-serif text-2xl text-[#282621]">
+                                {section.title}
+                              </h2>
+                              <span className="text-xs text-[#817a70]">({section.items.length})</span>
+                              <span className="rounded-full border border-[#d4aa98] bg-[#faece5] px-2.5 py-0.5 text-[11px] font-medium text-[#8a3c2d]">
+                                {copy.voiceActiveBadge}
+                              </span>
                             </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  );
-                })}
+                            <p className="mt-1.5 text-xs leading-6 text-[#6e685f]">{section.subtitle}</p>
+                          </div>
+                        </div>
+                        <ul className="divide-y divide-[#ebe3d8]">
+                          {section.items.map((item) => {
+                            const isChecked = selectedVoice.has(item.id);
+                            return (
+                              <li
+                                key={item.id}
+                                className={`px-5 py-5 transition-colors sm:px-6 ${isChecked ? "bg-[#f3ebe2]" : ""}`}
+                              >
+                                <div className="flex items-start justify-between gap-4">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleVoiceSelect(item.id)}
+                                    aria-label={`${copy.select}: ${item.topic}`}
+                                    className={`mt-1 flex h-5 w-5 shrink-0 items-center justify-center border ${
+                                      isChecked
+                                        ? "border-[#9e4837] bg-[#9e4837] text-white"
+                                        : "border-[#cfc5b7] bg-[#fffdf8]"
+                                    }`}
+                                  >
+                                    {isChecked && <Check className="h-3.5 w-3.5" />}
+                                  </button>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="rounded-full border border-[#d8cfc2] bg-[#f8f2ea] px-2.5 py-0.5 text-[11px] font-medium text-[#6e574d]">
+                                        {copy.voiceKindLabels[item.kind]}
+                                      </span>
+                                      <span className="text-sm font-semibold text-[#282621]">{item.topic}</span>
+                                    </div>
+                                    <p className="mt-2 break-words text-base leading-7 text-[#37332d]">{firstPersonMemory(item, locale)}</p>
+                                    {item.kind === "view" && item.reason && (
+                                      <details className="mt-2 break-words text-sm leading-6 text-[#6e574d]">
+                                        <summary className="cursor-pointer">{copy.voiceChange}</summary>
+                                        <dl className="mt-2 space-y-2 border-l-2 border-[#ebe3d8] pl-3">
+                                          {item.trail && item.trail.length > 1 ? (
+                                            <div>
+                                              <dt className="text-xs">{copy.narrativeTrailHeading}</dt>
+                                              <dd>
+                                                <ol className="mt-1 space-y-1.5 text-xs leading-5 text-[#574f45]">
+                                                  {[...item.trail].reverse().map((step, idx) => (
+                                                    <li key={`${item.id}-step-${idx}`}>
+                                                      <span>“{step.quote}”</span>
+                                                      {step.at && <span className="ml-1.5 text-[#817a70]">({formatDate(step.at, false, locale)})</span>}
+                                                      {step.reason && (
+                                                        <span className="block text-[#756557]">
+                                                          {step.by === "user" ? copy.voiceEvidenceUser : copy.voiceEvidenceAmara}：“{step.reason}”
+                                                        </span>
+                                                      )}
+                                                    </li>
+                                                  ))}
+                                                </ol>
+                                              </dd>
+                                            </div>
+                                          ) : item.previous ? (
+                                            <div><dt className="text-xs">{copy.voicePrevious}</dt><dd>“{item.previous}”</dd></div>
+                                          ) : null}
+                                          <div>
+                                            <dt className="text-xs">{item.by === "user" ? copy.voiceEvidenceUser : copy.voiceEvidenceAmara}</dt>
+                                            <dd>“{item.reason}”</dd>
+                                          </div>
+                                          {(item.principle || item.criterion) && (
+                                            <div>
+                                              <dt className="text-xs">{copy.voicePrinciple}</dt>
+                                              <dd>{item.principle || (item.criterion && copy.voiceCriteria[item.criterion])}</dd>
+                                            </div>
+                                          )}
+                                        </dl>
+                                      </details>
+                                    )}
+                                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-5 text-[#817a70]">
+                                      <details className="max-w-full break-words">
+                                        <summary className="cursor-pointer">{item.speaker === "user" ? copy.voiceSpeakerUser : copy.voiceSpeakerAmara}</summary>
+                                        <p className="mt-1 text-sm text-[#574f45]">“{item.quote}”</p>
+                                      </details>
+                                      {data?.memoryEnabled && <span>{item.webRecall
+                                        ? (locale === "zh" ? "网页聊天可用" : "Available in web chat")
+                                        : (locale === "zh" ? "仅原会话可用" : "Original conversation only")}</span>}
+                                      <span>{copy.updated} {formatDate(item.at, false, locale)}</span>
+                                      {isPremium && item.kind === "shared" && item.speaker === "user" && (
+                                        <button
+                                          type="button"
+                                          disabled={pinningVoiceId === item.id}
+                                          onClick={() => void pinVoiceMemory(item)}
+                                          className="inline-flex items-center gap-1 text-[#8a4736] underline underline-offset-2 disabled:opacity-50"
+                                        >
+                                          <Pin className="h-3 w-3" aria-hidden="true" />
+                                          {copy.voicePinLabel}
+                                        </button>
+                                      )}
+                                      {item.kind === "shared" && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingVoice(item);
+                                            setVoiceDraft(item.quote);
+                                            setVoiceEditExcludeTurn(false);
+                                          }}
+                                          className="text-[#6e574d] underline underline-offset-2"
+                                        >
+                                          {copy.voiceEditLabel}
+                                        </button>
+                                      )}
+                                    </div>
+                                    {editingVoice?.id === item.id && (
+                                      <form
+                                        className="mt-3 space-y-2.5 border-l-2 border-[#c8a894] bg-[#fbf7ef] p-3"
+                                        onSubmit={(event) => {
+                                          event.preventDefault();
+                                          void saveVoiceCorrection();
+                                        }}
+                                      >
+                                        <p className="text-xs text-[#6e685f]">{copy.voiceEditHint}</p>
+                                        <textarea
+                                          aria-label={copy.voiceEditLabel}
+                                          maxLength={500}
+                                          required
+                                          value={voiceDraft}
+                                          onChange={(event) => setVoiceDraft(event.target.value)}
+                                          className="block w-full border border-[#cfc5b7] bg-white p-2.5 text-sm text-[#282621]"
+                                        />
+                                        <label className="flex cursor-pointer items-center gap-2 text-xs text-[#5e584f]">
+                                          <input
+                                            type="checkbox"
+                                            checked={voiceEditExcludeTurn}
+                                            onChange={(event) => setVoiceEditExcludeTurn(event.target.checked)}
+                                            className="h-3.5 w-3.5 accent-[#9e4837]"
+                                          />
+                                          {copy.voiceExcludeTurnLabel}
+                                        </label>
+                                        <div className="flex items-center gap-4 text-xs">
+                                          <button
+                                            type="submit"
+                                            disabled={voiceSaving || voiceDraft.trim().length < 2}
+                                            className="font-semibold text-[#9e4837] underline disabled:opacity-45"
+                                          >
+                                            {locale === "zh" ? "保存" : "Save"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={voiceSaving}
+                                            onClick={() => setEditingVoice(null)}
+                                            className="text-[#6e685f]"
+                                          >
+                                            {locale === "zh" ? "取消" : "Cancel"}
+                                          </button>
+                                        </div>
+                                      </form>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setExcludeVoiceTurn(false);
+                                      setDeletingVoice(item);
+                                    }}
+                                    className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-2 text-sm font-medium text-[#9e4837] hover:bg-[#f6eae4]"
+                                    aria-label={`${copy.delete}: ${item.topic}`}
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                    <span className="hidden sm:inline">{copy.delete}</span>
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    );
+                  })
+              )}
             </div>
           )}
 
@@ -897,15 +1201,60 @@ export default function MemoriesPage() {
         </div>
       )}
 
-      {deletingVoice && (
-        <ConfirmDialog
-          title={copy.voiceDeleteTitle}
-          description={`「${deletingVoice.topic}」${firstPersonMemory(deletingVoice, locale)}\n${copy.voiceDeleteBody}`}
-          confirmLabel={copy.voiceDeleteConfirm}
-          busy={deleteBusy}
-          onCancel={() => setDeletingVoice(null)}
-          onConfirm={() => void removeVoiceMemory(deletingVoice)}
-        />
+      {(deletingVoice || bulkDeletingVoice) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#282621]/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="voice-delete-dialog-title"
+        >
+          <div className="w-full max-w-md border border-[#d8c7b8] bg-[#fffdf8] p-6 shadow-xl">
+            <h2 id="voice-delete-dialog-title" className="font-serif text-2xl text-[#282621]">
+              {deletingVoice ? copy.voiceDeleteTitle : copy.voiceBulkDeleteTitle}
+            </h2>
+            <p className="mt-3 whitespace-pre-line text-sm leading-6 text-[#5e584f]">
+              {deletingVoice
+                ? `「${deletingVoice.topic}」${firstPersonMemory(deletingVoice, locale)}\n${copy.voiceDeleteBody}`
+                : `${selectedVoice.size} ${copy.selected}。${copy.voiceBulkDeleteBody}`}
+            </p>
+            <label className="mt-4 flex cursor-pointer items-start gap-2.5 border-t border-[#ebe3d8] pt-3.5 text-xs leading-5 text-[#574f45]">
+              <input
+                type="checkbox"
+                checked={excludeVoiceTurn}
+                onChange={(event) => setExcludeVoiceTurn(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#9e4837]"
+              />
+              <span>{copy.voiceExcludeTurnLabel}</span>
+            </label>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => {
+                  setDeletingVoice(null);
+                  setBulkDeletingVoice(false);
+                  setExcludeVoiceTurn(false);
+                }}
+                className="min-h-10 px-4 text-sm text-[#6e685f] hover:text-[#282621]"
+              >
+                {locale === "zh" ? "取消" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() =>
+                  void removeVoiceMemories(
+                    deletingVoice ? [deletingVoice.id] : Array.from(selectedVoice),
+                    excludeVoiceTurn,
+                  )
+                }
+                className="min-h-10 rounded-[10px] bg-[#9e4837] px-5 text-sm font-semibold text-white hover:bg-[#833a2c] disabled:opacity-45"
+              >
+                {deletingVoice ? copy.voiceDeleteConfirm : copy.bulkConfirm}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {deleting && (
         <ConfirmDialog

@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useInvalidateMemoryViews } from "@/components/console-query";
 import { useSessionContext } from "@supabase/auth-helpers-react";
-import { BookOpen, Check, ChevronRight, ExternalLink, Loader2, LogOut, MessageCircle, WalletCards } from "lucide-react";
+import { BookOpen, Check, ChevronRight, ExternalLink, Loader2, LogOut, MessageCircle, Trash2, WalletCards } from "lucide-react";
 import { useMembership } from "@/components/membership-provider";
+import { useCompanionSpace } from "@/components/companion-space";
 import { apiRequest, ErrorState, formatDate, PageLoader } from "@/components/amara-ui";
 import { useLocale } from "@/components/locale-provider";
 import { CompanionSwitcher } from "@/components/companion-switcher";
@@ -18,7 +20,9 @@ const FEEDBACK_HREF = process.env.NEXT_PUBLIC_FEEDBACK_URL?.trim() || "/contact"
 const FEEDBACK_EXTERNAL = /^https?:\/\//i.test(FEEDBACK_HREF);
 
 export default function SettingsPage() {
+  const invalidateMemoryViews = useInvalidateMemoryViews();
   const { session, supabaseClient } = useSessionContext();
+  const activeCompanionId = useCompanionSpace().profiles?.activeCompanionId || null;
   const { tier, expiresAt, loading: membershipLoading } = useMembership();
   const { setLocale, locale } = useLocale();
   const isFree = tier === "free";
@@ -31,6 +35,10 @@ export default function SettingsPage() {
   const [actionError, setActionError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const [clearExcludeHistory, setClearExcludeHistory] = useState(false);
+  const [clearingMemories, setClearingMemories] = useState(false);
+  const [clearDone, setClearDone] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
   const [portalError, setPortalError] = useState("");
   const [signingOut, setSigningOut] = useState(false);
@@ -74,6 +82,7 @@ export default function SettingsPage() {
     setActionError("");
     try {
       await apiRequest<SettingsResponse>("/api/settings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+      if (patch.memory_enabled !== undefined) void invalidateMemoryViews();
       setSaved(true);
     } catch (cause) {
       setSettings(previous);
@@ -101,6 +110,31 @@ export default function SettingsPage() {
       setExportError(copy.exportFailed);
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function handleClearAllMemories() {
+    if (clearingMemories) return;
+    setClearingMemories(true);
+    setActionError("");
+    setClearDone(false);
+    try {
+      await apiRequest("/api/memories", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          companion_id: activeCompanionId,
+          exclude_history: clearExcludeHistory,
+        }),
+      });
+      setClearDialogOpen(false);
+      setClearExcludeHistory(false);
+      setClearDone(true);
+      void invalidateMemoryViews();
+    } catch {
+      setActionError(copy.clearMemoriesFailed);
+    } finally {
+      setClearingMemories(false);
     }
   }
 
@@ -211,6 +245,21 @@ export default function SettingsPage() {
             <div className="mt-4 divide-y divide-[#ded7cc] border-y border-[#ded7cc]">
               <Link href="/memories" className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><BookOpen className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{copy.viewMemories}</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>
               <button type="button" onClick={() => void exportData()} disabled={exporting} className="flex min-h-16 w-full items-center justify-between gap-4 py-4 text-left text-sm font-medium hover:text-[#923f30] disabled:cursor-wait disabled:opacity-60"><span>{exporting ? copy.exporting : copy.exportData}</span>{exporting ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0" />}</button>
+              <button
+                type="button"
+                disabled={clearingMemories}
+                onClick={() => {
+                  setClearExcludeHistory(false);
+                  setClearDialogOpen(true);
+                }}
+                className="flex min-h-16 w-full items-center justify-between gap-4 py-4 text-left text-sm font-medium text-[#923f30] hover:text-[#783024] disabled:cursor-wait disabled:opacity-60"
+              >
+                <span className="flex items-center gap-3">
+                  <Trash2 className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />
+                  {clearingMemories ? copy.clearingMemories : copy.clearMemories}
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0" />
+              </button>
               <Link href="/cancellation" className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><WalletCards className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{copy.cancel}</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>
               {FEEDBACK_EXTERNAL ? (
                 <a href={FEEDBACK_HREF} target="_blank" rel="noopener noreferrer" className="flex min-h-16 items-center justify-between gap-4 py-4 text-sm font-medium hover:text-[#923f30]"><span className="flex items-center gap-3"><MessageCircle className="h-5 w-5 text-[#a34f3d]" strokeWidth={1.6} />{locale === "zh" ? "体验反馈与问题回报" : "Send feedback or report an issue"}</span><ChevronRight className="h-4 w-4 shrink-0" /></a>
@@ -219,6 +268,12 @@ export default function SettingsPage() {
               )}
             </div>
             <p className="mt-3 text-xs leading-6 text-[#817a70]">{copy.exportBody}</p>
+            {clearDone && (
+              <p role="status" className="mt-3 flex items-center gap-2 text-sm text-[#53634b]">
+                <Check className="h-4 w-4" />
+                {copy.clearMemoriesDone}
+              </p>
+            )}
             {exportError && <p role="alert" className="mt-3 text-sm text-[#923f30]">{exportError}</p>}
             <p className="mt-6 text-xs leading-6 text-[#817a70]">
               {copy.renewal}{" "}
@@ -250,6 +305,52 @@ export default function SettingsPage() {
           </section>
         </div>
       ) : null}
+
+      {clearDialogOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#282621]/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-memories-dialog-title"
+        >
+          <div className="w-full max-w-md border border-[#d8c7b8] bg-[#fffdf8] p-6 shadow-xl">
+            <h2 id="clear-memories-dialog-title" className="font-serif text-2xl text-[#282621]">
+              {copy.clearMemoriesTitle}
+            </h2>
+            <p className="mt-3 text-sm leading-6 text-[#5e584f]">{copy.clearMemoriesBody}</p>
+            <label className="mt-4 flex cursor-pointer items-start gap-2.5 border-t border-[#ebe3d8] pt-3.5 text-xs leading-5 text-[#574f45]">
+              <input
+                type="checkbox"
+                checked={clearExcludeHistory}
+                onChange={(event) => setClearExcludeHistory(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#9e4837]"
+              />
+              <span>{copy.clearMemoriesExcludeHistory}</span>
+            </label>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={clearingMemories}
+                onClick={() => {
+                  setClearDialogOpen(false);
+                  setClearExcludeHistory(false);
+                }}
+                className="min-h-10 px-4 text-sm text-[#6e685f] hover:text-[#282621]"
+              >
+                {locale === "zh" ? "取消" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                disabled={clearingMemories}
+                onClick={() => void handleClearAllMemories()}
+                className="min-h-10 rounded-[10px] bg-[#9e4837] px-5 text-sm font-semibold text-white hover:bg-[#833a2c] disabled:opacity-45"
+              >
+                {clearingMemories ? copy.clearingMemories : copy.clearMemoriesConfirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

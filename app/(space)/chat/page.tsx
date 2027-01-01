@@ -21,6 +21,7 @@ import { MembershipBenefits, plusBenefits } from "@/components/membership-benefi
 import { formatUsd, isCheckoutPlanId, SUPPORT_EMAIL, type MembershipPlan } from "@/lib/membership-plans";
 import { openWaffoCheckout } from "@/lib/waffo-browser";
 import { useCompanionSpace } from "@/components/companion-space";
+import { useInvalidateMemoryViews } from "@/components/console-query";
 import { trackProductEvent } from "@/lib/product-events";
 import {
   buildChatTimeline,
@@ -32,7 +33,7 @@ import {
 } from "@/lib/chat-timeline";
 
 type Message = ChatTimelineMessage;
-type StoredMessage = Pick<Message, "role" | "content" | "created_at" | "cue" | "sticker"> & { id: string };
+type StoredMessage = Pick<Message, "role" | "content" | "created_at" | "cue" | "sticker" | "turnId" | "excluded" | "ephemeral"> & { id: string };
 type PendingTurn = {
   fingerprint: string;
   id: string;
@@ -62,6 +63,7 @@ interface Quota {
 }
 
 function ChatInner() {
+  const invalidateMemoryViews = useInvalidateMemoryViews();
   const { session, isLoading: sessionLoading } = useSessionContext();
   const membership = useMembership();
   const { locale, isReady: localeReady } = useLocale();
@@ -105,6 +107,7 @@ function ChatInner() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [timeZone, setTimeZone] = useState("UTC");
   const [showPaySuccess, setShowPaySuccess] = useState(false);
+  const [excludingKey, setExcludingKey] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const sessionIdRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
@@ -362,7 +365,15 @@ function ChatInner() {
 
     const deliverSavedReply = (
       savedReply: string,
-      meta: { userMessageId?: string; replyId?: string; cue?: string; sticker?: string },
+      meta: {
+        userMessageId?: string;
+        replyId?: string;
+        turnId?: string;
+        cue?: string;
+        sticker?: string;
+        ephemeral?: boolean;
+        usedMemories?: number;
+      },
     ) => {
       setMessages((current) => current.map((message) => {
         if (message.localId === userKey) return { ...message, id: meta.userMessageId };
@@ -370,9 +381,12 @@ function ChatInner() {
           return {
             ...message,
             id: meta.replyId,
+            turnId: meta.turnId || turnId,
             content: savedReply,
             cue: meta.cue,
             sticker: meta.sticker,
+            ...(meta.ephemeral ? { ephemeral: true } : {}),
+            ...(meta.usedMemories && meta.usedMemories > 0 ? { usedMemories: meta.usedMemories } : {}),
             typing: false,
             created_at: new Date().toISOString(),
           };
@@ -471,9 +485,13 @@ function ChatInner() {
       }
       const { reply: savedReply, cue, sticker } = await readChatReply(response, chatCopy[requestLocale].networkError);
       if (!isCurrentCompanion(runId, companionId)) return;
+      const usedHeader = Number(response.headers.get("x-used-memories") || "0");
       deliverSavedReply(savedReply, {
         cue,
         sticker,
+        turnId: response.headers.get("x-turn-id") || turnId,
+        ephemeral: activeEphemeral,
+        usedMemories: Number.isFinite(usedHeader) && usedHeader > 0 ? usedHeader : undefined,
         userMessageId: response.headers.get("x-user-message-id") || undefined,
         replyId: response.headers.get("x-reply-message-id") || undefined,
       });
@@ -514,6 +532,39 @@ function ChatInner() {
         setLoading(false);
         setSlowReplyHint("none");
       }
+    }
+  }
+
+  async function handleExcludeTurn(target: Message) {
+    const companionId = companionRef.current?.id;
+    if (!companionId || excludingKey || target.excluded) return;
+    if (!target.turnId && !target.id) return;
+    const key = target.localId;
+    setExcludingKey(key);
+    setSendError("");
+    try {
+      const res = await fetch("/api/companion/turns/exclude", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          companion_id: companionId,
+          ...(target.turnId ? { turn_id: target.turnId } : {}),
+          ...(target.id ? { message_id: target.id } : {}),
+        }),
+      });
+      if (!res.ok) throw new Error("exclude failed");
+      void invalidateMemoryViews();
+      setMessages((current) =>
+        current.map((item) =>
+          item.localId === key || (target.turnId && item.turnId === target.turnId)
+            ? { ...item, excluded: true }
+            : item,
+        ),
+      );
+    } catch {
+      setSendError(copy.saveFailed);
+    } finally {
+      setExcludingKey(null);
     }
   }
 
@@ -711,6 +762,34 @@ function ChatInner() {
                             style={{ animationDelay: `${dot * 0.24}s`, animationDuration: "1.4s" }}
                           />
                         ))}
+                      </div>
+                    )}
+                    {!isUser && !showTyping && !msg.archived && !msg.ephemeral && Boolean(msg.turnId) && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-[#8A8175]">
+                        {!msg.excluded && typeof msg.usedMemories === "number" && msg.usedMemories > 0 && (
+                          <Link
+                            href="/memories"
+                            className="hover:text-[#A34F3D] hover:underline hover:underline-offset-2"
+                          >
+                            {fillCopy(copy.usedMemoriesLabel, { count: msg.usedMemories })}
+                          </Link>
+                        )}
+                        {msg.excluded ? (
+                          <span className="inline-flex items-center gap-1 text-[#7D7367]">
+                            <EyeOff className="h-3 w-3" aria-hidden="true" />
+                            {copy.turnExcluded}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={excludingKey === msg.localId}
+                            onClick={() => void handleExcludeTurn(msg)}
+                            className="inline-flex items-center gap-1 text-[#8A8175] transition-colors hover:text-[#A34F3D] disabled:opacity-50"
+                          >
+                            <EyeOff className="h-3 w-3" aria-hidden="true" />
+                            {excludingKey === msg.localId ? copy.excludingTurn : copy.excludeTurn}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

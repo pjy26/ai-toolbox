@@ -4,6 +4,9 @@ import { getAmaraSticker } from "./amara-stickers";
 export interface ReplyMeta {
   cue?: string;
   sticker?: string;
+  turnId?: string;
+  excluded?: boolean;
+  ephemeral?: boolean;
 }
 
 // The cue, sticker, and reviewed text belong to the same committed turn. A missing
@@ -69,29 +72,41 @@ export async function readReplyMeta(
   const meta = new Map<string, ReplyMeta>();
   if (!ids.length) return meta;
   try {
-    const run = (withSticker: boolean) =>
+    const run = (cols: string) =>
       admin
         .from("chat_turns")
-        .select(withSticker ? "assistant_message_id,reply_cue,reply_sticker" : "assistant_message_id,reply_cue")
+        .select(cols)
         .eq("user_id", userId)
         .eq("companion_id", companionId)
         .in("assistant_message_id", ids)
         .abortSignal(AbortSignal.timeout(1000));
-    let res = await run(true);
+    let res = await run("id,assistant_message_id,excluded,is_ephemeral,reply_cue,reply_sticker");
     if (res.error?.code === "42703" || res.error?.code === "PGRST204") {
-      res = await run(false);
+      res = await run("assistant_message_id,reply_cue,reply_sticker");
+    }
+    if (res.error?.code === "42703" || res.error?.code === "PGRST204") {
+      res = await run("assistant_message_id,reply_cue");
     }
     for (const row of ((res.data ?? []) as unknown as Array<{
+      id?: string | null;
       assistant_message_id: string;
+      excluded?: boolean | null;
+      is_ephemeral?: boolean | null;
       reply_cue?: string | null;
       reply_sticker?: string | null;
     }>)) {
       const cue = typeof row.reply_cue === "string" && row.reply_cue ? row.reply_cue : undefined;
       const validSticker = getAmaraSticker(row.reply_sticker)?.id;
-      if (cue || validSticker) {
+      const turnId = typeof row.id === "string" && row.id ? row.id : undefined;
+      const excluded = row.excluded === true ? true : undefined;
+      const ephemeral = row.is_ephemeral === true ? true : undefined;
+      if (cue || validSticker || turnId || excluded || ephemeral) {
         meta.set(row.assistant_message_id, {
           ...(cue ? { cue } : {}),
           ...(validSticker ? { sticker: validSticker } : {}),
+          ...(turnId ? { turnId } : {}),
+          ...(excluded ? { excluded: true } : {}),
+          ...(ephemeral ? { ephemeral: true } : {}),
         });
       }
     }

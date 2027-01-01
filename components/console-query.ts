@@ -1,6 +1,6 @@
 "use client";
 
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { ApiError, apiRequest } from "@/components/amara-ui";
 import { useCompanionSpace } from "@/components/companion-space";
 import { useMembership } from "@/components/membership-provider";
@@ -12,6 +12,19 @@ export function useConsoleKey(path: string) {
   const id = profiles.activeCompanionId;
   const url = id ? path + (path.includes("?") ? "&" : "?") + "companion_id=" + encodeURIComponent(id) : path;
   return [url, tier] as const;
+}
+
+// Console keys are [URL, tier]. Evict unmounted pages too, so navigating
+// back after a withdrawal never paints the previous data before revalidation.
+export function useInvalidateMemoryViews() {
+  const { mutate } = useSWRConfig();
+  return (includeMemories = true) => mutate((key) => {
+    const url = Array.isArray(key) ? key[0] : key;
+    if (typeof url !== "string") return false;
+    const path = url.split("?")[0];
+    return (includeMemories && path === "/api/memories") ||
+      ["/api/app/home", "/api/people", "/api/insights", "/api/moments"].includes(path);
+  }, undefined, { revalidate: true });
 }
 
 export function useConsoleQuery<T>(path: string) {

@@ -2,11 +2,15 @@ export const CHAT_TIME_CLUSTER_MS = 5 * 60 * 1000;
 
 export type ChatTimelineMessage = {
   id?: string;
+  turnId?: string;
   localId: string;
   role: "user" | "assistant";
   content: string;
   cue?: string;
   sticker?: string;
+  excluded?: boolean;
+  ephemeral?: boolean;
+  usedMemories?: number;
   created_at?: string;
   animate?: boolean;
   archived?: boolean;

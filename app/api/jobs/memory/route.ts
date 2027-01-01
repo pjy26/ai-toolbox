@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     let errors = 0;
     while (Date.now() - started < MEMORY_JOB_TIME_BUDGET_MS - 13_000) {
       try {
-        const count = await processVoiceJob(admin,null,targetCompanionId);
+        const count = await processVoiceJob(admin,null,targetCompanionId,undefined,undefined,undefined,{syncSideEffects:true});
         if (count === null) break;
         recovered++;
       } catch {

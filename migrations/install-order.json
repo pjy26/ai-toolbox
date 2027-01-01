@@ -40,5 +40,6 @@
   "migrations/amara_reply_cues.sql",
   "migrations/amara_long_memory.sql",
   "migrations/amara_reply_stickers.sql",
-  "migrations/chat_outreach.sql"
+  "migrations/chat_outreach.sql",
+  "migrations/memory_completeness_v9.sql"
 ]

@@ -172,6 +172,7 @@ export async function runCompanionTurn({
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-store",
       "x-session-id": sessionId,
+      "x-turn-id": turnId,
       "x-user-message-id": turn.message_id,
       "x-is-member": isMember ? "1" : "0",
       ...(ephemeralMode ? { "x-ephemeral-turn": "1" } : {}),
@@ -223,6 +224,9 @@ export async function runCompanionTurn({
         webDb: channel === "web" ? supabase : undefined,
         enabled: !legacy && !tzRes.error && tzRes.data?.memory_enabled !== false,
       });
+      if (voice.memory && voice.used.length > 0) {
+        headers["x-used-memories"] = String(voice.used.length);
+      }
       const exprCfg = getExpressionBrainConfig();
       const thinkingCfg = getThinkingModuleConfig();
       let persistedReply = "";
@@ -345,7 +349,7 @@ export async function runCompanionTurn({
         if (!persistedReply) return;
         try {
           const savedCount = durable
-              ? await processVoiceJob(admin,turnId,scope.companionId) ?? 0
+              ? await processVoiceJob(admin,turnId,scope.companionId,undefined,undefined,undefined,{syncSideEffects:true}) ?? 0
               : await saveCompanionVoice(admin, scope, voice, persistedReply);
           if (savedCount > 0) {
             await recordProductEvent(supabase, userId, "memory_extract_completed", {

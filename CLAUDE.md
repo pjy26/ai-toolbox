@@ -66,7 +66,7 @@ export default function ClientForm() { ... }
 - `reasoning_content` 永远不展示、不落库。
 
 ### 6. 会员等级是服务端权限边界
-- Free：不限次数对话、基础记忆、Today / About You / 一位重要的人；Plus：Dreams、Letters、Moments、多维记忆分析。对话次数不是付费边界，功能才是。
+- Free：不限次数对话、基础记忆、Today / About You / 一位重要的人；Plus：不限人数的重要的人、Dreams、Letters、Moments（关系手记）；Premium：多维记忆分析（Insights）与核心记忆置顶。对话次数不是付费边界，功能才是。
 - 判断统一走 `activeMembershipTier()`（`lib/admin-membership.ts`），服务端必须校验，不能只靠前端隐藏入口。
 - 夜间 Dream 任务对 Free 账号直接跳过（`lib/dream-nightly.ts` 会读 `profiles` 会员字段），改夜间逻辑时别绕过这层。
 
@@ -96,4 +96,4 @@ export default function ClientForm() { ... }
 - `.env.local` 目前是占位值，只保证构建/测试能跑；联调前替换成 Vercel 的真实值。
 ### 8. 旧四层阶段引擎已废除，本节仅留会员边界备忘
 （历史条目：旧 `computeStageAdvance` / STAGE_AROUSAL_THRESHOLD / STAGE_DAILY_CAP 已被第 7 节的 Knapp 引擎取代，不要再按 arousal 机械加分改代码；stage_date / stage_day_count 列仍在表里但不再驱动晋升。）
-免费账号不限对话次数，使用基础记忆、今天、关于你和一位重要的人；瞬间、梦境、信件和多维记忆分析属于 Plus。
+免费账号不限对话次数，使用基础记忆、今天、关于你和一位重要的人；不限人数的重要的人、瞬间（关系手记）、梦境和信件属于 Plus；多维记忆分析与核心记忆置顶属于 Premium。

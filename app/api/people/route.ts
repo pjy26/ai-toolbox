@@ -67,20 +67,15 @@ async function savePeople(
   people: ImportantPerson[],
 ) {
   const admin = createServerAdminClient();
-  const { error } = await admin
-    .from("user_profiles")
-    .upsert(
-      {
-        companion_id: companionId,
-        profile: {
-          ...profile,
-          important_people: serializePeopleList(people),
-        },
-      },
-      { onConflict: "companion_id" },
-    );
-  if (!error) await invalidateCompanionSuggestionCache(admin, userId, companionId);
-  return error;
+  const { data, error } = await admin.rpc("replace_voice_people", {
+    p_user: userId,
+    p_companion: companionId,
+    p_expected: profile.important_people ?? null,
+    p_people: serializePeopleList(people),
+  });
+  if (error || data !== true) return error ?? new Error("People changed");
+  await invalidateCompanionSuggestionCache(admin, userId, companionId);
+  return null;
 }
 
 export async function GET(req: Request) {
@@ -153,7 +148,8 @@ export async function POST(req: Request) {
   const existing = people.find((item) => normalizePersonKey(item.name) === key);
 
   if (existing) {
-    if (relation) existing.relation = relation;
+    existing.keepPerson = true;
+    if (relation) { existing.relation = relation; delete existing.voiceRelationTurnId; }
     if (note && !existing.updates.some((u) => u.text === note)) {
       existing.updates = [{ text: note, at: nowIso }, ...existing.updates].slice(0, 20);
     }
@@ -169,6 +165,7 @@ export async function POST(req: Request) {
       id: `person_${Buffer.from(key, "utf8").toString("base64url").slice(0, 32)}_${Date.now().toString(36)}`,
       name,
       relation,
+      keepPerson: true,
       updates: note ? [{ text: note, at: nowIso }] : [],
       updated_at: nowIso,
       extraDetails: [],
@@ -238,7 +235,8 @@ export async function PATCH(req: Request) {
 
   const nowIso = new Date().toISOString();
   if (nextName) target.name = nextName;
-  if (nextRelation !== undefined) target.relation = nextRelation;
+  if (nextName || nextRelation !== undefined || addNote) target.keepPerson = true;
+  if (nextRelation !== undefined) { target.relation = nextRelation; delete target.voiceRelationTurnId; }
   if (removeNoteIndex !== null && removeNoteIndex >= 0 && removeNoteIndex < target.updates.length) {
     target.updates.splice(removeNoteIndex, 1);
   }
