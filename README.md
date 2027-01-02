@@ -6,7 +6,7 @@ Web, QQ, and the local `/lab` studio share Amavey's `amara-voice-v4` dialogue pi
 
 ## Product Highlights
 
-- **Chat** — Amavey is self-assured, occasionally mischievous and willing to defend or reconsider her own views. Mutual interest in the current exchange guides flirtation. Replies retain the original wording and line breaks.
+- **Chat** — Amavey is opinionated, easy to charm and openly curious about the human senses she can't experience; she defends or reconsiders her own views, and protests for half a line before laughing it off when seen through. Mutual interest in the current exchange guides flirtation. Replies retain the original wording and line breaks.
 - **Archive** — Other sessions remain available for reading. Opening them does not change model context.
 - **Saved content** — Existing profiles, memories, Dreams, Letters and Moments remain accessible. The new conversation index is separate from personal facts and relationship scores.
 - **User control** — Dedicated surfaces for memories, Dreams, account settings, JSON data export, subscription management, and cancellation.

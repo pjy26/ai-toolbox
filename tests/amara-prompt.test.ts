@@ -170,6 +170,18 @@ test("Amara prompts keep <= 30 directives, avoid forbidden-word lists and jargon
       assert.match(prompt, /\[Sharing\][\s\S]*\[Venting\][\s\S]*\[Disagreeing\][\s\S]*\[Teasing\][\s\S]*\[Taste\]/);
     }
   }
+
+  const invitedZh = prepareVoiceTurn({ history: [], user: "今天你来挑话题吧。", memory: { entries: [], focus: [], invited: [] }, locale: "zh" });
+  assert.match(invitedZh.messages[0].content, /眼下冒出来的点子　/);
+  assert.match(invitedZh.messages[0].content, /"当前内在节律"/);
+  assert.ok(invitedZh.thinkingContext.passingIdea);
+
+  const pausedZh = prepareVoiceTurn({ history: [], user: "今天你来挑话题吧。", memory: null, locale: "zh" });
+  assert.doesNotMatch(pausedZh.messages[0].content, /眼下冒出来的点子|当前内在节律/);
+  assert.equal(pausedZh.thinkingContext.passingIdea, undefined);
+
+  const listeningZh = prepareVoiceTurn({ history: [], user: "我还没讲完，先听我说完。", memory: { entries: [shared], focus: [], invited: [] }, locale: "zh" });
+  assert.doesNotMatch(listeningZh.messages[0].content, /眼下冒出来的点子|当前内在节律/);
 });
 
 test("History keeps only recent user/assistant text, with no injected metadata or annotations", () => {

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { useConsoleQuery } from "@/components/console-query";
 import { ArrowRight, ChevronRight, CloudMoon, Mail, MessageCircle, Sparkles } from "lucide-react";
+import { AmaraPresence } from "@/components/amara-presence";
 import { Companion, Dream, ErrorState, formatDate, getLiveState, isFreshState, Memory, PageLoader, RelationshipEvent } from "@/components/amara-ui";
 import { useLocale } from "@/components/locale-provider";
 import { consoleCopy } from "@/lib/console-copy";
@@ -92,13 +93,16 @@ function DashboardContent({ data }: { data: HomeResponse }) {
     <>
       <section className="relative overflow-hidden rounded-2xl border border-[#dccfc0] bg-[#eee2d5] px-6 py-9 sm:px-10 sm:py-11">
         <div className="relative max-w-2xl">
+          <div className="mb-4 flex items-center gap-3">
+            <AmaraPresence size={38} autoplay ariaLabel={name} />
+            <p className="text-xs text-[#7d5a4b]">
+              {companion.user_nickname ? `${companion.user_nickname}` : name}
+              {todayLabel ? ` · ${todayLabel}` : ""}
+            </p>
+          </div>
           <h1 className="font-serif text-4xl leading-tight tracking-[-0.03em] text-[#282621] sm:text-5xl">
             {copy.title}
           </h1>
-          <p className="mt-3 text-xs text-[#7d5a4b]">
-            {companion.user_nickname ? `${companion.user_nickname}` : name}
-            {todayLabel ? ` · ${todayLabel}` : ""}
-          </p>
           <p className="mt-4 max-w-xl text-base leading-7 text-[#5c4f48]">{heroSubtitle}</p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <Link

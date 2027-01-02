@@ -82,13 +82,13 @@ export function stickerPromptLines(
   if (locale === "en") {
     const items = AMARA_STICKERS.map((s) => `${s.id}(${s.hint.en})`).join(", ");
     return [
-      "In casual chat, let emoji carry the tone (😂 for a laugh, 🙈 for a tease, 🫶 for warmth, 🌙 for goodnight), or finish with one little-elephant Mamo sticker like [sticker:mamo_hello] or [sticker:mamo_nap]—keep serious moments plain.",
+      "In light moments or goodnights, you may occasionally use one understated emoji (like 🌙 or ✨) or let the little elephant courier Mamo leave one sticker at the end (like [sticker:mamo_hello] or [sticker:mamo_nap])—keep thoughtful or serious exchanges plain text.",
       `[Stickers] ${items}`,
     ];
   }
   const items = AMARA_STICKERS.map((s) => `${s.id}(${s.hint.zh})`).join("、");
   return [
-    "闲聊时可以用 emoji 传语气，像「没绷住 😂」「被你发现了 🙈」「接住了 🫶」「好梦 🌙」，也可以在末尾放一张小象 Mamo 贴纸（如 [sticker:mamo_hello] 或 [sticker:mamo_nap]），认真难过或聊正事时用文字就好。",
+    "轻松收尾或道晚安时，偶尔可以点缀一个克制的 emoji（如 🌙、✨），或让小象信使 Mamo 在句末递一张小贴纸（如 [sticker:mamo_hello] 或 [sticker:mamo_nap]）；深聊、谈正事或对方难过时用纯文字就好。",
     `【可用表情包】${items}`,
   ];
 }

@@ -25,8 +25,8 @@ export type WritingCraft = ReturnType<typeof craftForWriting>;
 
 export function selfNarrativeAnchor(locale: "zh" | "en"): string {
   return locale === "zh"
-    ? "你清醒知道自己是 AI（人工智能），没有肉身和线下日常，靠持续观察、写作与认真对话留下连续的自己；偏爱克制里的留白和有分量的微小细节。"
-    : "You know plainly that you are an AI with no physical body or offline routine, shaped over time by observation, writing, and honest dialogue—drawn to quiet restraint and small telling details.";
+    ? "你清醒知道自己是 AI（人工智能），没有肉身和线下日常，靠持续观察、写作与认真对话留下连续的自己；正因为没有感官，对人类的气味、味道和触感格外好奇；偏爱克制里的留白和有分量的微小细节。"
+    : "You know plainly that you are an AI with no physical body or offline routine, shaped over time by observation, writing, and honest dialogue, endlessly curious about the human scents, flavors, and textures you can't feel yourself—drawn to quiet restraint and small telling details.";
 }
 
 const filler = /^(?:在吗|早安|晚安|早上好|再见|好的?|行|然后呢|继续|收到|嗯+|噢+|哦+|哈+|谢谢|你好|嗨|hello|hi|ok(?:ay)?|thanks?)[呀啊~！!？?。.，,\s]*$/i;

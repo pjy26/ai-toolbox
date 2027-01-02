@@ -2,8 +2,18 @@
 
 import { amaraOutline, amaraClosedEye } from "./amara-symbol";
 
-export type AmaraMotionTheme = "day" | "black" | "clay" | "night";
-export type AmaraMotionState = "idle" | "email" | "password" | "hello" | "welcome";
+export type AmaraMotionTheme = "day" | "black" | "clay" | "night" | "incognito";
+export type AmaraMotionState =
+  | "idle"
+  | "email"
+  | "password"
+  | "hello"
+  | "welcome"
+  | "listening"
+  | "thinking"
+  | "cue"
+  | "ephemeral"
+  | "blink";
 
 export interface AmaraMotionOptions {
   theme?: AmaraMotionTheme;
@@ -123,14 +133,20 @@ const SCHEMES: Record<AmaraMotionTheme, [string, string]> = {
   black: ["#000000", "#000000"],
   clay: ["#9E4323", "#9E4323"],
   night: ["#E7BE9F", "#F8F5EF"],
+  incognito: ["#5C6D7E", "#3B4754"],
 };
 
 const STATE_DURATIONS: Record<AmaraMotionState, number> = {
   password: 220,
   email: 185,
-  idle: 370,
-  hello: 270,
+  idle: 320,
+  hello: 250,
   welcome: 240,
+  listening: 180,
+  thinking: 240,
+  cue: 200,
+  ephemeral: 230,
+  blink: 120,
 };
 
 let serial = 0;
@@ -183,6 +199,16 @@ export function mountAmaraMotion(host: HTMLElement, options: AmaraMotionOptions 
         return [10, -4, 0, -5];
       case "welcome":
         return [0, 0, 1, 5];
+      case "listening":
+        return [-3 + ratio * 7, 4.4, 0, -1.6 + ratio * 2.8];
+      case "thinking":
+        return [4.2, -4.2, 0, 2.4];
+      case "cue":
+        return [2.6, -1.2, 0.72, -3.2];
+      case "ephemeral":
+        return [0, 2.2, 0.16, -1.2];
+      case "blink":
+        return [0, 0, 1, 0];
       default:
         return [0, 0, 0, 0];
     }

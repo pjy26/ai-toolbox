@@ -131,7 +131,7 @@ test("Dream v3 keeps persona, stage and emotional context while giving one image
     locale: "zh-CN",
     compensation: comp,
   });
-  assert.match(zhPrompt, /安静细腻型/);
+  assert.match(zhPrompt, /有主见、嘴硬好哄、对人类世界充满好奇.*偏爱简洁设计与留白/);
   assert.match(zhPrompt, /情感深化（深化期）/);
   assert.match(zhPrompt, /只取一个具体意象/);
   assert.match(zhPrompt, /写出它的后果/);
@@ -146,7 +146,7 @@ test("Dream v3 keeps persona, stage and emotional context while giving one image
     locale: "en",
     compensation: comp,
   });
-  assert.match(enPrompt, /Playful and warm/);
+  assert.match(enPrompt, /Opinionated, easy to charm, and endlessly curious about the human world.*understated wit/);
   assert.match(enPrompt, /Learning each other \(Experimenting\)/);
   assert.match(enPrompt, /impossible rule/);
   assert.match(enPrompt, /last sound or action/);

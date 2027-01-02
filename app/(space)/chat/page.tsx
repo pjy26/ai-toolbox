@@ -16,6 +16,7 @@ import { MAX_CHAT_MESSAGE_LENGTH } from "@/lib/chat-input";
 import { ChatExpressions, StickerPreview } from "@/components/chat-expressions";
 import { chatCopy, fillCopy } from "@/lib/chat-copy";
 import { AmaraSymbol } from "@/components/amara-brand";
+import { AmaraPresence, type AmaraPresenceMode } from "@/components/amara-presence";
 import { OutreachSwitch, useChatOutreach } from "@/components/chat-outreach";
 import { MembershipBenefits, plusBenefits } from "@/components/membership-benefits";
 import { formatUsd, isCheckoutPlanId, SUPPORT_EMAIL, type MembershipPlan } from "@/lib/membership-plans";
@@ -100,6 +101,7 @@ function ChatInner() {
   const [showPaywall, setShowPaywall] = useState(false);
   const [showMyDrawer, setShowMyDrawer] = useState(false);
   const [ephemeralMode, setEphemeralMode] = useState(false);
+  const [cueBeat, setCueBeat] = useState(0);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sendError, setSendError] = useState("");
   const [hasMore, setHasMore] = useState(false);
@@ -393,6 +395,7 @@ function ChatInner() {
         }
         return message;
       }));
+      if (meta.cue) setCueBeat((n) => n + 1);
       if (pendingRef.current?.id === turnId) pendingRef.current = null;
       try { sessionStorage.removeItem(key); } catch { /* private browsing */ }
     };
@@ -570,6 +573,14 @@ function ChatInner() {
 
   const timelineEntries = buildChatTimeline(messages, { locale, timeZone });
   const canSend = !loading && !overLimit && !!outgoing.trim() && !!companion && !!sessionId;
+  const presenceMode: AmaraPresenceMode = loading
+    ? "thinking"
+    : ephemeralMode
+      ? "ephemeral"
+      : writeInParts || input.trim().length > 0
+        ? "listening"
+        : "idle";
+  const listenProgress = Math.min(1, input.length / 56);
   if (sessionLoading) return <ChatLoading />;
   if (!session) {
     return (
@@ -593,7 +604,13 @@ function ChatInner() {
         <div className="mx-auto grid w-full max-w-[720px] grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-1 sm:gap-3">
           <Link href="/app" aria-label={copy.back} className="flex h-11 w-11 items-center justify-center rounded-full text-2xl text-[#6E685F] no-underline transition duration-200 hover:-translate-y-px hover:bg-[#EEE9E1] hover:text-[#A34F3D] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#A34F3D]/15 active:scale-[0.98] motion-reduce:transform-none">&lsaquo;</Link>
           <div className="flex min-w-0 items-center justify-center gap-2.5">
-            <AmaraSymbol size={32} decorative />
+            <AmaraPresence
+              size={32}
+              mode={presenceMode}
+              listenProgress={listenProgress}
+              cueBeat={cueBeat}
+              ariaLabel="Amavey"
+            />
             <div className="min-w-0">
               <div className="text-sm font-medium leading-tight" style={{ letterSpacing: 2.5, color: "#282621" }}>Amavey</div>
               <div className="mt-1 truncate text-[13px] leading-tight transition-colors" style={{ color: loading ? "#A34F3D" : "#695b51" }}>
@@ -698,6 +715,15 @@ function ChatInner() {
                   {!isUser && (
                     entry.groupedWithPrevious ? (
                       <div aria-hidden="true" className="h-7 w-7 shrink-0" />
+                    ) : showTyping ? (
+                      <AmaraPresence
+                        size={28}
+                        mode="thinking"
+                        theme={ephemeralMode ? "incognito" : "day"}
+                        interactive={false}
+                        decorative
+                        className="mt-1"
+                      />
                     ) : (
                       <AmaraSymbol size={28} className="mt-1" decorative />
                     )

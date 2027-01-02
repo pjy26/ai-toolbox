@@ -87,7 +87,7 @@ test("Voice offers emoji and Mamo stickers in both languages and skips sensitive
     const user = locale === "zh" ? "发个 Mamo 的晚安表情" : "Send me a goodnight Mamo sticker";
     const voice = prepareVoiceTurn({ user, locale, memory: emptyMemory, history: [], now });
     const prompt = voice.messages[0].content;
-    assert.match(prompt, /😂/);
+    assert.match(prompt, /🌙/);
     assert.equal(prompt.includes("smirk"), false);
     for (const item of MAMO_STICKERS) {
       assert.ok(prompt.includes(item.id));

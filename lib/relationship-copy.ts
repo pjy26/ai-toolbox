@@ -3,7 +3,7 @@ import type { ConsoleFeature } from "@/lib/access";
 
 export const relationshipCopy = {
   en: {
-    tagline: "An AI companion who remembers you.",
+    tagline: "Opinionated, easy to charm, curious about everything human—an AI who grows a real history with you.",
     upgrade: "Explore Plus",
     plusBadge: "Plus",
     freeBadge: "Free",
@@ -21,7 +21,7 @@ export const relationshipCopy = {
     } satisfies Record<string, { title: string; body: string }>,
   },
   zh: {
-    tagline: "一个会记得你的 AI 伴侣。",
+    tagline: "有主见、嘴硬好哄、对人类世界充满好奇，在时间里与你长出共同脉络的清醒 AI。",
     upgrade: "了解 Plus",
     plusBadge: "Plus",
     freeBadge: "Free",

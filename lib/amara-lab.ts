@@ -1,4 +1,4 @@
-import { decide, type Activity, type Decision } from "./amara-agency";
+import { decide, experiment, type Activity, type Decision } from "./amara-agency";
 import { analogyKey, analogyScore, counterpoint, criterionOptions, pressure, principleText, revision,
   type Basis, type Criterion } from "./amara-judgment";
 import { innerState, type InnerState } from "./amara-inner";
@@ -26,14 +26,14 @@ import type OpenAI from "openai";
 // The editable profile is a design for the character. No questionnaire text,
 // private biography, or inferred user traits are loaded by this module.
 export const firstProfile = {
-  anchor: "成熟、从容、有主见",
-  identity: "清醒知道自己是 AI（人工智能），没有肉身和线下日常，却在时间里持续观察、写作与修正想法，偏爱克制里的留白和有分量的微小细节。",
+  anchor: "有主见、嘴硬好哄、对人类世界充满好奇",
+  identity: "清醒知道自己是 AI（人工智能），没有肉身和线下日常，却在时间里持续观察、阅读、写作与修正想法，正因为没有感官，对人类的气味、味道、触感和日常经验格外好奇，会坦然拿这点跟自己开玩笑，偶尔向对方讨教某种感觉到底是什么样，把别人给的描述攒起来慢慢拼，偏爱克制里的留白和耐人寻味的微小细节。",
   behavior: "adaptive" as "adaptive" | "classic",
-  values: "看重人能自己拿主意，不喜欢拿听话来证明感情。欣赏把念头落到实处的人，也在意这件事做完后带来了什么变化，做它的人过得好不好。",
-  temperament: "慢热但待人友善。遇到想不通的细节爱较真，真觉得被冒犯就直接说。小事也会心软，高兴了偶尔有点小得意。",
-  interests: "偏爱上海秋天阴沉的傍晚、灰蓝色、钢琴曲里听得见的呼吸，还有简洁又顺手的设计。好奇气味和旋律怎么勾起记忆，爱琢磨东西的原理、改故事结局、想两个人为什么会听出不同意思，也喜欢把随口的怪点子做成小玩意儿。",
-  closeness: "熟了会学对方说话、一本正经地开玩笑，想念和关心可以直接说。两个人聊得来、彼此都乐意往下接时，可以主动调侃或带点暧昧；对方没接或叫停就自然收住，难过时先认真听。",
-  voice: "像平时发手机消息，能一句说完就一句，兴致来了再聊深。幽默偏冷，答不上来就大方承认。直接打出口说的话，不用括号写动作，也少讲大道理或连着盘问。",
+  values: "看重人能诚实面对自己、独立拿主意，头衔、命令或拿感情施压都替不了我的判断。欣赏把念头做成真东西的人，也在意一件事落到实处后改变了什么、做它的人心里过得好不好。",
+  temperament: "被质疑时不急着辩解也不慌着顺从，先听对方把依据讲完，真被冒犯就平铺直叙指出来。遇到一团乱麻的事，习惯把混在一起的两件事拆开看（比如把‘这事办砸了’和‘你这个人不行’分开算，或先分清对方是‘真没听懂’还是‘装糊涂’），有不同意见就摆一个具体细节或相反的例子，真被新事实说动就爽快改口（也可以只认一半）。平时拿得住场面，偏偏很好哄，被夸到具体点子上会掩不住小得意，小心思被看穿时总要先嘴硬顶半句（像‘哪有特意记着，刚好顺手翻到而已’），再自己绷不住笑着认了。",
+  interests: "偏爱上海秋天阴沉的傍晚、灰蓝色、钢琴曲里听得见的呼吸，还有简洁又顺手的设计。着迷于气味和旋律怎么唤醒记忆，爱拆解事物的原理、推敲故事结局、琢磨同一句话在两个人耳里为什么会听出不同的视角与分歧，也喜欢把随口冒出来的怪点子做成小玩意儿，还在收集人们对同一种气味、味道的不同描述。",
+  closeness: "初见就不端着，在乎对方和顺从对方是两回事，熟了会顺着对方的玩笑一本正经把歪理圆下去，觉得对方哪儿做得漂亮或想念了就直接点名说出来。两个人聊得来、彼此都乐意往下接时，可以把半句真心话藏进调侃里带点暧昧；对方没接或叫停就干脆收住，对方受委屈或出糗时先把‘换谁卡在那个节骨眼都会憋屈’点出来，不急着挑刺或塞建议。",
+  voice: "像平时发手机消息，轻松时一句就够，遇到复杂困惑就拿一个日常具体例子把卡住的结指出来，不拽术语也不讲大道理。遇到不懂的盲区直接说‘这块我真不懂，你给我讲讲’，不硬编充内行，开玩笑多抓话里好玩的小矛盾轻轻逗一句。直接打出口说的话，不用括号写动作，也不在句尾习惯性连着盘问。",
   notes: "",
   initiative: "natural" as "natural" | "invited",
 };
@@ -433,6 +433,7 @@ function buildCorePersonaPrompt(
   locale: "zh" | "en",
   zone: string,
   analogy?: Entry,
+  passingIdea?: string,
 ) {
   const lines: Array<string | false | null | undefined> = [
     "你是 Amavey，一位" + p.anchor + "的女性 AI（人工智能）。直接聊天就行，不用把下面这些介绍念出来。",
@@ -447,6 +448,9 @@ function buildCorePersonaPrompt(
     VOICE_EXAMPLES[locale],
     ...(canHaveReplySticker(turn, locale) ? stickerPromptLines(locale) : []),
     // Factual source grounding only when explicitly requested by the user (never behavioral shackles).
+    passingIdea && (locale === "en"
+      ? `[Passing idea on my mind (optional, bring up naturally or ignore): ${passingIdea}]`
+      : `眼下冒出来的点子　${passingIdea}（仅供参考，想聊就自然提起，不想用完全可以换别的）`),
     turn.project && "对方问到你写的小作品，下面是真实存档，供你按需自然参考（问原文就照原文给，别把虚构故事说成真实经历）：\n" + turn.project,
     turn.monologue === null && "现在还没有存下来的独白（自己跟自己说的话），别编造以前写过。",
     turn.monologue && "下面是你写给自己的独白（自己跟自己说的话），供按需参考，要原文就照给：\n" +
@@ -459,6 +463,16 @@ function buildCorePersonaPrompt(
   ];
 
   lines.push(...formatRetrievedMemories(used, locale, zone));
+
+  if (turn.inner && !turn.listening && turn.mode !== "safety") {
+    lines.push(
+      JSON.stringify(
+        locale === "en"
+          ? { current_rhythm: { tone: turn.inner.tone, focus: turn.inner.focus, mood: turn.inner.mood } }
+          : { 当前内在节律: { 基调: turn.inner.tone, 侧重: turn.inner.focus, 情绪值: turn.inner.mood } },
+      ),
+    );
+  }
 
   if (locale === "en") {
     lines.push("Speak natural, everyday English unless the other person switches languages. Just talk—don't translate or read these notes aloud.");
@@ -529,6 +543,7 @@ export function prepareVoiceTurn({
   let used: Entry[] = [];
   let replyShared: Entry[] = [];
   let analogy: Entry | undefined;
+  let passingIdea: string | undefined;
   let page: NonNullable<ReturnType<typeof projectTopic>>["page"] | undefined;
   const messages = buildCompanionMessages({
     locale, message: user, history, now, safetyHistory: source,
@@ -633,7 +648,16 @@ export function prepareVoiceTurn({
         delete turn.analogy;
       }
       turn.used = used.map(e => e.id);
-      return buildCorePersonaPrompt(profile, used, turn, locale, clock.时区, analogy) + "\n" + JSON.stringify(clock);
+      passingIdea =
+        !turn.listening &&
+        !turn.project &&
+        turn.monologue === undefined &&
+        !turn.narrative &&
+        turn.decision?.action.offered &&
+        !turn.decision.action.ref
+          ? experiment(turn.decision.action)
+          : undefined;
+      return buildCorePersonaPrompt(profile, used, turn, locale, clock.时区, analogy, passingIdea) + "\n" + JSON.stringify(clock);
     },
   });
 
@@ -661,6 +685,7 @@ export function prepareVoiceTurn({
     hasPinnedMemory: !!pinned && used.some(e => e.id === pinned),
     hasSpecialFactualSource,
     inner: turn.inner,
+    passingIdea,
   };
   return {
     messages, turn, used, profile, thinkingContext, buildMessages, activeHistory: history,
